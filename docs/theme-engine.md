@@ -53,7 +53,7 @@ A theme stores choices, never platform state: a shape key and not a path, a pair
 - **An unknown style falls back to Tonal spot,** as does `CONTENT` (C). Text that is not JSON resets the colours to the wallpaper's (C).
 - **Deleting the setting does not reset the style.** The colours stayed for 6 s and SystemUI kept the last style. To go back to the default, write an explicit value (C).
 - **A wallpaper set by an app that is not in the foreground does not recolour the system** until the screen next turns off: SystemUI logs "processing deferred until screen off" (C; `ThemeOverlayController.java:218-240`, `:424-432`).
-- **Writing the wallpaper's seed explicitly recolours at once,** even then: `color_source` `home_wallpaper` with `system_palette` set to the seed, which is what Wallpaper & style writes for a wallpaper colour. A later wallpaper change by a foreground app drops that seed and follows the new wallpaper (C).
+- **Writing the wallpaper's seed explicitly recolours at once,** even then: `color_source` `home_wallpaper` with `system_palette` set to the seed. A later wallpaper change by a foreground app drops that seed and follows the new wallpaper (C).
 - **SystemUI rewrites the setting itself** after a wallpaper change when the source is the wallpaper: it sets `color_both` and adds `_applied_timestamp` (C). Reconciliation ignores those two keys.
 
 ### 3.2 Shape and fonts by runtime overlay (S1)
@@ -110,7 +110,7 @@ All rows C except where marked read.
 ### 3.5 Font families (S4)
 
 - **A named family can only be built from fonts installed through the updater.** Pointing `variable-title-large` at the image's own Noto Serif by PostScript name failed with `RESULT_ERROR_FONT_NOT_FOUND` (-9), from a root shell and from the privileged app (C; `UpdatableFontDir.java:862-880`).
-- **Installing a font needs a signature the system trusts.** The updater enables fs-verity on the file and checks a PKCS#7 signature against `config_fontManagerServiceCerts`, which is empty in AOSP and in our build. Unsigned, the image's own font was refused (-2). Signed with a test certificate installed as root on a debuggable build, it was accepted, and the family update then succeeded (C).
+- **Installing a font needs a signature the system trusts.** The updater enables fs-verity on the file and checks a PKCS#7 signature against `config_fontManagerServiceCerts`, which is empty in AOSP and in our build. With no certificate trusted, the image's own font, signed with a test key, was refused (-2). Once the test certificate was installed (as root, on a debuggable build) the same file was accepted, and the family update then succeeded (C).
 - **Only new processes see it.** Settings, open at the time, kept Google Sans Flex until it was restarted. SystemUI kept it. The restarted launcher drew its labels in the new font (C).
 - **It is device-wide:** one `/data/fonts/config/config.xml` for all users (C).
 - **No overlay can remap those families either.** The framework, SystemUI, SettingsLib, Settings and Launcher3 name them in style items (125 references in their resource files, none in a string resource) and in Kotlin constants (read). A fabricated overlay carries values, not styles.
@@ -146,7 +146,7 @@ The stand-in asked the launcher's `get_preview` for differently themed cards, as
 | Editing a card: shape to Square, then Minimal | the card's icons changed. The real desktop still read `circle` and Minimal off, and its taskbar was unchanged: a preview has its own preferences (C) |
 | Cancelling | an unknown message destroys that preview; so does a new request on the same host token; closing the window released everything (preview layers 14 → 1) (C) |
 | Cost | a request returned in 26 to 59 ms. The launcher's PSS rose from 44 MB to 58–61 MB while a preview was up, and fell to 48–55 MB after release (C) |
-| A saved picture of a card | the launcher's one-shot `get_preview_bitmap` returned a 655×665 bitmap in 153 to 165 ms and left a live preview in the same window alive. It takes colours, not a shape or an icon style (C) |
+| A saved picture of a card | the launcher's one-shot `get_preview_bitmap` returned a 655×665 bitmap in 153 to 165 ms and left a live preview in the same window alive (C). Its request has keys for colours, not for a shape or an icon style (read) |
 | Copying a live preview's pixels | not possible from the app: `PixelCopy` of the `SurfaceView` returned no data, and of the window returned only the app's own drawing (C) |
 
 ## 4. Applying a theme
@@ -217,7 +217,7 @@ Undo is a separate thing from the journal. The journal exists only while an appl
   |---|---|
   | another apply completes | that apply has its own Undo |
   | the wallpaper or any setting of §1 is changed by hand (Wallpaper & style, Settings, the launcher) | a value differs from what the apply wrote; restoring would overwrite a later choice |
-  | light and dark switch, by hand or on schedule | the mode differs from what the apply wrote, and with a day/night theme Themes has replaced the wallpaper since |
+  | light and dark switch | by hand, the mode differs from what the apply wrote. With a day/night theme, Themes has set the other wallpaper, so the wallpaper differs. A scheduled switch of a theme with one wallpaper changes nothing the apply wrote, and its Undo stays |
   | Undo is used | it is used up; there is no undo of an Undo |
 
 - **Never partial.** A record that no longer matches is gone as a whole; Themes does not restore "the parts that still match".
@@ -236,7 +236,7 @@ A theme may name a light and a dark wallpaper. One wallpaper for both stays vali
 - **One coordinator.** The receiver runs an ordinary apply of one part, the matching wallpaper (and its seed, when colour comes from the wallpaper): journalled, read back, rolled back like any other.
 - **What the person set by hand wins.** Before writing, the coordinator checks that the wallpaper's id is still the one Themes last wrote. If it is not, the person has chosen another wallpaper since: nothing is written, and the receiver is disabled until the next apply. The colour is rewritten only if the setting is still what Themes wrote (§4.5).
 - **Colour follows at once,** although the switch runs in the background, because the seed is written explicitly (C, §3.1).
-- **Undo ends at a switch** (§4.6).
+- **Undo ends at a switch** of a day/night theme (§4.6).
 - **Not promised:** that the wallpaper changes in the same frame as the colours. Themes has to start first. ANAL-498 measures the gap on screen before any wording describes it.
 - **Not chosen: a live wallpaper that draws both images.** It would need no messenger, but the platform would no longer hold an image: Overview's desk tiles read the wallpaper image, and Wallpaper & style's tools expect one.
 
@@ -253,7 +253,7 @@ A theme may name a light and a dark wallpaper. One wallpaper for both stays vali
   | Wallpaper, the glass bar and its marks, a window header in the theme's type, the pointer | Themes, from the theme's own values and the launcher's design tokens | design; the launcher's preview draws none of them (C) |
   | Colours | the platform's palette code, below | design |
 
-- **One small launcher change is needed for cards:** a preview request has to carry the shape and the icon style. Today the bitmap path takes colours only, and the live path takes shape and style as messages after it is created (C). Until that lands, a card's icons are in the current shape and style, and the editor's live preview is exact.
+- **One small launcher change is needed for cards:** a preview request has to carry the shape and the icon style. Today the bitmap request has keys for colours only (read), and the live path takes shape and style as messages after it is created (C). Until that lands, a card's icons are in the current shape and style, and the editor's live preview is exact.
 - **Fallback, always available:** Themes draws the whole card itself, with the apps' own icons under the theme's mask. The prototype (ANAL-497) draws that form.
 
 **Colours shown before an apply come from the platform's own palette code,** for the pinned release: `WallpaperColors.fromBitmap`, `ColorScheme.getSeedColors` and `ColorScheme` from the `monet` and `libmonet` libraries in the same tree, which is what SystemUI runs (`ThemeOverlayController.java:306`) and what Wallpaper & style links. The inputs are the same four: seed, style, light or dark, contrast. So a preview, a proposal and the readback after an apply (§1) are all computed by one piece of code. `scripts/brand/monet.py` is not that: it follows the 2025 colour specification where the platform asks for 2026 (its own header says so), and stays a prediction for design renders.
@@ -474,29 +474,29 @@ Budgets hold on the VM used here. The G14 has not been measured.
 
 ## 12. Decisions
 
-D1 to D17 are C: each rests on a measurement, and the evidence is on ANAL-486, in the files named. D18 to D20 are design choices with no run behind them yet (H), and name the issue that confirms them.
+**C** rows rest on a measurement; the file named is in the archive attached to ANAL-486, and the screenshots are on the sheets attached there (the full set is in the maintainers' evidence store). **H** rows are design choices with no run behind them yet; the issue named confirms them.
 
-| # | Decision | Evidence |
-|---|---|---|
-| D1 | Colour goes through the platform's setting; Themes does not create colour overlays | `s3/s3-run2.txt`, `s5/s5-run3.txt` |
-| D2 | The seed is always written explicitly, also for wallpaper colour | `s5/s5-wallpaper-background.txt` |
-| D3 | Readback for colour is the resolved palette in the app's own context, never `Resources.getSystem()` and never the write returning | `s5/s5-run2.txt`, `s5/s5-run3.txt` |
-| D4 | Shape and fonts are one fabricated overlay on `android`; the static overlay stays as it is | `s1/s1-log.txt` and its screenshots, `s5/s5-run2.txt` |
-| D5 | Nothing restarts SystemUI or the launcher | `s1/s1-crash-check.txt` |
-| D6 | Themes sets the launcher's pick and the system mask together | `s1/s1-log.txt`, screenshots `40` to `44` |
-| D7 | Icons outside the launcher: a hook in `IconProvider` and three small ones; no overlays | `s2a/s2a-log.txt`, `s2a/ov-sec-uninstall.png`, `s2a/ov-sec-deviceadmin.png`, `s2b/s2b-log.txt` and its screenshots |
-| D8 | The launcher holds the icon choices and serves chosen icons to other processes | `s5/s5-run2.txt` (provider timings), `s5/s5-run3.txt` (image overlays refused) |
-| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | `s2b/s2b-log.txt`; source |
-| D10 | Font pairings change the four framework values; `variable-*` text stays in Google Sans Flex; no `FontManager` | `s1` screenshots `15`, `20`; `s4/s4-log.txt` and its screenshots |
-| D11 | Themes is a privileged `/system_ext` app with the default key and five allow-listed permissions | `s5/s5-run2.txt`, `s5/s5-denials-and-crashes.txt` |
-| D12 | Apply order: journal, wallpaper, mode and contrast, colour, overlay, launcher, pointer and sound | `s5/s5-run3.txt`; §3.1 |
-| D13 | Recovery undoes an interrupted apply and leaves alone what someone else changed | design; `s5/s5-wallpaper-background.txt` shows undoing works from the background |
-| D14 | No promise that the parts change at the same instant | `s5/s5-run3.txt` |
-| D15 | Budgets as in §10 | `s5/s5-run3.txt`, `boot/boot-times.txt` |
-| D16 | Google's `ThemeManagerService` is off; when it turns on, only the colour part of the applier changes | `s3/theme-service-absent.txt`, `s3/aconfig-*.txt` |
-| D17 | The gallery shows saved cards and only the editor has a live preview; the launcher draws the pinned apps' icons and Themes draws the rest of a desk | `s5/s5-preview.txt`, screenshots `20` to `27` |
-| D18 | Undo is valid only while the platform reads what its apply wrote; another apply, a change by hand or a light/dark switch ends it | H: ANAL-488 |
-| D19 | The launcher tells Themes of a light/dark switch; the receiver is enabled only while a day/night theme is applied | H: ANAL-498. `s5/night-mode-settings.txt` shows the platform records no scheduled switch |
-| D20 | Colours before an apply, proposals and readback all use the platform's `monet` code; a card is drawn from the export's contents and an imported card is never the preview | H: ANAL-499, ANAL-492 |
+| # | Decision | Label | Evidence |
+|---|---|---|---|
+| D1 | Colour goes through the platform's setting; Themes does not create colour overlays | C | `s3/s3-run2.txt`, `s5/s5-run3.txt` |
+| D2 | The seed is always written explicitly, also for wallpaper colour | C | `s5/s5-wallpaper-background.txt` |
+| D3 | Readback for colour is the resolved palette in the app's own context, never `Resources.getSystem()` and never the write returning | C | `s5/s5-run2.txt`, `s5/s5-run3.txt` |
+| D4 | Shape and fonts are one fabricated overlay on `android`; the static overlay stays as it is | C | `s1/s1-log.txt`, sheet S1, `s5/s5-run2.txt` |
+| D5 | Nothing restarts SystemUI or the launcher | C | `s1/s1-crash-check.txt` |
+| D6 | Themes sets the launcher's pick and the system mask together | C | `s1/s1-log.txt`, sheet S1 (bottom row) |
+| D7 | Icons outside the launcher: a hook in `IconProvider` and three small ones; no overlays | C | `s2a/s2a-log.txt`, sheet S2a (the package installer and device-admin screens), `s2b/s2b-log.txt`, sheet S2b |
+| D8 | The launcher holds the icon choices and serves chosen icons to other processes | C for the reasons; the `/icon` path is H: ANAL-489 | `s5/s5-run2.txt` (provider timings), `s5/s5-run3.txt` (image overlays refused) |
+| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | C | `s2b/s2b-log.txt`; source |
+| D10 | Font pairings change the four framework values; `variable-*` text stays in Google Sans Flex; no `FontManager` | C | sheet S1, `s4/s4-log.txt`, sheet S4-S5 |
+| D11 | Themes is a privileged `/system_ext` app with the default key and five allow-listed permissions | C | `s5/s5-run2.txt`, `s5/s5-denials-and-crashes.txt` |
+| D12 | Apply order: journal, wallpaper, mode and contrast, colour, overlay, launcher, pointer and sound | C | `s5/s5-run3.txt`; §3.1 |
+| D13 | Recovery undoes an interrupted apply and leaves alone what someone else changed | H: ANAL-488 | `s5/s5-wallpaper-background.txt` shows a write from the background recolours when the seed is explicit |
+| D14 | No promise that the parts change at the same instant | C | `s5/s5-run3.txt` |
+| D15 | Budgets as in §10 | C where §10 says measured | `s5/s5-run3.txt`, `boot/boot-times.txt`, `s5/s5-preview.txt` |
+| D16 | Google's `ThemeManagerService` is off; when it turns on, only the colour part of the applier changes | C | `s3/theme-service-absent.txt`, `s3/aconfig-*.txt` |
+| D17 | The gallery shows saved cards and only the editor has a live preview; the launcher draws the pinned apps' icons and Themes draws the rest of a desk | C | `s5/s5-preview.txt`, sheet S5-previews |
+| D18 | Undo is valid only while the platform reads what its apply wrote; another apply, a change by hand or a day/night theme's switch ends it | H: ANAL-488 | n/a |
+| D19 | The launcher tells Themes of a light/dark switch; the receiver is enabled only while a day/night theme is applied | H: ANAL-498 | `s5/night-mode-settings.txt` shows the platform records no scheduled switch |
+| D20 | Colours before an apply, proposals and readback all use the platform's `monet` code; a card is drawn from the export's contents and an imported card is never the preview | H: ANAL-499, ANAL-492 | n/a |
 
 **When `ThemeManagerService` turns on.** `ThemeModule.java:59-70` swaps SystemUI's controller for the server's. Themes reaches colour through one small interface (write a seed, style and source; read the palette back). Today's implementation is the setting. A second one is written when a pin move turns the flag on, after reading what the service accepts. Nothing else in Themes knows which engine is live.
