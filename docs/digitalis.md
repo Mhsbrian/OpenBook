@@ -307,7 +307,8 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
   17. Every x86_64 MachineIR instruction field has an initializer (ANAL-389).
       - **What it fixes:** a heavy translation wasn't a function of its guest code alone. Translated again after
         other work, a few of Lichess's 183,699 region starts came out different: 3 with one other region translated
-        in between, 28 with eight. Both forms were correct code, and no miscompile was observed.
+        in between, 28 with eight. The differences seen were conservative optimization choices, and no miscompile
+        was observed.
       - **Cause:** `MachineInsnX86_64` left `disp_`, `cond_`, `disp2_` and `imm_` without initializers. An instruction
         sets only the operands it has, and the arena hands out blocks as earlier translations left them. Two passes
         read `disp2()` of any instruction that uses the state pointer, even one with a single memory operand:
@@ -317,16 +318,26 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
         - the recovery-split get forwarder (`local_guest_context_optimizer.cc`) forgets the guest registers a second
           displacement overlaps. A leftover value made it reload a register it could have forwarded.
 
-        A leftover value could only make either pass more cautious, which is why the code stayed correct.
-      - **How it was found:** a test-only build controlled what arena allocations contained, one allocation type and
-        one byte at a time. 27 regions depended on the arena's contents: 25 on what another translation left there
-        and 2 more on an all-ones fill. Every one went through `disp2_` of a `MOVQ` or `MOVDQA` with one memory
-        operand. With `IsNZCVGapInsn` made to ignore `disp2`, 3 of the 25 remained: the forwarder's.
+        In both, a leftover value makes the pass more cautious.
+      - **How it was found:** a test-only build controlled what arena allocations contained: zero everywhere except
+        one allocation type, or one byte of it. Each region got up to 23 fills (what eight other regions'
+        translations left behind, twelve fixed bytes, three random seeds), stopping at its first difference. On
+        this corpus 27 regions differed: 25 on another translation's leftovers and 2 only on an all-ones fill.
+        - Each was reproduced by one allocation type alone: a `MOVQ` load (5), a `MOVQ` store (21) or a `MOVDQA`
+          load (1), all with one memory operand.
+        - 25 were reproduced by a single byte, the low byte of `disp2_` (3, 21 and 1). The two all-ones cases were
+          narrowed to the `MOVQ` load and no further: no single byte reproduces them, which fits a displacement of
+          −1 but wasn't isolated.
+        - With `IsNZCVGapInsn` made to ignore `disp2`, 3 of the 25 remained, all `MOVQ` loads. That leaves the
+          forwarder.
+
+        The bisection covers the code this corpus translates, no more.
       - **How:** the fields default to 0 and `kInvalidCondition`. That's what both readers assumed, and what a fresh
         arena block gave, so it's the output translations already had most of the time.
       - **Tests:** `arena_contents_tests.cc` fills the arena pool with a pattern first, as an earlier translation
         leaves it. An instruction's unset fields must read as their defaults, and two guest sequences, one per
         reader, must translate to the same bytes as from a clean pool. Without the initializers all three fail.
+        They test initialization and determinism, not that the translated code runs correctly.
       - **The corpus check:** `BERBERIS_TRANSLATE_CORPUS_INTERLEAVE=<n>` now translates each region again after each of
         `n` other regions (1 to 8), since what a translation leaves behind depends on the region.
       - **Host results** (2026-11-29, Lichess's 183,699 region starts):
@@ -335,7 +346,7 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
         |---|---|---|
         | Regions that differ when translated again after 1 other region | 3 | 0 |
         | The same, after each of 8 other regions | 28 | 0 |
-        | Regions that depend on the arena's contents (test-only build, 23 fills) | 27 | 0 |
+        | Regions that differ under any of up to 23 arena fills (test-only build) | 27 | 0 |
         | Relocation corpus test, inconclusive comparisons | 9 | 0 |
         | The cache's `verify` replay, every region geared up | 183,696 match, 1 mismatch, 2 inconclusive | 183,699 match |
 

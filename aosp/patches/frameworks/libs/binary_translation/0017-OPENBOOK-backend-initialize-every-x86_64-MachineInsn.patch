@@ -5,8 +5,8 @@ Subject: [PATCH] OPENBOOK: backend: initialize every x86_64 MachineInsn field
 
 Heavy translation wasn't a function of its guest code alone: translated
 again after other work, a few regions came out different (ANAL-389, found
-by ANAL-381's relocation checks). No miscompile was seen; both forms were
-correct code.
+by ANAL-381's relocation checks). The differences seen were conservative
+optimization choices, and no miscompile was observed.
 
 Cause: MachineInsnX86_64 left disp_, cond_, disp2_ and imm_ without
 initializers. An instruction sets only the operands it has, and the arena
@@ -20,16 +20,24 @@ pointer, whether or not it has a second memory operand:
 - the recovery-split get forwarder (local_guest_context_optimizer.cc),
   which forgets the guest registers a second displacement overlaps. A
   leftover value made it reload a register it could have forwarded.
-A leftover value could only make either one more cautious, which is why
-the code stayed correct.
+In both, a leftover value makes the pass more cautious.
 
 Found with a test-only build that controls what arena allocations
-contain, one allocation type and one byte at a time. Over the 183,699
-region starts of a Lichess cold start, 27 regions depended on the arena's
-contents: 25 on what another translation left there, 2 more on an
-all-ones fill. Every one went through disp2_ of a MOVQ or MOVDQA with one
-memory operand. With IsNZCVGapInsn made to ignore disp2, 3 of the 25
-remained: the forwarder's.
+contain: zero everywhere except one allocation type, or one byte of it.
+Each of the 183,699 region starts of a Lichess cold start got up to 23
+fills (what eight other regions' translations left behind, twelve fixed
+bytes, three random seeds), stopping at its first difference. On this
+corpus 27 regions differed: 25 on another translation's leftovers, 2
+only on an all-ones fill.
+- Each was reproduced by one allocation type alone: a MOVQ load (5), a
+  MOVQ store (21) or a MOVDQA load (1), all with one memory operand.
+- 25 were reproduced by a single byte, the low byte of disp2_ (3, 21 and
+  1). The two all-ones cases were narrowed to the MOVQ load and no
+  further: no single byte reproduces them, which fits a displacement of
+  -1 but wasn't isolated.
+- With IsNZCVGapInsn made to ignore disp2, 3 of the 25 remained, all MOVQ
+  loads. That leaves the forwarder.
+The bisection covers the code this corpus translates, no more.
 
 Fix: the fields are initialized, to 0 and kInvalidCondition. That's what
 both readers assumed (the forwarder already takes a zero disp2 as "no
@@ -40,14 +48,16 @@ Tests (arena_contents_tests.cc) fill the arena pool with a pattern first,
 as an earlier translation leaves it. An instruction's unset fields must
 read as their defaults, and two guest sequences, one per reader, must
 translate to the same bytes as from a clean pool. Without the
-initializers all three fail.
+initializers all three fail. They test initialization and determinism,
+not that the translated code runs correctly.
 
 The region-corpus check's BERBERIS_TRANSLATE_CORPUS_INTERLEAVE now takes
 a count: each region is translated again after each of that many other
 regions (1 to 8), since what a translation leaves behind depends on the
 region. On the Lichess corpus, 3 regions differed with one other region
-and 28 with eight; now none do. The relocation corpus test's inconclusive
-comparisons went from 9 to 0.
+and 28 with eight; now none do. Under the 23 fills, none of the 27
+differ. The relocation corpus test's inconclusive comparisons went from 9
+to 0.
 ---
  .../berberis/backend/x86_64/machine_ir.h      |  16 +-
  heavy_optimizer/arm64/Android.bp              |   1 +
