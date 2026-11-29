@@ -14,7 +14,7 @@ Whether it does depends on where the app came from. OpenBook lists both ABIs (`r
 |---|---|---|
 | One APK that carries several ABIs (most F-Droid apps, "universal" downloads) | Android's package manager takes the first ABI of the device's list that the APK has | x86_64 |
 | F-Droid's client, for an app published as one APK per ABI | The compatible build with the highest version code. A build is compatible if it has any ABI the device lists; the order of the list isn't used | x86_64 only if the app gives its x86_64 build the highest version code. On 2026-11-28, 118 of the 475 such apps on f-droid.org didn't, Fennec (Firefox) among them |
-| Aurora Store (Google Play) | It sends the device's ABI list, in order; Play chooses | The x86_64 split, for the one app checked (VLC 3.7.2, 2026-11-29) |
+| Aurora Store (Google Play) | It sends the device's ABI list, in order; Play chooses | The x86_64 split, for the one app checked (VLC 3.7.2, Aurora Store 4.8.4, same emulator, 2026-11-29) |
 | FFUpdater | The first ABI of the device's list that it knows a download for | x86_64 for Firefox (checked) and, by its source, the other apps it has x86_64 downloads for. ARM for the apps it only knows ARM builds of: Chromium, Fennec F-Droid, Thorium |
 | A download named `arm64` | Nothing: it is the ARM build | ARM |
 
@@ -36,14 +36,15 @@ Read from the client's source at tag `2.0.2` (`08f44471`); `master` of 2026-11-2
 - **Updates install without asking** when F-Droid installed the app: automatic updates are on by default, on Wi-Fi
   (`SettingsConstants.kt:31`, `SessionInstallManager.canDoAutoUpdate`).
 
-What follows, each point seen with F-Droid 2.0.2 in an Android 17 VM with OpenBook's ABI list (2026-11-29):
+What follows. The first two points were seen with F-Droid 2.0.2 on 2026-11-29, in the Android 17 desktop emulator,
+which has the same ABI list as OpenBook; the third is from the source:
 
 - A new install of Fennec gets its ARM build, because Fennec numbers its builds armeabi-v7a, x86_64, arm64-v8a
   (for 161.0.0: 1610000, 1610010, 1610020).
 - The x86_64 build can be chosen by hand under **Versions**. F-Droid's next update replaces it with the ARM build
   of the new version, with no prompt.
-- **Ignore this update** doesn't help (from the source, `UpdateChecker.kt:139`): it hides every build up to that
-  version code, the x86_64 one included, and the next version offers the ARM build again.
+- **Ignore this update** doesn't help (`UpdateChecker.kt:139`): it hides every build up to that version code, the
+  x86_64 one included, and the next version offers the ARM build again.
 
 **No system setting changes this.** The client looks only at whether an ABI is in the list. The one lever on
 OpenBook's side would be to drop `arm64-v8a` from the list, and then no ARM-only app would install at all. The
@@ -65,8 +66,10 @@ which build F-Droid would install next, and which x86_64 build the index has:
 |---|---|
 | `native` | Runs as x86_64, and its next update does too |
 | `native now; F-Droid's next update is the ARM build` | Leave it to F-Droid and it becomes translated |
+| `native now; the next version has no x86_64 build` | The app stopped publishing one |
 | `translated; an x86_64 build exists` | The row names the build and its file |
 | `translated; the index has no x86_64 build` | An ARM-only app. This is what the translator is for |
+| `no native code` | Java or Kotlin only: nothing to translate |
 | `not in this index` | Installed from somewhere else |
 
 It leaves out two parts of the client's rule that the host can't know: the device's feature list, and the installed
@@ -81,8 +84,8 @@ app's signer (it assumes the index's preferred signer).
      `userdebug`, `adb install -r -d FILE.apk` replaces it and keeps the data.
 2. To keep it there, open the app's menu (⋮) and choose **Ignore all updates**. By the client's source, F-Droid
    then offers and installs no update for the app, and you update it yourself from **Versions**, choosing `x86_64`
-   each time (this step wasn't tried in the VM). Without it, F-Droid's automatic updates install the ARM build of
-   the next version.
+   each time (this step hasn't been tried). Without it, F-Droid's automatic updates install the ARM build of the
+   next version.
 
 That is a poor trade for an app that needs prompt updates, such as a browser. Use a source that picks x86_64 by
 itself instead.
@@ -91,7 +94,7 @@ itself instead.
 
 - **Fennec F-Droid** is one of the affected apps: F-Droid installs and updates its ARM build.
 - **Mozilla's Firefox through FFUpdater** stays on x86_64 and updates itself. FFUpdater is on F-Droid; add
-  "Firefox Browser" in it. Checked in the VM on 2026-11-29: FFUpdater 81.0.0 installed Firefox 161.0 from
+  "Firefox Browser" in it. Checked in the same emulator on 2026-11-29: FFUpdater 81.0.0 installed Firefox 161.0 from
   `archive.mozilla.org/pub/fenix/releases/161.0/android/fenix-161.0-android-x86_64/`, and it runs as x86_64.
   It is a different app from Fennec, signed by Mozilla, so it doesn't take over Fennec's tabs and logins. Firefox
   Sync carries them across.
@@ -115,10 +118,12 @@ scripts/apps/chromium-desktop.py update -s SERIAL DIR --keep
 
 - It downloads only `ChromePublic.apk` from the newest snapshot (about 180 MiB of the 490 MiB archive) into `DIR`.
 - Before anything is installed it checks the zip's CRC, the package name, that the APK's only native code is
-  x86_64, and that it is signed with the key Chromium's snapshots use.
+  x86_64, and that its signing certificate is the one Chromium's snapshots use. It reads the certificate; Android
+  verifies the signature when it installs.
 - It installs with `adb install -r`, which keeps the app's data. Android itself refuses an APK signed by another
   key or older than the installed one.
-- `--keep` pulls the installed APK into `DIR` first, as the way back.
+- `--keep` pulls the installed APK into `DIR` first. Going back to it is a downgrade, which only a preview
+  (`userdebug`) build allows, and a profile the newer build has opened may not open in the older one.
 - It won't run while Chromium is running, because the install would close it.
 - An ARM Chromium is moved to x86_64 the same way: the x86_64 build of a newer snapshot has a higher version code.
 - Snapshots that follow each other closely share a version code. When the device already has it, the tool
