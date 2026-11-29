@@ -13,7 +13,7 @@ Whether it does depends on where the app came from. OpenBook lists both ABIs (`r
 | Source | How it picks | What OpenBook gets |
 |---|---|---|
 | One APK that carries several ABIs (most F-Droid apps, "universal" downloads) | Android's package manager takes the first ABI of the device's list that the APK has | x86_64 |
-| F-Droid's client, for an app published as one APK per ABI | The compatible build with the highest version code. A build is compatible if it has any ABI the device lists; the order of the list isn't used | x86_64 only if the app gives its x86_64 build the highest version code. On 2026-11-28, 118 of the 475 such apps on f-droid.org didn't, Fennec (Firefox) among them |
+| F-Droid's client, for an app published as one APK per ABI | The compatible build with the highest version code. A build is compatible if it has any ABI the device lists; the order of the list isn't used | x86_64 only if the app gives its x86_64 build the highest version code. Fennec (Firefox) doesn't, and by the index it is one of many (see below) |
 | Aurora Store (Google Play) | It sends the device's ABI list, in order; Play chooses | The x86_64 split, for the two apps checked (VLC 3.7.2 and Firefox 160.0.1; Aurora Store 4.8.4, same emulator, 2026-11-29) |
 | FFUpdater | The first ABI of the device's list that it knows a download for | x86_64 for Firefox (checked) and, by its source, the other apps it has x86_64 downloads for. ARM for the apps it only knows ARM builds of: Chromium, Fennec F-Droid, Thorium |
 | A download named `arm64` | Nothing: it is the ARM build | ARM |
@@ -46,6 +46,11 @@ which has the same ABI list as OpenBook; the third is from the source:
 - **Ignore this update** doesn't help (`UpdateChecker.kt:139`): it hides every build up to that version code, the
   x86_64 one included, and the next version offers the ARM build again.
 
+**How many apps.** `native-builds.py --survey` applies this rule to an index. On f-droid.org's index of 2026-11-28, 475
+apps publish their newest version as separate x86_64 and ARM builds, and for 118 of them the rule picks the ARM
+build. That is computed from the index, not observed on a device: the survey leaves out the device's feature list,
+installed signers and per-app settings, which the client also weighs. Fennec is the one that was installed and seen.
+
 **No system setting changes this.** The client looks only at whether an ABI is in the list. The one lever on
 OpenBook's side would be to drop `arm64-v8a` from the list, and then no ARM-only app would install at all. The
 fix belongs in the client: among builds of one version, prefer the one for the device's first ABI.
@@ -65,7 +70,8 @@ which build F-Droid would install next, and which x86_64 build the index has:
 | Result | Meaning |
 |---|---|
 | `native` | Runs as x86_64, and its next update does too |
-| `native now; F-Droid's next update is the ARM build` | Leave it to F-Droid and it becomes translated |
+| `native now; F-Droid's next update is the ARM build` | Leave it to F-Droid and it becomes translated. The row names the new version's x86_64 build |
+| `native now; F-Droid offers this version's ARM build as an update` | The same, for the version already installed: its ARM build has the higher version code |
 | `native now; the next version has no x86_64 build` | The app stopped publishing one |
 | `translated; an x86_64 build exists` | The row names the build and its file |
 | `translated; the index has no x86_64 build` | An ARM-only app. This is what the translator is for |
@@ -125,9 +131,13 @@ scripts/apps/chromium-desktop.py update -s SERIAL DIR --keep
   verifies the signature when it installs.
 - It installs with `adb install -r`, which keeps the app's data. Android itself refuses an APK signed by another
   key or older than the installed one.
-- `--keep` pulls the installed APK into `DIR` first. Going back to it is a downgrade, which only a preview
-  (`userdebug`) build allows, and a profile the newer build has opened may not open in the older one.
+- `--keep` pulls every installed APK into `DIR` first and compares each copy's SHA-256 with the device's file.
+  Going back to it is a downgrade, which only a preview (`userdebug`) build allows, and a profile the newer build
+  has opened may not open in the older one.
 - It won't run while Chromium is running, because the install would close it.
+- A device answer that fails or can't be read stops it before the install. It is never taken for "not running" or
+  "nothing to keep".
+- It doesn't back up Chromium's profile, and it doesn't watch whether someone is using the laptop.
 - An ARM Chromium is moved to x86_64 the same way: the x86_64 build of a newer snapshot has a higher version code.
 - Snapshots that follow each other closely share a version code. When the device already has it, the tool
   installs nothing.

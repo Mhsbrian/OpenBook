@@ -103,20 +103,32 @@ def assess(app, package, abis=DEVICE_ABIS, sdk=DEVICE_SDK):
     signer = (package.get("metadata") or {}).get("preferredSigner")
     code = app.get("versionCode") or 0
     nxt = client_pick(versions, abis, sdk, code, signer)
-    # The native build to move to: one the client would call an update, else the installed version's own.
-    newer = native_pick(versions, abis, sdk, code, signer)
-    nat = newer or next((v for v in versions if v["name"] == app.get("version") and abis[0] in v["abis"]), None)
-    r["next"], r["native"] = nxt, nat
-    translated_now = now.startswith("translated")
-    next_translated = nxt is not None and (runs(nxt, abis) or "").startswith("translated")
-    if translated_now:
+
+    def native_of(name):
+        """That version's own build for the device's first ABI (or without native code), at any version code."""
+        return next((v for v in candidates(versions, abis, sdk, 0, signer)
+                     if v["name"] == name and (not v["abis"] or abis[0] in v["abis"])), None)
+
+    r["next"] = nxt
+    if now.startswith("translated"):
+        # The native build to move to: one the client would call an update, else the installed version's own.
+        nat = native_pick(versions, abis, sdk, code, signer) or native_of(app.get("version"))
         r["verdict"] = "translated; an x86_64 build exists" if nat else "translated; the index has no x86_64 build"
-    elif next_translated:
-        r["verdict"] = ("native now; F-Droid's next update is the ARM build"
-                        if newer and newer["name"] == nxt["name"] else
-                        "native now; the next version has no x86_64 build")
+    elif nxt is not None and (runs(nxt, abis) or "").startswith("translated"):
+        # The client's next update is an ARM build. Whether that version has a native build at all decides the
+        # warning, not whether the native build's version code is above the installed one: an app that numbers
+        # arm64 highest offers a native install the ARM build of the very version it already runs.
+        nat = native_of(nxt["name"])
+        if nat is None:
+            r["verdict"] = "native now; the next version has no x86_64 build"
+        elif nat["code"] > code:
+            r["verdict"] = "native now; F-Droid's next update is the ARM build"
+        else:
+            r["verdict"] = "native now; F-Droid offers this version's ARM build as an update"
     else:
+        nat = native_pick(versions, abis, sdk, code, signer) or native_of(app.get("version"))
         r["verdict"] = "native" if now == abis[0] else "no native code" if now == "none" else now
+    r["native"] = nat
     return r
 
 

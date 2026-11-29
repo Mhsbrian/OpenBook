@@ -134,6 +134,13 @@ class Assess(unittest.TestCase):
         self.assertEqual(r["verdict"], "native now; F-Droid's next update is the ARM build")
         self.assertEqual((r["next"]["code"], r["native"]["code"]), (1610020, 1610010))
 
+    def test_native_on_the_newest_version_is_offered_that_versions_arm_build(self):
+        # The x86_64 build of the newest version is installed; nothing native is above it, and the ARM build of the
+        # same version is. That version has a native build: the installed one.
+        r = self.verdict(app("org.example.browser", "161.0.0", 1610010, "x86_64"))
+        self.assertEqual(r["verdict"], "native now; F-Droid offers this version's ARM build as an update")
+        self.assertEqual((r["next"]["code"], r["native"]["code"]), (1610020, 1610010))
+
     def test_native_now_and_the_next_version_dropped_x86_64(self):
         r = N.assess(app("org.example.dropped", "1.0", 13, "x86_64"), DROPPED_X86, ABIS, 37)
         self.assertEqual(r["verdict"], "native now; the next version has no x86_64 build")

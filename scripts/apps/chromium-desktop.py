@@ -18,8 +18,11 @@ certificate is read from the APK's signature block, not verified; Android verifi
 and refuses an APK signed by another key or older than the installed one (the tool never passes -d).
 
 update refuses to run while Chromium is running, because the install would close it (--while-running overrides).
---keep pulls the installed APK into DIR first, as the way back. On the G14, run it under scripts/g14-lock.sh with
-the usual idle gate. Snapshots are development builds of Chromium's main branch: unbranded, with no stable channel.
+--keep pulls every installed APK into DIR first and compares each copy's SHA-256 with the device's file. A device
+answer that fails or can't be read stops the update before the install: it is never taken for "not running" or
+"nothing to keep". The tool doesn't back up Chromium's profile and doesn't watch for someone using the laptop: on
+the G14, run it under scripts/g14-lock.sh with the usual idle gate and profile backup. Snapshots are development
+builds of Chromium's main branch: unbranded, with no stable channel.
 """
 import argparse
 import hashlib
@@ -277,7 +280,18 @@ def decide(installed, apk):
     return "install" if apk["versionCode"] > installed["versionCode"] else "current"
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(4 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class Device:
+    """The device, through adb. A query that didn't clearly succeed raises Fail: an answer that can't be read is
+    never taken for "no", because the update's safeguards rest on these answers."""
+
     def __init__(self, adb, serial):
         self.cmd = [adb, "-s", serial]
 
@@ -285,15 +299,60 @@ class Device:
         r = subprocess.run(self.cmd + list(args), capture_output=True, text=True, timeout=timeout)
         return r.returncode, (r.stdout + r.stderr).strip()
 
+    def query(self, what, command):
+        rc, text = self.run("shell", command)
+        if rc:
+            raise Fail(f"could not read {what} (adb exit {rc}): {text[-200:] or 'no output'}")
+        return text
+
     def package(self):
-        return parse_package(self.run("shell", f"dumpsys package {PACKAGE}")[1])
+        return parse_package(self.query("the installed package", f"dumpsys package {PACKAGE}"))
 
     def running(self):
-        return bool(self.run("shell", f"pidof {PACKAGE}")[1])
+        """True or False only when the device's own pidof said so; its exit status comes back in the output, so a
+        dropped connection or a missing tool can't pass for "not running"."""
+        text = self.query("whether Chromium is running", f"pidof {PACKAGE}; echo pidof=$?")
+        lines = text.split()
+        status, pids = (lines[-1] if lines else ""), lines[:-1]
+        if status == "pidof=0" and pids and all(p.isdigit() for p in pids):
+            return True
+        if status == "pidof=1" and not pids:
+            return False
+        raise Fail(f"could not tell whether Chromium is running: {text[-200:] or 'no output'}")
 
     def paths(self):
-        return [l.split(":", 1)[1] for l in self.run("shell", f"pm path {PACKAGE}")[1].split()
-                if l.startswith("package:")]
+        """Every installed APK of the package: at least one, or Fail."""
+        lines = self.query("the installed APK paths", f"pm path {PACKAGE}").split()
+        paths = [l.split(":", 1)[1] for l in lines if l.startswith("package:/")]
+        if not paths or len(paths) != len(lines):
+            raise Fail(f"could not read the installed APK paths: {' '.join(lines)[-200:] or 'no output'}")
+        return paths
+
+    def sha256(self, path):
+        text = self.query(f"the SHA-256 of {path}", f"sha256sum '{path}'")
+        digest = text.split()[0] if text.split() else ""
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise Fail(f"could not read the SHA-256 of {path}: {text[-200:] or 'no output'}")
+        return digest
+
+    def keep(self, out_dir, version_code, log=print):
+        """Pull every installed APK into out_dir and prove each copy: the pull succeeded and the copy's SHA-256 is
+        the device file's. Returns what was kept; raises Fail if any part of that is missing."""
+        kept = []
+        for n, path in enumerate(self.paths()):
+            name = os.path.join(out_dir, f"installed-{version_code}-{n}.apk")
+            want = self.sha256(path)
+            if os.path.exists(name):
+                os.remove(name)
+            rc, text = self.run("pull", path, name)
+            if rc or not os.path.isfile(name):
+                raise Fail(f"could not keep {path}: {text[-200:] or 'no file arrived'}")
+            got = sha256_file(name)
+            if got != want:
+                raise Fail(f"the kept copy of {path} differs from the device's file ({got} != {want})")
+            log(f"kept {name} sha256 {got}")
+            kept.append({"device_path": path, "file": name, "sha256": got})
+        return kept
 
 
 def update(dev, out_dir, keep=False, while_running=False, rev=None, log=print):
@@ -312,15 +371,13 @@ def update(dev, out_dir, keep=False, while_running=False, rev=None, log=print):
             + ("" if before.get("primaryCpuAbi") == ABI else f"; but it runs as {before.get('primaryCpuAbi')}: "
                "Android won't replace it with an older or equal x86_64 build without removing the app"))
         return {"result": "current", "before": before, "snapshot": rev, "apk": facts}
-    if dev.running() and not while_running:
-        raise Fail("Chromium is running; close it first (the install would close it), or pass --while-running")
-    if keep:
-        for n, path in enumerate(dev.paths()):
-            name = os.path.join(out_dir, f"installed-{before['versionCode']}-{n}.apk")
-            rc, text = dev.run("pull", path, name)
-            if rc:
-                raise Fail(f"could not keep {path}: {text}")
-            log(f"kept {name}")
+    # Everything from here to the install must succeed, or nothing is installed.
+    busy = "Chromium is running; close it first (the install would close it), or pass --while-running"
+    if not while_running and dev.running():
+        raise Fail(busy)
+    kept = dev.keep(out_dir, before["versionCode"], log) if keep else []
+    if not while_running and dev.running():     # asked again: keeping the APKs takes a while
+        raise Fail(busy)
     rc, text = dev.run("install", "-r", os.path.join(out_dir, facts["file"]))
     if rc or "Success" not in text:
         raise Fail(f"install refused, nothing changed: {text[-300:]}")
@@ -328,7 +385,7 @@ def update(dev, out_dir, keep=False, while_running=False, rev=None, log=print):
     log(f"now: {after.get('versionName')} ({after.get('versionCode')}), {after.get('primaryCpuAbi')}")
     if after.get("versionCode") != facts["versionCode"] or after.get("primaryCpuAbi") != ABI:
         raise Fail(f"installed, but the device reports {after}")
-    return {"result": "updated", "before": before, "after": after, "snapshot": rev, "apk": facts}
+    return {"result": "updated", "before": before, "after": after, "snapshot": rev, "apk": facts, "kept": kept}
 
 
 def main():
@@ -344,7 +401,7 @@ def main():
     u.add_argument("-s", "--serial", required=True)
     u.add_argument("dir")
     u.add_argument("--rev")
-    u.add_argument("--keep", action="store_true", help="pull the installed APK into DIR first")
+    u.add_argument("--keep", action="store_true", help="pull the installed APKs into DIR first, checked by SHA-256")
     u.add_argument("--while-running", action="store_true", help="install even if Chromium is running")
     u.add_argument("--adb", default=os.environ.get("ADB", "adb"))
     a = ap.parse_args()
