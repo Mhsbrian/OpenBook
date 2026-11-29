@@ -338,6 +338,7 @@ the 32-bit displacements and recovery points.
     would look like a mismatch when the two fresh translations, made one after the other, agree. In Lichess's
     geared-up run, one region was a mismatch, and replayed alone it matched 3 times out of 3. That fits the
     suspicion but doesn't prove it. The count stays as observed, and fresh code is installed either way.
+    **Since patch 17** (ANAL-389's fix, 2026-11-29) the same replay matches all 183,699 regions.
 
 ## 4. Security
 
@@ -441,18 +442,21 @@ the 32-bit displacements and recovery points.
   - a counter re-linked to the new entry;
   - an unwritable `private_dir`.
 - **Device:** the compat corpus and the JIT and self-modifying-code coverage, with `pcache=verify`.
-- **Heavy determinism (found in P1b).** A heavy translation isn't always a function of its input alone. Translated
-  again after other work, 3–9 of Lichess's 183,699 regions come out different, with no miscompile observed. That
-  happens on the base translator too, and zero-filling arena allocations removes it, which points to an
-  uninitialized read (suspected, not yet identified: ANAL-389).
+- **Heavy determinism (found in P1b, fixed by patch 17).** A heavy translation wasn't always a function of its input
+  alone. Translated again after other work, 3–9 of Lichess's 183,699 regions came out different, with no miscompile
+  observed. That happened on the base translator too, and zero-filling arena allocations removed it.
+  - **Cause and fix (ANAL-389, 2026-11-29):** two passes read an instruction's second displacement, which most
+    instructions never set, from reused arena memory. Patch 17 initializes it ([`digitalis.md`](digitalis.md),
+    patch 17). The numbers below are from before it; with it, no comparison is inconclusive and the `verify`
+    replay matches every region.
   - **For the checks:** a relink failure always counts as a failure. A byte difference counts as inconclusive, never
     as a pass, only when a copy also translates differently again in its own place. The default build has 9
     inconclusive comparisons; with zero-filled arenas, none and no mismatch.
   - **For `verify` (P2):** an unverified candidate never runs. Whenever `verify` can't confirm a cached region, it
     installs the fresh translation (3.7).
     - Recompiling twice can diagnose instability, but instability never authorizes cached code.
-    - Until ANAL-389 is fixed, heavy `verify` coverage is reported with its inconclusive count, not claimed
-      complete.
+    - Heavy `verify` coverage is still reported with its mismatch and inconclusive counts, not claimed complete:
+      patch 17 removes the one known cause, and a count that isn't zero has another.
 
 ## 7. Rejected alternatives
 
@@ -471,7 +475,7 @@ Each step is one pull request or one test image, and each decides something:
 | Step | What | Decides | Device |
 |---|---|---|---|
 | P1a | Relocatable lite and `code_gen_lib` output: records, typed emitters including heap resources, the pointer scan, the all-inputs differential and the fixtures. No change in behaviour | **Done, Digitalis patch 10, on the host.** Every lite region of Lichess's set is relocatable: all 183,699 persistable, no unrecorded pointer, no re-link mismatch between a module above and below 4 GiB (in-process; the second-process differential runs on the fixtures). Above 4 GiB the typed emitters keep `Movq`'s exact encoding; below it they're longer. The corpus totals 73,942,150 host bytes before and after, an equal aggregate rather than a per-translation comparison. The scan's ranges cover every translation subtable a module spans (from the review). Recording is opt-in: it costs a median 2.4% of lite translation time. Re-linking a region took 0.1 µs against 6–7 µs to translate it, but that isn't a load's whole cost | none |
-| P1b | The same for heavy: symbolic provenance on IR immediates and the fold rules | **Done, Digitalis patch 11, on the host.** Heavy-translating all 183,699 Lichess region starts: 182,912 persistable (99.6%), with no unrecorded pointer and no re-link mismatch; 785 refused for an unrepresentable fold. 9 comparisons are inconclusive (ANAL-389). The translation benchmark's total host bytes are equal for base and patch 11, an aggregate over comparable runs. Heavy translation time with recording off: +2.8% in the default host build, a measured regression that's layout-sensitive (none with aligned functions; reverting either half also removes it) but not shown to be free of added work | none |
+| P1b | The same for heavy: symbolic provenance on IR immediates and the fold rules | **Done, Digitalis patch 11, on the host.** Heavy-translating all 183,699 Lichess region starts: 182,912 persistable (99.6%), with no unrecorded pointer and no re-link mismatch; 785 refused for an unrepresentable fold. 9 comparisons are inconclusive (ANAL-389; none since patch 17). The translation benchmark's total host bytes are equal for base and patch 11, an aggregate over comparable runs. Heavy translation time with recording off: +2.8% in the default host build, a measured regression that's layout-sensitive (none with aligned functions; reverting either half also removes it) but not shown to be free of added work | none |
 | P2 | The cache: format, writer, loader (3.3's eligibility and check order), counters, `berberis.pcache` off by default, `verify`, the replay harness, the invalidation-during-load test | **Done, Digitalis patch 12, on the host.** Lichess's 183,699 region starts, mapped from their files at a new address each launch. With a 1 GiB measurement cap: lite 7.2 µs per region to translate, 3.45 µs to load; with every region geared up, 53 µs to translate, 3.6 µs to load (163,057 lite and 20,642 heavy regions loaded). At the default 128 MiB cap, 148,217 lite regions are stored, 35,482 miss, and a launch averages 4.2 µs per region. Writing adds 14% to lite translation time (3% with gear-ups). `verify` matched every loaded lite region; in the geared-up run, 183,696 matched, 2 were inconclusive and 1 was a mismatch, suspected to be context-dependent heavy output (3.7). CoreMark through the runner, in separate processes: translator time 28.5 → 5.3 ms, wall 99 → 75 ms (medians of 5). Lichess's lite set takes 169 MB, more than the cap (3.6) | none |
 | P2b | A compact record format before the device image (the P2 review) | **Done, Digitalis patch 13, on the host.** Lichess's lite set takes 100.3 MB instead of 169 MB, so all 183,699 regions fit the default cap; loading takes 1.67 µs a region (P2: 3.45 µs, at its 1 GiB measurement cap). Writing adds 15% to lite translation time. `verify` matched every loaded lite region; the geared-up run (1 GiB cap) is unchanged: 183,696 matched, 2 inconclusive, 1 mismatch (3.7). A sweep flipping every byte of a real record: each was refused, or decoded and verified, and the code installed was always the fresh translation's | none |
 | P3 | The next batched G14 test image | G14 start-up and absolute CPU before and after; correctness under `verify` | test image, one approval |

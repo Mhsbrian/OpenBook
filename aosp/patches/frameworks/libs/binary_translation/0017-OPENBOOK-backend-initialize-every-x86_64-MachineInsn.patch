@@ -1,0 +1,387 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 15:54:23 +0000
+Subject: [PATCH] OPENBOOK: backend: initialize every x86_64 MachineInsn field
+
+Heavy translation wasn't a function of its guest code alone: translated
+again after other work, a few regions came out different (ANAL-389, found
+by ANAL-381's relocation checks). The differences seen were conservative
+optimization choices, and no miscompile was observed.
+
+Cause: MachineInsnX86_64 left disp_, cond_, disp2_ and imm_ without
+initializers. An instruction sets only the operands it has, and the arena
+takes its blocks from a pool and hands them out as earlier translations
+left them. Two passes read disp2() of any instruction that uses the state
+pointer, whether or not it has a second memory operand:
+- HeavyOptimizerFrontend::IsNZCVGapInsn, which decides whether a B.cond
+  may branch on its flag setter's host flags. A leftover value near the
+  offset of cpu.flags made it refuse, and the branch went through the
+  saved NZCV instead.
+- the recovery-split get forwarder (local_guest_context_optimizer.cc),
+  which forgets the guest registers a second displacement overlaps. A
+  leftover value made it reload a register it could have forwarded.
+In both, a leftover value makes the pass more cautious.
+
+Found with a test-only build that controls what arena allocations
+contain: zero everywhere except one allocation type, or one byte of it.
+Each of the 183,699 region starts of a Lichess cold start got up to 23
+fills (what eight other regions' translations left behind, twelve fixed
+bytes, three random seeds), stopping at its first difference. On this
+corpus 27 regions differed: 25 on another translation's leftovers, 2
+only on an all-ones fill.
+- Each was reproduced by one allocation type alone: a MOVQ load (5), a
+  MOVQ store (21) or a MOVDQA load (1), all with one memory operand.
+- 25 were reproduced by a single byte, the low byte of disp2_ (3, 21 and
+  1). The two all-ones cases were narrowed to the MOVQ load and no
+  further: no single byte reproduces them, which fits a displacement of
+  -1 but wasn't isolated.
+- With IsNZCVGapInsn made to ignore disp2, 3 of the 25 remained, all MOVQ
+  loads. That leaves the forwarder.
+The bisection covers the code this corpus translates, no more.
+
+Fix: the fields are initialized, to 0 and kInvalidCondition. That's what
+both readers assumed (the forwarder already takes a zero disp2 as "no
+second operand"), and what a fresh arena block gave, so it's the output
+translations already had most of the time.
+
+Tests (arena_contents_tests.cc) fill the arena pool with a pattern first,
+as an earlier translation leaves it. An instruction's unset fields must
+read as their defaults, and two guest sequences, one per reader, must
+translate to the same bytes as from a clean pool. Without the
+initializers all three fail. They test initialization and determinism,
+not that the translated code runs correctly.
+
+The region-corpus check's BERBERIS_TRANSLATE_CORPUS_INTERLEAVE now takes
+a count: each region is translated again after each of that many other
+regions (1 to 8), since what a translation leaves behind depends on the
+region. On the Lichess corpus, 3 regions differed with one other region
+and 28 with eight; now none do. Under the 23 fills, none of the 27
+differ. The relocation corpus test's inconclusive comparisons went from 9
+to 0.
+---
+ .../berberis/backend/x86_64/machine_ir.h      |  16 +-
+ heavy_optimizer/arm64/Android.bp              |   1 +
+ heavy_optimizer/arm64/arena_contents_tests.cc | 175 ++++++++++++++++++
+ runtime/arm64/relocatable_code_test.cc        |  14 +-
+ runtime/arm64/translate_corpus_bench_test.cc  |  31 +++-
+ 5 files changed, 217 insertions(+), 20 deletions(-)
+ create mode 100644 heavy_optimizer/arm64/arena_contents_tests.cc
+
+diff --git a/backend/include/berberis/backend/x86_64/machine_ir.h b/backend/include/berberis/backend/x86_64/machine_ir.h
+index 3a75f20e..22e31a88 100644
+--- a/backend/include/berberis/backend/x86_64/machine_ir.h
++++ b/backend/include/berberis/backend/x86_64/machine_ir.h
+@@ -232,16 +232,24 @@ class MachineInsnX86_64 : public MachineInsn {
+   void set_imm(uint64_t imm) { x86_64_insn_info_.imm_ = imm; }
+ 
+  private:
++  // region digitalis
++  // Every field has an initializer (ANAL-389). An instruction sets only the operands it has, the
++  // arena hands out memory that earlier translations wrote, and passes read these fields without
++  // knowing an instruction's operands: IsNZCVGapInsn (the heavy frontend) and the recovery-split
++  // get forwarder (local_guest_context_optimizer.cc) read disp2() of any instruction that uses the
++  // state pointer. Without an initializer, such a read returned another translation's data, and
++  // the same guest code translated differently from one time to the next.
++  // endregion
+   struct {
+     MachineReg regs_[kMaxMachineRegOperands];
+-    uint32_t disp_;
++    uint32_t disp_ = 0;
+     Assembler::ScaleFactor scale_ = Assembler::kTimesOne;
+     Assembler::ScaleFactor scale2_ = Assembler::kTimesOne;
+-    Assembler::Condition cond_;
++    Assembler::Condition cond_ = Assembler::Condition::kInvalidCondition;
+     PersistentOperand imm_kind_ = PersistentOperand::kNumKinds;  // digitalis: was padding
+-    uint32_t disp2_;
++    uint32_t disp2_ = 0;
+     uint32_t imm_aux_ = 0;  // digitalis: was padding
+-    uint64_t imm_;
++    uint64_t imm_ = 0;
+   } x86_64_insn_info_;
+ };
+ 
+diff --git a/heavy_optimizer/arm64/Android.bp b/heavy_optimizer/arm64/Android.bp
+index c43e6c54..1b2c225f 100644
+--- a/heavy_optimizer/arm64/Android.bp
++++ b/heavy_optimizer/arm64/Android.bp
+@@ -83,6 +83,7 @@ cc_test_library {
+         "libberberis_runtime_primitives_headers",
+     ],
+     srcs: [
++        "arena_contents_tests.cc",
+         "frontend_tests.cc",
+         "heavy_differential_fuzz_tests.cc",
+         "heavy_memory_differential_fuzz_tests.cc",
+diff --git a/heavy_optimizer/arm64/arena_contents_tests.cc b/heavy_optimizer/arm64/arena_contents_tests.cc
+new file mode 100644
+index 00000000..9175da8e
+--- /dev/null
++++ b/heavy_optimizer/arm64/arena_contents_tests.cc
+@@ -0,0 +1,175 @@
++/*
++ * Copyright (C) 2026 The OpenBook Authors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A heavy translation is a function of its guest code, not of what the arena's memory held
++// (ANAL-389). The arena takes its blocks from a pool and returns them unchanged, so a translation
++// builds its IR on top of an earlier translation's data. These tests fill the pool with a pattern
++// first, the way an earlier translation would, and expect the same instructions and the same code
++// as from a clean pool.
++
++#include "gtest/gtest.h"
++
++#include <sys/mman.h>
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "berberis/assembler/machine_code.h"
++#include "berberis/backend/x86_64/machine_ir.h"
++#include "berberis/backend/x86_64/machine_ir_builder.h"
++#include "berberis/base/arena_alloc.h"
++#include "berberis/guest_state/guest_addr.h"
++#include "berberis/guest_state/guest_state.h"
++#include "berberis/heavy_optimizer/arm64/heavy_optimize_region.h"
++
++namespace berberis {
++
++namespace {
++
++// Leaves every block the arena pool keeps filled with `pattern`. Chunks are below the size that
++// gets a block of its own, and twice the pool's limit is written, so each block the pool hands out
++// next has been written here.
++void FillArenaPool(uint32_t pattern) {
++  Arena arena;
++  constexpr size_t kChunk = 1024;
++  static_assert(kChunk < arena_internal::kMaxAllocSizeInDefaultArenaBlock);
++  for (size_t done = 0; done < 2 * arena_internal::kMmapPoolSizeLimit; done += kChunk) {
++    auto* words = static_cast<uint32_t*>(arena.Alloc(kChunk, alignof(uint32_t)));
++    std::fill_n(words, kChunk / sizeof(uint32_t), pattern);
++  }
++}
++
++// What an unset 32-bit field must not read as: all ones (a displacement of -1, which overlaps the
++// first guest registers), the offset of cpu.flags (which the NZCV gap check looks for), and bytes
++// that are no small number.
++const uint32_t kPatterns[] = {0xffffffffu,
++                              static_cast<uint32_t>(offsetof(ThreadState, cpu.flags)),
++                              0xa5a5a5a5u};
++
++TEST(Arm64HeavyArenaContents, AnInstructionsUnsetFieldsDontComeFromTheArena) {
++  for (uint32_t pattern : kPatterns) {
++    SCOPED_TRACE(testing::Message() << "arena pool filled with 0x" << std::hex << pattern);
++    FillArenaPool(pattern);
++    Arena arena;
++    x86_64::MachineIR machine_ir(&arena);
++    x86_64::MachineIRBuilder builder(&machine_ir);
++    builder.StartBasicBlock(machine_ir.NewBasicBlock());
++    MachineReg reg = machine_ir.AllocVReg();
++
++    // One memory operand: no second displacement, no immediate, no condition.
++    const auto* load = x86_64::AsMachineInsnX86_64(
++        builder.Gen<x86_64::MovqRegOp>(reg, {.base = x86_64::kMachineRegRBP, .disp = 8}));
++    EXPECT_EQ(load->disp(), 8u);
++    EXPECT_EQ(load->disp2(), 0u);
++    EXPECT_EQ(load->imm(), 0u);
++    EXPECT_EQ(load->cond(), x86_64::Assembler::Condition::kInvalidCondition);
++
++    const auto* store = x86_64::AsMachineInsnX86_64(
++        builder.Gen<x86_64::MovqOpReg>({.base = x86_64::kMachineRegRBP, .disp = 16}, reg));
++    EXPECT_EQ(store->disp(), 16u);
++    EXPECT_EQ(store->disp2(), 0u);
++
++    // An immediate and nothing else.
++    const auto* mov = x86_64::AsMachineInsnX86_64(builder.Gen<x86_64::MovqRegImm>(reg, 5));
++    EXPECT_EQ(mov->imm(), 5u);
++    EXPECT_EQ(mov->disp(), 0u);
++    EXPECT_EQ(mov->disp2(), 0u);
++    EXPECT_EQ(mov->cond(), x86_64::Assembler::Condition::kInvalidCondition);
++  }
++}
++
++// subs x8, x1, x3; b.hs: the frontend branches on the host flags of the SUBS when everything
++// between the flag store and the branch passes IsNZCVGapInsn. One of those instructions is the
++// store of x8, and the check reads its second displacement.
++const uint32_t kCompareAndBranch[] = {
++    0xeb030028,  // subs x8, x1, x3
++    0x54000062,  // b.hs .+12
++    0x2a1f03e0,  // mov w0, wzr
++    0xd65f03c0,  // ret
++    0x52800020,  // mov w0, #1
++    0xd65f03c0,  // ret
++};
++
++// A store that can fault splits the block. x0 is read before the split and again after it, and
++// the MRS between them loads from the thread state outside the guest registers. The recovery-split
++// get forwarder treats that as an unknown access and reads its second displacement too.
++const uint32_t kThreadPointerBetweenReads[] = {
++    0x3900041f,  // strb wzr, [x0, #1]
++    0xd53bd048,  // mrs x8, tpidr_el0
++    0xaa0003f3,  // mov x19, x0
++    0xf85f8115,  // ldur x21, [x8, #-8]
++    0x3900027f,  // strb wzr, [x19]
++    0xd65f03c0,  // ret
++};
++
++class Arm64HeavyArenaContentsCode : public testing::Test {
++ protected:
++  // Installed where the code pool is: within 2 GiB of the entry trampolines.
++  static constexpr size_t kSlotSize = 64 * 1024;
++
++  void SetUp() override {
++    slot_ = mmap(nullptr, kSlotSize, PROT_READ | PROT_WRITE,
++                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
++    ASSERT_NE(slot_, MAP_FAILED);
++  }
++
++  void TearDown() override { munmap(slot_, kSlotSize); }
++
++  template <size_t N>
++  std::vector<uint8_t> Translate(const uint32_t (&code)[N]) {
++    GuestAddr start = ToGuestAddr(code);
++    MachineCode machine_code;
++    auto [stop_pc, success, insns] =
++        HeavyOptimizeRegion(start, &machine_code, {.end_pc = start + N * 4});
++    EXPECT_TRUE(success);
++    EXPECT_EQ(insns, N);
++    if (machine_code.install_size() == 0 || machine_code.install_size() > kSlotSize) {
++      ADD_FAILURE() << "no code, or too much: " << machine_code.install_size();
++      return {};
++    }
++    RecoveryMap recovery_map;
++    machine_code.InstallUnsafe(static_cast<uint8_t*>(slot_), &recovery_map);
++    const auto* bytes = static_cast<const uint8_t*>(slot_);
++    return {bytes, bytes + machine_code.install_size()};
++  }
++
++  template <size_t N>
++  void ExpectTheSameCodeWhateverTheArenaHeld(const uint32_t (&code)[N]) {
++    FillArenaPool(0);
++    std::vector<uint8_t> clean = Translate(code);
++    ASSERT_FALSE(clean.empty());
++    for (uint32_t pattern : kPatterns) {
++      FillArenaPool(pattern);
++      EXPECT_EQ(Translate(code), clean) << "arena pool filled with 0x" << std::hex << pattern;
++    }
++  }
++
++  void* slot_ = MAP_FAILED;
++};
++
++TEST_F(Arm64HeavyArenaContentsCode, FusedCompareAndBranch) {
++  ExpectTheSameCodeWhateverTheArenaHeld(kCompareAndBranch);
++}
++
++TEST_F(Arm64HeavyArenaContentsCode, ThreadStateLoadBetweenTwoReadsOfARegister) {
++  ExpectTheSameCodeWhateverTheArenaHeld(kThreadPointerBetweenReads);
++}
++
++}  // namespace
++
++}  // namespace berberis
+diff --git a/runtime/arm64/relocatable_code_test.cc b/runtime/arm64/relocatable_code_test.cc
+index 49f1b71e..3af93842 100644
+--- a/runtime/arm64/relocatable_code_test.cc
++++ b/runtime/arm64/relocatable_code_test.cc
+@@ -1048,12 +1048,12 @@ TEST_F(RelocatableCodeTest, DISABLED_RegionCorpus) {
+       }
+       continue;
+     }
+-    // A heavy translation isn't always a function of its input alone. Zero-filling arena
+-    // allocations makes it so, which points to an uninitialized read (suspected, not yet
+-    // identified: ANAL-389). So a few regions come out different, with no miscompile observed, when
+-    // translated again after other work. When the re-linked copy differs from the second one AND
+-    // either copy translated again in its own place differs too, the comparison is inconclusive:
+-    // counted apart, never as a pass.
++    // A heavy translation should be a function of its input alone. It wasn't before ANAL-389's
++    // fix: an instruction field that was never set was read from reused arena memory, so a few
++    // regions came out different, with no miscompile observed, when translated again after other
++    // work. The check stays, for whatever comes next. When the re-linked copy differs from the
++    // second one AND either copy translated again in its own place differs too, the comparison is
++    // inconclusive: counted apart, never as a pass.
+     auto same_again = [&](const CorpusLib& lib, size_t slot, const Translation& first,
+                           uint8_t* at) {
+       Translation again;
+@@ -1148,7 +1148,7 @@ TEST_F(RelocatableCodeTest, DISABLED_RegionCorpus) {
+          translated ? double(scan_ns) / translated : 0.0,
+          total.persistable ? double(relink_ns) / total.persistable : 0.0);
+   printf("relink failures: %zu (counted as mismatches)\n", relink_failures);
+-  printf("inconclusive (a copy translated differently again in the same place; ANAL-389): %zu\n",
++  printf("inconclusive (a copy translated differently again in the same place): %zu\n",
+          inconclusive);
+   for (const auto& e : uncovered_examples) {
+     printf("  %s\n", e.c_str());
+diff --git a/runtime/arm64/translate_corpus_bench_test.cc b/runtime/arm64/translate_corpus_bench_test.cc
+index 2463230c..3f670610 100644
+--- a/runtime/arm64/translate_corpus_bench_test.cc
++++ b/runtime/arm64/translate_corpus_bench_test.cc
+@@ -38,6 +38,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <ctime>
++#include <iterator>
+ #include <string>
+ #include <tuple>
+ #include <utility>
+@@ -166,10 +167,17 @@ TEST(DigitalisBench, DISABLED_TranslateRegionCorpus) {
+   // Bytes of each region's first-pass translation (heavy only), installed at `slot`, to count the
+   // regions a later pass translates differently.
+   std::vector<std::vector<uint8_t>> first_pass(heavy ? regions.size() : 0);
+-  // BERBERIS_TRANSLATE_CORPUS_INTERLEAVE=1 (heavy): each region translated, then another region,
++  // BERBERIS_TRANSLATE_CORPUS_INTERLEAVE=<n> (heavy): each region translated, then another region,
+   // then the first again in the same place; prints how many come out different. A translation
+-  // should be a function of its input alone.
++  // should be a function of its input alone. This is repeated with n different other regions (1 to
++  // 8), because what a translation leaves in the arena depends on the region (ANAL-389: eight found
++  // 25 regions where one found 3).
+   if (heavy && getenv("BERBERIS_TRANSLATE_CORPUS_INTERLEAVE") != nullptr) {
++    constexpr size_t kOtherRegion[] = {7919,     104729,   1299709,  15485863,
++                                       32452843, 49979687, 67867967, 86028121};
++    const size_t others = std::clamp<size_t>(
++        strtoul(getenv("BERBERIS_TRANSLATE_CORPUS_INTERLEAVE"), nullptr, 10), 1,
++        std::size(kOtherRegion));
+     auto translate_at_slot = [&](size_t r, std::vector<uint8_t>* out) {
+       const auto& [li, vaddr] = regions[r];
+       MachineCode machine_code;
+@@ -191,15 +199,20 @@ TEST(DigitalisBench, DISABLED_TranslateRegionCorpus) {
+     std::vector<uint8_t> again;
+     for (size_t r = 0; r < regions.size(); r++) {
+       translate_at_slot(r, &first);
+-      translate_at_slot((r * 7919 + 17) % regions.size(), &other);
+-      translate_at_slot(r, &again);
+-      if (first != again) {
+-        differs++;
+-        sizes_differ += first.size() != again.size() ? 1 : 0;
++      bool differ = false;
++      bool size_differs = false;
++      for (size_t i = 0; i < others; i++) {
++        translate_at_slot((r * kOtherRegion[i] + 17) % regions.size(), &other);
++        translate_at_slot(r, &again);
++        differ |= first != again;
++        size_differs |= first.size() != again.size();
+       }
++      differs += differ ? 1 : 0;
++      sizes_differ += size_differs ? 1 : 0;
+     }
+-    printf("BENCH translate-corpus heavy interleaved: %zu regions, %zu differ (%zu in size)\n",
+-           regions.size(), differs, sizes_differ);
++    printf("BENCH translate-corpus heavy interleaved: %zu regions, %zu other region%s each, "
++           "%zu differ (%zu in size)\n",
++           regions.size(), others, others == 1 ? "" : "s", differs, sizes_differ);
+     munmap(slot, kSlot);
+     return;
+   }
