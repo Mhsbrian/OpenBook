@@ -14,13 +14,13 @@ Whether it does depends on where the app came from. OpenBook lists both ABIs (`r
 |---|---|---|
 | One APK that carries several ABIs (most F-Droid apps, "universal" downloads) | Android's package manager takes the first ABI of the device's list that the APK has | x86_64 |
 | F-Droid's client, for an app published as one APK per ABI | The compatible build with the highest version code. A build is compatible if it has any ABI the device lists; the order of the list isn't used | x86_64 only if the app gives its x86_64 build the highest version code. On 2026-11-28, 118 of the 475 such apps on f-droid.org didn't, Fennec (Firefox) among them |
-| Aurora Store (Google Play) | It sends the device's ABI list, in order; Play chooses | The x86_64 split, for the one app checked (VLC 3.7.2, Aurora Store 4.8.4, same emulator, 2026-11-29) |
+| Aurora Store (Google Play) | It sends the device's ABI list, in order; Play chooses | The x86_64 split, for the two apps checked (VLC 3.7.2 and Firefox 160.0.1; Aurora Store 4.8.4, same emulator, 2026-11-29) |
 | FFUpdater | The first ABI of the device's list that it knows a download for | x86_64 for Firefox (checked) and, by its source, the other apps it has x86_64 downloads for. ARM for the apps it only knows ARM builds of: Chromium, Fennec F-Droid, Thorium |
 | A download named `arm64` | Nothing: it is the ARM build | ARM |
 
 Google Play's rule for an app published as several APKs is the same as F-Droid's: the compatible APK with the
 highest version code ([Multiple APK support](https://developer.android.com/google/play/publishing/multiple-apks),
-read 2026-11-29). Apps published as bundles get splits for the device instead, as VLC did.
+read 2026-11-29). Apps published as bundles get splits for the device instead, as VLC and Firefox did.
 
 ## F-Droid's rule
 
@@ -93,10 +93,13 @@ itself instead.
 ## Firefox
 
 - **Fennec F-Droid** is one of the affected apps: F-Droid installs and updates its ARM build.
-- **Mozilla's Firefox through FFUpdater** stays on x86_64 and updates itself. FFUpdater is on F-Droid; add
-  "Firefox Browser" in it. Checked in the same emulator on 2026-11-29: FFUpdater 81.0.0 installed Firefox 161.0 from
-  `archive.mozilla.org/pub/fenix/releases/161.0/android/fenix-161.0-android-x86_64/`, and it runs as x86_64.
-  It is a different app from Fennec, signed by Mozilla, so it doesn't take over Fennec's tabs and logins. Firefox
+- **Mozilla's Firefox** (`org.mozilla.firefox`) arrived as x86_64 from both sources checked in the same emulator on
+  2026-11-29:
+  - **Aurora Store** 4.8.4, anonymous account: Firefox 160.0.1 with the `config.x86_64` split.
+  - **FFUpdater** 81.0.0 ("Firefox Browser"): Firefox 161.0 from
+    `archive.mozilla.org/pub/fenix/releases/161.0/android/fenix-161.0-android-x86_64/`. FFUpdater's last commit
+    is from 2026-06-27, and its tracker has an open notice that it is no longer maintained (#789).
+- It is a different app from Fennec, signed by Mozilla, so it doesn't take over Fennec's tabs and logins. Firefox
   Sync carries them across.
 
 ## Chromium
