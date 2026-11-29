@@ -18,6 +18,7 @@ The docs are grouped below by purpose. Their file names stay as they are, becaus
 | [`gpu-diagnostics.md`](gpu-diagnostics.md) | Per-app GPU diagnostics over adb: Radeon vs NVIDIA runs, frame pacing, stops, the summary table |
 | [`app-performance.md`](app-performance.md) | Per-app performance over adb: ARM translation, ART compilation, start-up times, CPU attribution, power settings |
 | [`arm-performance.md`](arm-performance.md) | ARM translation performance: the pinned corpus, translated-vs-native A/B method, simd-bench, ranking rule |
+| [`native-apps.md`](native-apps.md) | Keeping apps on their x86_64 builds: what each store installs, F-Droid's rule, Firefox, and updating Chromium's x86_64 snapshots |
 | [`touchpad-behavior.md`](touchpad-behavior.md) | How the G14's touchpad behaves and how to check it |
 
 ## Build and release

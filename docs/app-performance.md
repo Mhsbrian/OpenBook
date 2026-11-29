@@ -97,6 +97,7 @@ For each app:
   - An app's Java and Kotlin always run as x86_64: ART compiles an arm64 app's dex for x86_64
     (`ro.dalvik.vm.isa.arm64=x86_64`). Only the app's `.so` libraries go through the bridge.
   - If the installed set has no x86_64 libraries, the publisher may still offer them in another build or split.
+    `scripts/apps/native-builds.py` checks an inventory against F-Droid's index ([`native-apps.md`](native-apps.md)).
 - **Framework hint**, taken from the library names: Flutter, Unity, Unreal, React Native, .NET, Godot, Cocos2d-x, Qt,
   Chromium or Gecko. It's a hint, not proof. "unknown" means the app has native code that matches none of these.
 - **ART's compiler filter and reason** for each dex file, from `pm art dump`. Examples are `speed-profile/install`,
