@@ -178,9 +178,9 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
           patch also removes it.
         - That doesn't show the patch adds no work, though: provenance is still initialized and checked with recording
           off.
-      - **Found on the way:** heavy translation isn't always a function of its input. Re-translated after other work, 3–9
-        of the 183,699 regions come out different (no miscompile observed), on the base translator too. Zero-filling
-        arena allocations removes it, which points to an uninitialized read (suspected, not yet identified: ANAL-389).
+      - **Found on the way:** heavy translation wasn't always a function of its input. Re-translated after other work,
+        3–9 of the 183,699 regions came out different (no miscompile observed), on the base translator too.
+        Zero-filling arena allocations removed it. Patch 17 has the cause and the fix (ANAL-389).
   12. A persistent translation cache, off by default (ANAL-381, step P2 of
       [`digitalis-translation-cache.md`](digitalis-translation-cache.md)).
       - **What:** translations of file-backed guest code are kept in the app's `code_cache/berberis` and installed on a
@@ -227,7 +227,7 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
           - in the geared-up run, 183,696 matched, 2 were inconclusive and 1 was a mismatch, a heavy region in
             `linker64`. Replayed alone, in a replay that writes its own cache, it matched 3 times out of 3. That
             suggests heavy output that depends on what was translated before (ANAL-389), but doesn't prove the
-            original record was sound. Fresh code was installed for all three.
+            original record was sound. Fresh code was installed for all three. With patch 17, all 183,699 match.
         - **CoreMark through the runner, in separate processes:**
           - the second launch loaded 1,392 regions and translated 6;
           - translator time fell from 28.5 ms to 5.3 ms, and wall time from 99 ms to 75 ms (medians of 5);
@@ -304,6 +304,58 @@ The bridge is part of the normal product build (`scripts/aosp-build.sh`). Nothin
       - **Result:** in QEMU (`ob20261105.1` with the patched library), ContentShell r1733160 arm64 runs WebAssembly,
         and ANAL-379's `jitcheck.html` with all 10 tasks, wasm included, matches the reference in 6 of 6 loads,
         translated and native. Upstream AOSP Berberis (`main`, read 2026-11-06) has the same gap.
+  17. Every x86_64 MachineIR instruction field has an initializer (ANAL-389).
+      - **What it fixes:** a heavy translation wasn't a function of its guest code alone. Translated again after
+        other work, a few of Lichess's 183,699 region starts came out different: 3 with one other region translated
+        in between, 28 with eight. Both forms were correct code, and no miscompile was observed.
+      - **Cause:** `MachineInsnX86_64` left `disp_`, `cond_`, `disp2_` and `imm_` without initializers. An instruction
+        sets only the operands it has, and the arena hands out blocks as earlier translations left them. Two passes
+        read `disp2()` of any instruction that uses the state pointer, even one with a single memory operand:
+        - `IsNZCVGapInsn` (the heavy frontend) decides whether a `B.cond` may branch on its flag setter's host
+          flags. A leftover value near the offset of `cpu.flags` made it refuse, and the branch went through the
+          saved NZCV instead;
+        - the recovery-split get forwarder (`local_guest_context_optimizer.cc`) forgets the guest registers a second
+          displacement overlaps. A leftover value made it reload a register it could have forwarded.
+
+        A leftover value could only make either pass more cautious, which is why the code stayed correct.
+      - **How it was found:** a test-only build controlled what arena allocations contained, one allocation type and
+        one byte at a time. 27 regions depended on the arena's contents: 25 on what another translation left there
+        and 2 more on an all-ones fill. Every one went through `disp2_` of a `MOVQ` or `MOVDQA` with one memory
+        operand. With `IsNZCVGapInsn` made to ignore `disp2`, 3 of the 25 remained: the forwarder's.
+      - **How:** the fields default to 0 and `kInvalidCondition`. That's what both readers assumed, and what a fresh
+        arena block gave, so it's the output translations already had most of the time.
+      - **Tests:** `arena_contents_tests.cc` fills the arena pool with a pattern first, as an earlier translation
+        leaves it. An instruction's unset fields must read as their defaults, and two guest sequences, one per
+        reader, must translate to the same bytes as from a clean pool. Without the initializers all three fail.
+      - **The corpus check:** `BERBERIS_TRANSLATE_CORPUS_INTERLEAVE=<n>` now translates each region again after each of
+        `n` other regions (1 to 8), since what a translation leaves behind depends on the region.
+      - **Host results** (2026-11-29, Lichess's 183,699 region starts):
+
+        | Check | Before | After |
+        |---|---|---|
+        | Regions that differ when translated again after 1 other region | 3 | 0 |
+        | The same, after each of 8 other regions | 28 | 0 |
+        | Regions that depend on the arena's contents (test-only build, 23 fills) | 27 | 0 |
+        | Relocation corpus test, inconclusive comparisons | 9 | 0 |
+        | The cache's `verify` replay, every region geared up | 183,696 match, 1 mismatch, 2 inconclusive | 183,699 match |
+
+        - the relocation corpus test's other counts are unchanged: 182,912 persistable, 785 refused, no unrecorded
+          pointer and no re-link mismatch. The translation benchmark's total is unchanged at 57,713,707 host bytes;
+        - heavy translation time isn't slower: the fixed build was faster in 6 of 6 rotated rounds (median 0.966 of
+          the same tree without the initializers). The machine was shared with other runs, so that isn't a measured
+          speed-up.
+      - **VM result** (2026-11-29, QEMU: `ob20261106.1` with the library bind-mounted, ContentShell r1733160's page task,
+        the cache written by a first launch, then two `verify` launches):
+
+        | Library | `verify` launch | Matched | Mismatches | Inconclusive |
+        |---|---|---|---|---|
+        | Patches 1–16 | 1 | 187,646 | 1 | 0 |
+        | Patches 1–16 | 2 | 188,834 | 1 | 1 |
+        | Patches 1–17 | 1 | 187,697 | 0 | 0 |
+        | Patches 1–17 | 2 | 188,682 | 0 | 0 |
+
+        The mismatch is the same heavy record in both launches, and the one ANAL-381's VM run reported on 2026-11-06.
+        Not yet run on the G14.
 - **ART patch** (`aosp/patches/art/`): `libnativebridge` sets `Build.CPU_ABI` and `CPU_ABI2` for bridged apps again (the Fennec fix).
 - **Device:** `device/anybook/common/native-bridge/`:
   - `native-bridge.mk` inherits Digitalis's `enable_arm64_to_x86_64.mk` and adds `openbook_bridge_check`;
