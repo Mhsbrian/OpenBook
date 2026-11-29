@@ -13,6 +13,9 @@ Labels: **C** = confirmed, measured in a VM or read in the pinned source (the ro
 - **Icons outside the launcher use a hook, not overlays** (C, §6). An overlay on an app's icon also changes the icon on the package installer's and the device-admin screens, cannot reach an app that declares `<overlayable>`, and cannot carry an image from anywhere but an APK.
 - **Font pairings change four framework values** (C, §5). Text that asks for Material's `variable-*` families stays in Google Sans Flex: remapping those at runtime needs signed font files, is device-wide and reaches only restarted processes.
 - **Applying is a journalled sequence, not a transaction.** Each part is read back from the platform. A failed part rolls the earlier ones back. The parts land one after another over about 0.2 to 0.5 s (C, §4.4); nothing promises they change on screen at the same instant.
+- **Undo belongs to one apply** and ends the moment anything differs from what that apply wrote (§4.6).
+- **The gallery shows saved cards; only the editor is live.** One window can hold one live launcher preview, and that preview draws the pinned apps' icons and nothing else of the desk (C, §3.7). Themes draws the rest.
+- **Day and night are one theme.** The launcher, which is always running, tells Themes when light and dark switch (H, §4.7).
 - **A fresh install looks exactly as it does today.** Themes writes nothing until the person applies a theme.
 
 ## 1. What a theme is
@@ -22,7 +25,7 @@ One named bundle of the choices below, applied in one step and editable part by 
 | Part | What the person chooses | Applied through | Read back from |
 |---|---|---|---|
 | Colour | from the wallpaper or a seed colour; a style (Tonal spot, Vibrant, Expressive, Spritz, Rainbow, Fruit salad, Monochrome); light, dark or automatic; contrast | `Settings.Secure` `theme_customization_overlay_packages`; `UiModeManager`; `Settings.Secure` `contrast_level` | the framework's `system_accent*` and `system_neutral*` colours, resolved in Themes's own context, against the palette computed for the seed, style and contrast |
-| Wallpaper | one of OpenBook's eight, or an image | `WallpaperManager` | `WallpaperManager.getWallpaperId` |
+| Wallpaper | one of OpenBook's eight, or an image; optionally one for light and one for dark (§4.7) | `WallpaperManager` | `WallpaperManager.getWallpaperId` |
 | Icons: shape | Circle, Square, 4-sided cookie, 7-sided cookie, Arch | the launcher's `/shape`, and `config_icon_mask` in Themes's overlay (the path the launcher lists for that shape) | the launcher's `/shape_options`; the resolved string |
 | Icons: style | the app's own, Minimal, or an installed icon pack; one app's icon; names on or off | the launcher's provider (§6.1) | the same provider |
 | Type | a pairing: headline and body font | the four `config_*FontFamily` values in Themes's overlay | the resolved strings |
@@ -132,6 +135,20 @@ A throwaway `dev.openbook.themes`, privileged, in `/system_ext/priv-app`, signed
 - **The target is not debuggable** (`android` has no `DEBUGGABLE` flag), so the enable went through the `CHANGE_OVERLAY_PACKAGES` check and not through the debuggable-target shortcut in `OverlayActorEnforcer.java:107-151` (C).
 - **`Resources.getSystem()` in the app's process never showed the new values;** the app context's resources did (C). Readback uses the app context.
 
+### 3.7 The launcher's preview surface (S5)
+
+The stand-in asked the launcher's `get_preview` for differently themed cards, as Wallpaper & style asks for its one preview (`GridCustomizationsProxy.java:377-417`; the earlier preview is destroyed at `:387`).
+
+| Question | Result |
+|---|---|
+| Two cards at once in one window | **only the last one draws.** Every `SurfaceView` in a window has the same host token, and the launcher destroys an earlier preview with the same host token and display. With six cards, the sixth drew (C) |
+| What a preview draws | the person's pinned apps as a row of icons, on a transparent surface. No wallpaper, no glass bar, no window header, no pointer (C) |
+| Editing a card: shape to Square, then Minimal | the card's icons changed. The real desktop still read `circle` and Minimal off, and its taskbar was unchanged: a preview has its own preferences (C) |
+| Cancelling | an unknown message destroys that preview; so does a new request on the same host token; closing the window released everything (preview layers 14 → 1) (C) |
+| Cost | a request returned in 26 to 59 ms. The launcher's PSS rose from 44 MB to 58–61 MB while a preview was up, and fell to 48–55 MB after release (C) |
+| A saved picture of a card | the launcher's one-shot `get_preview_bitmap` returned a 655×665 bitmap in 153 to 165 ms and left a live preview in the same window alive. It takes colours, not a shape or an icon style (C) |
+| Copying a live preview's pixels | not possible from the app: `PixelCopy` of the `SurfaceView` returned no data, and of the window returned only the app's own drawing (C) |
+
 ## 4. Applying a theme
 
 ### 4.1 Order
@@ -188,6 +205,60 @@ The parts reach the screen one after another, each process redrawing when its ow
 - **Themes never writes on its own,** and recovery leaves a part alone when its value is neither the theme's nor the snapshot's (§4.3).
 - **Ignored when comparing colour:** `_applied_timestamp` and `color_both`, and SystemUI dropping the seed after a wallpaper change (§3.1).
 - **Shape has two homes.** The launcher's pick is the truth. The system mask in Themes's overlay is derived from it. If the person picks another shape in Wallpaper & style, Settings and notifications keep the old one until a theme is applied again; Themes shows that as part of the unsaved look.
+
+### 4.6 Undo
+
+Undo is a separate thing from the journal. The journal exists only while an apply is running and serves recovery (§4.3). When an apply completes, its snapshot becomes that apply's **Undo record**: every part's previous value, the copy of the previous wallpaper, and every value the apply wrote (the new wallpaper's id included).
+
+- **Undo is valid only while the platform still reads exactly what that apply wrote,** for every part. Themes checks when it shows the offer and again when Undo is pressed.
+- **It ends, and its kept wallpaper is deleted, when:**
+
+  | Event | Why |
+  |---|---|
+  | another apply completes | that apply has its own Undo |
+  | the wallpaper or any setting of §1 is changed by hand (Wallpaper & style, Settings, the launcher) | a value differs from what the apply wrote; restoring would overwrite a later choice |
+  | light and dark switch, by hand or on schedule | the mode differs from what the apply wrote, and with a day/night theme Themes has replaced the wallpaper since |
+  | Undo is used | it is used up; there is no undo of an Undo |
+
+- **Never partial.** A record that no longer matches is gone as a whole; Themes does not restore "the parts that still match".
+- **Undo is an apply:** the same coordinator, journal, readback and rollback, with the snapshot as its theme. It leaves no Undo record of its own.
+- It has no time limit and survives a restart of Themes and a reboot, as long as it is still valid.
+
+All of §4.6 is design (H: ANAL-488 builds and tests it).
+
+### 4.7 Day and night
+
+A theme may name a light and a dark wallpaper. One wallpaper for both stays valid.
+
+- **What the platform gives** (C): a switch by hand changes `Settings.Secure` `ui_night_mode`; a switch on a schedule changes no setting at all, and `UiModeManagerService` sends no broadcast for either (VM, `s5/night-mode-settings.txt`; source). So nothing the platform stores or sends can start Themes at a scheduled switch.
+- **Who tells Themes** (H: ANAL-498 builds and measures it): OpenBook Launcher. It is always running and receives the configuration change. On a light/dark change, and once at its own start, it sends one explicit broadcast to a receiver in Themes. The launcher shares its identity with the broadcast and Themes accepts it from the launcher only. A forged one could do no more than make Themes check the wallpaper against the current mode.
+- **What keeps Themes able to hear it:** that receiver is a manifest component, enabled only while the applied theme has a pair. Themes does not stay running, and nothing polls. With no pair applied, the broadcast reaches nothing.
+- **One coordinator.** The receiver runs an ordinary apply of one part, the matching wallpaper (and its seed, when colour comes from the wallpaper): journalled, read back, rolled back like any other.
+- **What the person set by hand wins.** Before writing, the coordinator checks that the wallpaper's id is still the one Themes last wrote. If it is not, the person has chosen another wallpaper since: nothing is written, and the receiver is disabled until the next apply. The colour is rewritten only if the setting is still what Themes wrote (§4.5).
+- **Colour follows at once,** although the switch runs in the background, because the seed is written explicitly (C, §3.1).
+- **Undo ends at a switch** (§4.6).
+- **Not promised:** that the wallpaper changes in the same frame as the colours. Themes has to start first. ANAL-498 measures the gap on screen before any wording describes it.
+- **Not chosen: a live wallpaper that draws both images.** It would need no messenger, but the platform would no longer hold an image: Overview's desk tiles read the wallpaper image, and Wallpaper & style's tools expect one.
+
+### 4.8 Before Apply: live desks, saved cards and proposals
+
+**How the gallery and the editor are hosted** (decided from §3.7):
+- **The gallery shows saved cards.** A card is a picture, made once and kept until the theme, the pinned apps or the icon version changes. A gallery of live previews is not possible: one window holds one.
+- **The editor has the one live preview.** It is requested when the editor opens, edited through its message channel, and destroyed when the editor closes (the window going away releases it; Themes also sends the release itself). Nothing the editor does reaches the real desktop before Apply (C, §3.7).
+- **Who draws what on a desk:**
+
+  | Part of the desk | Drawn by | Basis |
+  |---|---|---|
+  | The pinned apps' icons, in a shape and an icon style | the launcher: live in the editor, `get_preview_bitmap` for a card | C, §3.7 |
+  | Wallpaper, the glass bar and its marks, a window header in the theme's type, the pointer | Themes, from the theme's own values and the launcher's design tokens | design; the launcher's preview draws none of them (C) |
+  | Colours | the platform's palette code, below | design |
+
+- **One small launcher change is needed for cards:** a preview request has to carry the shape and the icon style. Today the bitmap path takes colours only, and the live path takes shape and style as messages after it is created (C). Until that lands, a card's icons are in the current shape and style, and the editor's live preview is exact.
+- **Fallback, always available:** Themes draws the whole card itself, with the apps' own icons under the theme's mask. The prototype (ANAL-497) draws that form.
+
+**Colours shown before an apply come from the platform's own palette code,** for the pinned release: `WallpaperColors.fromBitmap`, `ColorScheme.getSeedColors` and `ColorScheme` from the `monet` and `libmonet` libraries in the same tree, which is what SystemUI runs (`ThemeOverlayController.java:306`) and what Wallpaper & style links. The inputs are the same four: seed, style, light or dark, contrast. So a preview, a proposal and the readback after an apply (§1) are all computed by one piece of code. `scripts/brand/monet.py` is not that: it follows the 2025 colour specification where the platform asks for 2026 (its own header says so), and stays a prediction for design renders.
+
+**A theme from a picture** (ANAL-499) is three themes made by Themes from one image: the picture as wallpaper, its first seed, and the styles Tonal spot (calm), Vibrant (vivid) and Monochrome (mono). The rest of each recipe is `docs/themes-design.md`'s. A proposal is an ordinary unsaved theme: shown as a card, applied and undone like any other. The picture passes the wallpaper limits of §7 first.
 
 ## 5. Type
 
@@ -274,7 +345,7 @@ A theme file is data. It is a ZIP archive holding `theme.json` and images, and n
 }
 ```
 
-- `colour.seed` is used when `source` is `seed`. `wallpaper` is `{"builtin": …}` or `{"image": "wallpaper.jpg"}`. Every part is optional; a missing part leaves that part of the look alone.
+- `colour.seed` is used when `source` is `seed`. `wallpaper` is `{"builtin": …}` or `{"image": "wallpaper.jpg"}`, or a pair: `{"light": {…}, "dark": {…}}`. Every part is optional; a missing part leaves that part of the look alone.
 - **Unknown keys are ignored. A `format` newer than Themes knows is refused** with a message that says so.
 - **Named, never carried:** fonts (a pairing's name), icon packs (a package name), sounds (a set's name). A missing one is skipped with a note.
 
@@ -283,10 +354,11 @@ A theme file is data. It is a ZIP archive holding `theme.json` and images, and n
 | Limit | Value |
 |---|---|
 | Archive | 32 MiB; 64 MiB unpacked; 256 entries; no entry above 100:1 compression |
-| Entry names | exactly `theme.json`, `wallpaper.jpg`, `wallpaper.png`, `wallpaper.webp` or `icons/<64 hex>.png`. No directories, no `..`, no absolute paths, no links, no duplicates |
+| Entry names | exactly `theme.json`, `card.png`, `wallpaper`, `wallpaper-light` or `wallpaper-dark` with `.jpg`, `.png` or `.webp`, or `icons/<64 hex>.png`. No directories, no `..`, no absolute paths, no links, no duplicates |
 | `theme.json` | 256 KiB, UTF-8, strings up to 256 characters, 512 per-app icons |
 | Wallpaper | JPEG, PNG or WebP by its content, 24 MiB, 8192 px a side |
 | Icon | PNG by its content, 512 KiB, 1024 px a side; its name is its SHA-256 |
+| Card | PNG by its content, 1 MiB, 1600×1000 px at most |
 | Values | style, shape, pairing and sound set from the fixed lists; seed `#RRGGBB`; contrast -1 to 1; pointer values in the platform's ranges |
 
 - Bounds are read before any image is decoded.
@@ -307,11 +379,19 @@ Every image in a theme has an origin, stored with the theme and written to `asse
 - Installing a pack does not give the right to pass its art on. A theme that uses a pack's icons exports references only.
 - An export contains nothing personal: no paths, no account or device names. The wallpaper is included only when the person says so.
 
+### 7.2 The card
+
+A theme file carries `card.png`, a picture of its desk, so the file looks like something before it is opened.
+
+- **At export the card is drawn by Themes from the export's own contents:** the wallpaper only if the wallpaper is in the file, sample app icons in a sample layout, the theme's shape, colours and pointer. It is never a screenshot and never the live preview, so it cannot show the person's pinned apps, a pack's artwork or a wallpaper that was left out.
+- **At import the card is an untrusted illustration.** It is decoded under the limits above and shown as the file's own picture. It is never the preview a person applies from: before Apply, Themes shows its own preview, drawn from the validated theme.
+- A file without a card is valid.
+
 ## 8. Who owns what
 
 | State | Kept by | Written by | Read by |
 |---|---|---|---|
-| Themes, the journal, images of saved themes | Themes, in its credential-protected storage | Themes | Themes |
+| Themes, the journal, the Undo record, saved cards, images of saved themes | Themes, in its credential-protected storage | Themes | Themes |
 | Colour | SystemUI; the setting in SettingsProvider | Themes, Wallpaper & style | every process, as framework colours |
 | Wallpaper | `WallpaperManagerService` | Themes, Wallpaper & style | n/a |
 | Mask and fonts | `OverlayManagerService` (one overlay owned by Themes) | Themes | every process, as framework strings |
@@ -333,6 +413,15 @@ Every image in a theme has an origin, stored with the theme and written to `asse
 - **Not requested:** `INTERACT_ACROSS_USERS`, `UPDATE_FONTS`, `QUERY_ALL_PACKAGES`, `SET_WALLPAPER_COMPONENT`, `DUMP`.
 - **No new SELinux rule.** Themes is an ordinary `priv_app`.
 
+**What this design asks of OpenBook Launcher,** all small and in our fork:
+
+| Change | For | Issue |
+|---|---|---|
+| Provider paths for packs, per-app icons, `/icon` and `/icons_version`; the icon version in the cache key | icon packs; icons outside the launcher | ANAL-489 |
+| A preview request carries the shape and the icon style | saved cards | ANAL-488 |
+| One broadcast to Themes on a light/dark change and at start | day and night | ANAL-498 |
+| All Apps redraws when the shape changes | shape reaching All Apps | ANAL-487 |
+
 ### 8.1 What still has to be confirmed on a `user` build
 
 Every run here was on `userdebug`. ANAL-488 repeats these with the real package on a `user` build, SELinux enforcing, with no root and no shell grant:
@@ -343,7 +432,8 @@ Every run here was on `userdebug`. ANAL-488 repeats these with the real package 
 | No SELinux denial for Themes | the same; `userdebug` policy can allow more |
 | What shape and fonts change on screen, and what needs a restart | root-shell overlays (S1); S5 repeated the overlay and the resolved values, and one screenshot, with the stand-in |
 | Each colour style's palette and timing | a root shell (S3); S5 repeated one preset and both wallpaper cases with the stand-in |
-| The wallpaper copy for the journal, the sound settings, the recovery receiver | not run: H |
+| The launcher's preview: one live preview per window, the bitmap path, an edit not reaching the desktop | the stand-in app on `userdebug` (S5) |
+| The wallpaper copy for the journal, the sound settings, the recovery receiver, Undo, the day/night receiver | not run: H |
 
 S2a, S2b and S4 used root too, but they decide what the platform draws, not what Themes may call.
 
@@ -363,6 +453,9 @@ S2a, S2b and S4 used root too, but they decide what the platform draws, not what
 | One part's readback before it counts as failed | 5 s | the slowest single readback seen, with the host swapping: 1.8 s (§3.1) |
 | Added boot time | none measurable: the mean of three boots within 0.3 s of the same image without a theme | 5,874 ms with the overlay, 5,945 ms without, to the end of the boot animation; single boots ranged 5,580 to 6,172 ms |
 | An icon lookup outside the launcher | 10 ms once bound; a surface waits 50 ms at most, then draws the app's own icon | provider calls took 1 to 5 ms, the first one 210 ms (§3.6); the limits are set here, not measured |
+| Opening the editor's live preview | 100 ms for the request | 26 to 59 ms measured (§3.7) |
+| A saved card | 300 ms each, made off the main thread, never while a person waits on Apply | 153 to 165 ms for the launcher's bitmap (§3.7); Themes's own drawing not measured |
+| Launcher memory while the editor is open | 20 MB over idle, returned on close | 14 to 17 MB measured (§3.7) |
 | The launcher's cold start with a 5,000-entry pack | 150 ms over the same build with no pack; the pack's index is parsed off the main thread and cached | set here, not measured: no pack code exists. ANAL-489 measures both |
 
 Budgets hold on the VM used here. The G14 has not been measured.
@@ -376,11 +469,12 @@ Budgets hold on the VM used here. The G14 has not been measured.
 - A theme file is data, validated before use.
 - Our own code and art. Icon packs are installed by the person and never shipped. A new font file is a licensing call for the owner.
 - A fresh install looks exactly as it does today.
+- A theme can't break legibility: colours come from the platform's tonal palettes, and anything else a theme may set stays inside ranges the contrast check has passed.
 - Small hooks: our code beside AOSP's with one-line calls into it. Patch subjects start with `OPENBOOK:`.
 
 ## 12. Decisions
 
-Each is C. The evidence is on ANAL-486, in the files named.
+D1 to D17 are C: each rests on a measurement, and the evidence is on ANAL-486, in the files named. D18 to D20 are design choices with no run behind them yet (H), and name the issue that confirms them.
 
 | # | Decision | Evidence |
 |---|---|---|
@@ -400,5 +494,9 @@ Each is C. The evidence is on ANAL-486, in the files named.
 | D14 | No promise that the parts change at the same instant | `s5/s5-run3.txt` |
 | D15 | Budgets as in §10 | `s5/s5-run3.txt`, `boot/boot-times.txt` |
 | D16 | Google's `ThemeManagerService` is off; when it turns on, only the colour part of the applier changes | `s3/theme-service-absent.txt`, `s3/aconfig-*.txt` |
+| D17 | The gallery shows saved cards and only the editor has a live preview; the launcher draws the pinned apps' icons and Themes draws the rest of a desk | `s5/s5-preview.txt`, screenshots `20` to `27` |
+| D18 | Undo is valid only while the platform reads what its apply wrote; another apply, a change by hand or a light/dark switch ends it | H: ANAL-488 |
+| D19 | The launcher tells Themes of a light/dark switch; the receiver is enabled only while a day/night theme is applied | H: ANAL-498. `s5/night-mode-settings.txt` shows the platform records no scheduled switch |
+| D20 | Colours before an apply, proposals and readback all use the platform's `monet` code; a card is drawn from the export's contents and an imported card is never the preview | H: ANAL-499, ANAL-492 |
 
 **When `ThemeManagerService` turns on.** `ThemeModule.java:59-70` swaps SystemUI's controller for the server's. Themes reaches colour through one small interface (write a seed, style and source; read the palette back). Today's implementation is the setting. A second one is written when a pin move turns the flag on, after reading what the service accepts. Nothing else in Themes knows which engine is live.
