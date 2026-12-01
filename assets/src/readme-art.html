@@ -52,7 +52,7 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
         font-size: 14.5px; font-weight: 560; backdrop-filter: blur(8px); white-space: nowrap; }
 .chip .ms { font-size: 19px; color: var(--primary); }
 
-/* Laptop mockup (screen holds a design render) */
+/* Laptop mockup (the hero's screen holds a real VM capture of our build; the social card's, an installer design render) */
 .laptop { position: absolute; }
 .laptop .lid { position: relative; background: var(--frame); border-radius: 22px; padding: 14px 14px 16px;
                box-shadow: var(--shadow), inset 0 0 0 1.5px var(--frame-edge); }
@@ -90,7 +90,7 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
 #showcase .c3 { width: 560px; right: 60px; top: 120px; transform: rotate(4deg); opacity: .96; }
 #showcase .c2 { width: 700px; left: 250px; top: 60px; z-index: 2; }
 
-/* Real desktop screenshot, presented with rounded corners. 1200x720 */
+/* Real desktop screenshot (a VM capture of our build), presented with rounded corners. 1200x720 */
 #desktop { width: 1200px; height: 720px; }
 #desktop .shot { position: absolute; left: 60px; top: 50px; width: 1080px; border-radius: 18px; overflow: hidden;
                  box-shadow: var(--shadow); outline: 1.5px solid rgba(255,255,255,.18); outline-offset: -1.5px; }
@@ -133,7 +133,7 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
       <span class="chip"><i class="ms">code</i>Open source</span>
     </div>
   </div>
-  <div class="laptop"><div class="lid"><img class="screen" data-src="welcome"></div><div class="base"></div></div>
+  <div class="laptop"><div class="lid"><img class="screen" data-src="desktop"></div><div class="base"></div></div>
 </section>
 
 <section id="social" class="art wall">
@@ -157,7 +157,7 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
 </section>
 
 <section id="desktop" class="art wall">
-  <div class="shot"><img src="inputs/desktop-windows.png" alt=""></div>
+  <div class="shot"><img data-src="desktop" alt=""></div>
 </section>
 
 <section id="appicon" class="art">
@@ -173,8 +173,9 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
   document.documentElement.dataset.theme = theme;
   const art = document.getElementById(q.get("art") || "hero");
   art.classList.add("on");
-  // Installer screens come from the committed design renders; dark variants exist for welcome, disk and progress.
-  const darkOk = new Set(["welcome", "disk", "progress"]);
+  // Installer screens come from the design renders; dark variants exist for welcome, disk and progress. "desktop" is a
+  // real VM capture of our build, taken once in each theme.
+  const darkOk = new Set(["welcome", "disk", "progress", "desktop"]);
   art.querySelectorAll("img[data-src]").forEach(img => {
     const n = img.dataset.src;
     img.src = "inputs/" + n + (theme === "dark" && darkOk.has(n) ? "-dark" : "") + ".png";

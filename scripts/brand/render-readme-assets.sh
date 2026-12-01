@@ -2,8 +2,9 @@
 # Render the README / marketing art in assets/readme/ from assets/src/readme-art.html with headless Chromium.
 # Inputs come from the maintainers' evidence store, never from the repository (CONTRIBUTING.md): the installer design
 # renders (design/installer-design/png/) and real captures of our build (repo-evidence/, the archive of the old
-# evidence/ folder). They are linked into assets/src/inputs (gitignored). Fonts (Roboto Flex OFL-1.1, Material Symbols
-# Apache-2.0) are fetched once into the host data dir and linked into assets/src/fonts (gitignored); never committed.
+# evidence/ folder, and dated capture folders such as 2026-12-01-anal527-readme/). They are linked into
+# assets/src/inputs (gitignored). Fonts (Roboto Flex OFL-1.1, Material Symbols Apache-2.0) are fetched once into the
+# host data dir and linked into assets/src/fonts (gitignored); never committed.
 #
 # usage: render-readme-assets.sh            needs chromium (or google-chrome) and ImageMagick (magick)
 # Env: OPENBOOK_EVIDENCE (default ~/anybook/evidence/openbook)
@@ -21,7 +22,10 @@ mkdir -p "$F" "$O/icons"
 ln -sfn "$F" "$S/fonts"
 rm -rf "$IN"; mkdir -p "$IN"
 for f in "$E"/design/installer-design/png/*.png; do ln -s "$f" "$IN/"; done
-ln -s "$EV/2026-10-16-desktop/desktop/screen-windows.png" "$IN/desktop-windows.png"
+# The desktop: real Cuttlefish captures of build 20261106.393 (OpenBook Launcher at main's pin), taken 2026-12-01 in
+# each theme (ANAL-527; provenance.txt in the same folder).
+D=$E/2026-12-01-anal527-readme/vm
+ln -s "$D/12-allapps-light.png" "$IN/desktop.png"; ln -s "$D/13-allapps-dark.png" "$IN/desktop-dark.png"
 for f in "$IN"/*; do [ -e "$f" ] || { echo "missing input: $(readlink "$f") (OPENBOOK_EVIDENCE=$E)" >&2; exit 1; }; done
 
 shot(){ # out query width height scale
