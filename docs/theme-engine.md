@@ -1,6 +1,6 @@
 # The theme engine (ANAL-486)
 
-As of 2026-11-29. This is the design the theme engine epic (ANAL-485) is built to: what a theme is, how OpenBook Themes applies one, and where each choice comes from. Nothing here is built yet. Where an issue's description and this document differ, this document wins.
+As of 2026-11-29, with what the build measured on 2026-12-01 in §13. This is the design the theme engine epic (ANAL-485) is built to: what a theme is, how OpenBook Themes applies one, and where each choice comes from. Where an issue's description and this document differ, this document wins.
 
 Labels: **C** = confirmed, measured in a VM or read in the pinned source (the row says which). **H** = a design assumption the named issue has to confirm.
 
@@ -467,6 +467,8 @@ A theme file carries `card.png`, a picture of its desk, so the file looks like s
 
 ### 8.1 What still has to be confirmed on a `user` build
 
+ANAL-488's results are in §13.
+
 Every run here was on `userdebug`. ANAL-488 repeats these with the real package on a `user` build, SELinux enforcing, with no root and no shell grant:
 
 | Conclusion | Rests on |
@@ -545,3 +547,89 @@ The targets are what the build has to meet. The baselines are what this VM measu
 | D20 | Colours before an apply, proposals and readback all use the platform's `monet` code; a card is drawn from the export's contents and an imported card is never the preview | H: ANAL-499, ANAL-492 | n/a |
 
 **When `ThemeManagerService` turns on.** `ThemeModule.java:59-70` swaps SystemUI's controller for the server's. Themes reaches colour through one small interface (write a seed, style and source; read the palette back). Today's implementation is the setting. What the service accepts, and whether only that interface would change, isn't known: the pin move that turns the flag on reads the service and says what Themes needs.
+
+## 13. As built (ANAL-488)
+
+OpenBook Themes is `device/anybook/common/themes/`. Measured on 2026-12-01 in a private Cuttlefish copy of
+`anybook_cf_x86_64_pc` (SELinux enforcing, from a fresh `/data`) with `scripts/ui/themes-vm-check.py`; logs, screenshots
+and the recording are on ANAL-488. A VM pass is not a hardware pass.
+
+### What the build settled
+
+- **The colour seed from the wallpaper is the platform's,** read from `WallpaperManager.getWallpaperColors` after the
+  platform's colours-changed callback for the new wallpaper (C). Until that callback the service still reports the old
+  wallpaper's colours; a seed read earlier was the old wallpaper's, and SystemUI then dropped it as not the new
+  wallpaper's (`isSeedColorSet`), so the colour never read back. Themes waits for the callback, up to 3 s.
+- **An unset theme setting is Folio's colour** (the wallpaper's, Tonal spot: SystemUI's defaults), so applying Folio on a
+  fresh install writes nothing (C).
+- **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
+  Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
+  back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's
+  preview. Saving a look with a pack keeps App icons until Themes offers packs.
+- **Undo covers the parts its apply wrote.** A theme set to Automatic writes no mode, so a dark-theme switch by hand
+  doesn't end its Undo and Undo never touches the mode (§4.6's rule, applied to what was written).
+- **The built-in themes leave contrast alone,** as Automatic leaves the mode alone.
+- **A part put back from a kept copy reads a new value** (the wallpaper gets a new id). Rollback and recovery record what
+  they put back as the last applied look, so the wallpaper Themes restored isn't later shown as a change made elsewhere.
+- **A part of several fields is recovered field by field.** The launcher (shape, style, names), the pointer (fill,
+  outline, size) and the sounds are separate writes, so a crash can land between two of them. Recovery puts back each
+  field that reads the apply's value and leaves the others, so a field changed since (a size set in Settings) stays (C).
+- **An unrecorded wallpaper write is Themes's only if the wallpaper's bytes are the picture Themes was setting.**
+  WallpaperManager keeps the stream it was given as the original file (C: Themes's own write was recognised byte for
+  byte), and ids don't say who set a wallpaper. A wallpaper set in Wallpaper & style after the crash is left (C). The
+  same picture set again by hand can't be told from Themes's own write, and is put back.
+- **Undo is offered again after Themes or the laptop restarts,** from a valid record (§4.6), and not from a stale one (C).
+- **The editor's live preview is told every input of the draft:** shape, style, names, and the colour with the seed
+  resolved, so a new wallpaper recolours it (C). The request's inputs are a snapshot taken before it goes out; when the
+  preview arrives it is told whatever changed since, including a seed resolved while the request was outstanding
+  (`engine/PreviewSync.kt`, host-tested).
+- **The recovery receiver's enabled state is written synchronously** (`PackageManager.SYNCHRONOUS`). Without it the
+  package manager wrote it seconds later, and a reboot in between left the receiver disabled and the apply unrecovered (C).
+- **The sound set is the three default sounds** (ringtone, notification, alarm), as URIs of the image's files; the
+  interface sounds are not part of it.
+- **Focus on Apply** is placed once the window is focused and in keyboard mode: in touch mode nothing clickable takes
+  focus, and the first key would otherwise land on the first control (C).
+
+### Results
+
+| Check | Result |
+|---|---|
+| Each built-in theme applied from a fresh `/data`, every part read back | pass; 253 to 671 ms warm, about 1.8 s on a cold first start; the plan 4 to 9 ms |
+| Undo after each built-in theme, part by part | pass |
+| A part made to fail after wallpaper, colour and overlay had applied | rolled back, read back part by part |
+| Killed in the middle of an apply, started again; rebooted in the middle of an apply | the whole previous look; the boot receiver recovered at `BOOT_COMPLETED` |
+| Killed inside the launcher part (after its shape) and inside the pointer part (after its fill, then the size changed in Settings) | the written fields put back, the size set in Settings kept |
+| Killed after the wallpaper write, before the journal recorded it; then a wallpaper set in Wallpaper & style | the one set by hand is left; without it, Themes's own write is put back |
+| Undo after Themes restarts and after a reboot; a stale record | offered again and works; a stale one isn't offered |
+| A desktop item in the editor's live desk; names off, then another wallpaper; Cancel | the launcher draws the item, the preview follows both edits, and the real desktop reads back unchanged |
+| A theme across a reboot | every part reads the same |
+| A colour changed elsewhere; a wallpaper set in Wallpaper & style; a pointer changed in Settings | kept and shown as the current look; Undo ends; Themes writes nothing |
+| Previews opened, edited and cancelled | the platform and the launcher's choices read back unchanged |
+| Two users with different masks | each user's overlay is enabled only for itself; the second user's apply, Undo and recovery leave the first user's mask unchanged; a removed user's overlay is unregistered by the system user's Themes |
+| What SystemUI draws for the second user | the launcher (the second user's own process) follows the second user's theme; a window header, drawn by SystemUI as the system user, does not take the second user's shape (§9) |
+| The contrast pairs of `scripts/ui/themes-contrast.py` on the device's own palettes (`--device`), the four built-in themes, light and dark | 181 checked pairs, 0 failing |
+| 40 saved cards made in a row (`get_preview_bitmap`) | the launcher's PSS and the surface layer count did not grow |
+| SELinux | no denial for `priv_app` or Themes |
+| The caller | `u:r:priv_app`, privileged, not platform-signed; the five privileged permissions granted from the allow-list; no `QUERY_ALL_PACKAGES`, `UPDATE_FONTS` or cross-user permission |
+
+**Which build each result is from.** Every row above ran on `userdebug`. The `user` build (`ro.debuggable=0`, no root,
+the real package) ran the earlier set, before the review fixes: a fresh install, the four built-in themes applied and
+read back, Undo after each, a theme across a reboot, changes made elsewhere and Undo ending, previews, two users (apply
+and Undo), no SELinux denial, the permission set, the debug kill points inert, and a force-stop 120 ms into an apply
+recovered at the next start. The rows on a kill inside a part, an unrecorded wallpaper write, Undo after a restart and
+the desktop item in the live desk are the review's follow-ups, run on `userdebug` only; they need a debug kill point or
+root to place the test item, and add no permission or platform call the `user` run didn't make.
+
+**What a person sees during an apply** (a screen recording at 10 frames a second, Tide over Folio): the wallpaper
+changes first, with one frame in which the desk behind the windows is black; the system's colours arrive about 0.3 s
+later, Themes's own window with them; the taskbar is empty for one frame and returns in the new shape and style; then
+the gallery and the bar. Nothing is promised to change in the same frame (§4.4).
+
+### Differences from the prototype (`docs/themes-design.md`, `?stage=2`)
+
+- **The window is §9's fallback:** the system's header over an opaque surface. Window blur would blur the editor's live
+  desk too, whose layers are surfaces under the window. The glass pane and its blur cost (§7.5) stay open.
+- **"Show the desk" has Day and Night, not Both:** a window holds one live launcher preview (§3.7).
+- **A desk's window is the first pinned app** with today's weekday as its headline, where the prototype draws sample
+  text; the recipe line names "Standard type" until ANAL-491.
+- **The hue slider, From a picture, Import, packs and per-app icons** are not in this build, as in `?stage=2`.

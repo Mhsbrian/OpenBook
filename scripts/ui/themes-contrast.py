@@ -20,10 +20,11 @@ paper, the field, Minimal icons, the sample window) are derived here as docs/the
 Targets: 4.5:1 for text, 3:1 for marks, icons and focus rings (WCAG 2.2, 1.4.3 and 1.4.11). Two-tone marks that sit
 on a wallpaper are checked as technique C40: the two tones at least 9:1 apart. Decorative marks have no target.
 
-usage: themes-contrast.py [--md] [--all] [--sweep]      exit 1 if any pair misses its target
+usage: themes-contrast.py [--md] [--all] [--sweep] [--device FILE]      exit 1 if any pair misses its target
   --md     the table for docs/themes-design.md §8
   --all    one line per pair and palette, not only each pair's worst
   --sweep  also every tenth hue as a seed, at two chromas, in every style (needs the brand venv: materialyoucolor)
+  --device the palettes a device reports, from FILE (scripts/ui/themes-vm-check.py, step palettes), not the predictions
 """
 import importlib.util
 import json
@@ -35,6 +36,13 @@ R = pathlib.Path(__file__).resolve().parents[2]
 css = (R / 'docs/themes-design/index.html').read_text()
 pal = (R / 'docs/themes-design/palettes.js').read_text()
 PAL = json.loads(pal[pal.index('{'):pal.rindex('}') + 1])
+# --device FILE: score the palettes a device reports instead of the predictions (ANAL-488): the same layout as
+# palettes.js (roles in its order, p[source][style] = [light, dark]), written by scripts/ui/themes-vm-check.py.
+DEVICE = None
+if '--device' in sys.argv:
+    DEVICE = json.loads(pathlib.Path(sys.argv[sys.argv.index('--device') + 1]).read_text())
+    if DEVICE['roles'] != PAL['roles']:
+        sys.exit('themes-contrast: the device file names other roles than palettes.js')
 ROOT = dict(re.findall(r'--([\w-]+):\s*([^;]+);', re.search(r':root\s*\{(.*?)\n\}', css, re.S).group(1)))
 A = {k: float(ROOT[k]) for k in ('glass-a', 'bar-a', 'glass-solid-a', 'paper-a-light', 'paper-a-dark', 'field-a-light',
                                  'field-a-dark', 'hover-a', 'press-a', 'sel-a')}
@@ -318,7 +326,7 @@ def score(t):
 
 
 def palettes():
-    for src, styles in PAL['p'].items():
+    for src, styles in (DEVICE or PAL)['p'].items():
         for style, (light, dark) in styles.items():
             yield src, style, 'light', tokens(light, False)
             yield src, style, 'dark', tokens(dark, True)

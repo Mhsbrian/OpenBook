@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors
+  SPDX-License-Identifier: Apache-2.0
+
+  Themes's window, first build: an ordinary desktop window under the system's header, drawn opaque in the
+  system's surface colour (docs/themes-design.md §9 row 4, the fallback, and §7.5's blur-off form). Window blur
+  would also blur the editor's live desk, whose layers are surfaces under the window.
+-->
+<resources>
+    <style name="Theme.OpenBookThemes" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@android:color/system_surface_container_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

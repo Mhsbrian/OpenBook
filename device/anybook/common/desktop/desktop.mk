@@ -36,6 +36,10 @@ PRODUCT_PACKAGES += \
 # (ThemePicker RRO, ANAL-487).
 PRODUCT_PACKAGES += AnyBookDesktopThemePickerOverlay
 
+# OpenBook Themes (ANAL-488, docs/theme-engine.md): one place to pick, edit and apply a theme. Wallpaper & style's
+# themes entry opens it (aosp/patches/packages/apps/ThemePicker).
+$(call inherit-product, device/anybook/common/themes/themes.mk)
+
 # Launcher3 reads the wallpaper for Overview's desk tiles (ANAL-372): READ_WALLPAPER_INTERNAL, privileged.
 PRODUCT_PACKAGES += privapp_whitelist_com.android.launcher3.overview
 
