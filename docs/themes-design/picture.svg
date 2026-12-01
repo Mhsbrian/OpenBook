@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors. SPDX-License-Identifier: CC-BY-4.0
+  "Harbour at dusk": the sample picture for docs/themes-design/index.html?screen=picture (ANAL-497).
+  Drawn by hand for this prototype as plain shapes. Nothing is traced, sampled or downloaded.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1200" viewBox="0 0 1920 1200">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B2A5C"/><stop offset=".38" stop-color="#8A4A7E"/>
+      <stop offset=".62" stop-color="#E8765A"/><stop offset=".78" stop-color="#F9B36B"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D9825E"/><stop offset=".25" stop-color="#7C5A78"/><stop offset="1" stop-color="#1F2A52"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFF1C9"/><stop offset=".55" stop-color="#FFD08A"/><stop offset="1" stop-color="#FFD08A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="760" fill="url(#sky)"/>
+  <circle cx="1240" cy="640" r="260" fill="url(#sun)"/>
+  <circle cx="1240" cy="640" r="92" fill="#FFF3D6"/>
+  <path d="M0 640 C220 560 380 610 560 580 C700 556 800 500 960 540 C1040 560 1100 600 1180 640 L0 700 Z" fill="#4B3466"/>
+  <path d="M1920 620 C1760 560 1640 600 1520 590 C1440 584 1400 610 1340 650 L1920 700 Z" fill="#5A3A6C"/>
+  <rect y="690" width="1920" height="510" fill="url(#sea)"/>
+  <g fill="#FFD9A0" opacity=".55">
+    <rect x="1150" y="716" width="180" height="6" rx="3"/><rect x="1110" y="752" width="260" height="7" rx="3.5"/>
+    <rect x="1170" y="796" width="150" height="8" rx="4"/><rect x="1080" y="850" width="320" height="9" rx="4.5"/>
+    <rect x="1190" y="916" width="110" height="10" rx="5"/><rect x="1120" y="990" width="240" height="11" rx="5.5"/>
+  </g>
+  <path d="M0 700 L0 660 L90 660 L90 630 L150 630 L150 606 L176 606 L176 630 L260 630 L260 650 L340 650 L340 616 L380 616 L380 650 L470 650 L470 676 L560 676 L560 700 Z" fill="#231C3D"/>
+  <g fill="#FFE2A6"><rect x="104" y="642" width="8" height="8"/><rect x="128" y="642" width="8" height="8"/><rect x="196" y="640" width="8" height="8"/>
+    <rect x="352" y="628" width="8" height="8"/><rect x="420" y="660" width="8" height="8"/><rect x="500" y="684" width="8" height="8"/></g>
+  <g fill="#1B1733">
+    <path d="M700 792 L900 792 L874 826 L724 826 Z"/><rect x="796" y="668" width="6" height="124"/>
+    <path d="M806 676 L806 780 L880 780 Z"/><path d="M792 692 L792 780 L736 780 Z"/>
+    <path d="M1500 742 L1620 742 L1604 762 L1514 762 Z"/><rect x="1557" y="668" width="4" height="74"/><path d="M1564 674 L1564 734 L1606 734 Z"/>
+  </g>
+</svg>

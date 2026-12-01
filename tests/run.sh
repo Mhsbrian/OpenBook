@@ -21,6 +21,8 @@ TESTS=(
   "python3 $R/tests/apps/native-builds-test.py"
   "python3 $R/tests/apps/chromium-desktop-test.py"
   "python3 $R/tests/g14-lock-test.py"
+  # The Themes design's contrast pairs, on every palette its prototype holds (docs/themes-design.md §8).
+  "python3 $R/scripts/ui/themes-contrast.py"
   "python3 $R/tests/release/identity-scan-test.py"
   "python3 $R/tests/release/source-closure-test.py"
   "python3 $R/tests/release/sources-links-test.py"
