@@ -57,8 +57,6 @@ icon packs were checked in virtual machines only.
 - The G14's touchpad can send bursts of empty input while a game renders on the RTX.
 - This release includes no Linux environment image, so Quire's agents need OpenBook's image installed from a build
   host.
-- On the Radeon, a YV12 video frame can restart the desktop. The fix, Mesa patch `0005`, is in the repository but not
-  yet in any image; the Radeon driver is unchanged since preview.3.
 - Apps on the RTX take longer to start than apps on the Radeon, because the GPU wakes from its deepest power state
   first.
 - The images use AOSP's public test keys and report an unlocked (orange) verified-boot state.

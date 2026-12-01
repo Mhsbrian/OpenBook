@@ -60,8 +60,7 @@ and `docs/COMPAT-MATRIX.md` the ARM app matrix.
 - The touchpad can send bursts of empty input while a game renders on the RTX (ANAL-346).
 - The deepest idle state (S0i3) isn't reached.
 - On the Radeon, one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU hang resets
-  the whole GPU and restarts the UI. A YV12 video frame can restart the UI too: its fix, Mesa patch `0005`, isn't in
-  any image yet.
+  the whole GPU and restarts the UI.
 - No release includes OpenBook's Linux environment image yet, so Quire's agents need it installed from a build host.
 - Previews are `userdebug` builds with test keys. Release keys and a `user` build come with the public beta (M2).
 

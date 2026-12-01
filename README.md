@@ -119,8 +119,7 @@ Each feature carries its state and where it was shown to work.
 | Ultimate mode (the RTX drives the panel) and HDMI output, which is wired to the RTX | Planned | not yet |
 
 Known limits on the Radeon: one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU
-hang resets the whole GPU and restarts the UI. A YV12 video frame can also restart the UI: the fix, Mesa patch `0005`,
-is in the repository but not yet in any image ([`graphics-amd.md`](docs/graphics-amd.md#yv12-frames-restarting-the-desktop-anal-210)).
+hang resets the whole GPU and restarts the UI.
 
 ### ARM apps
 
