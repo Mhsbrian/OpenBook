@@ -1,15 +1,15 @@
 # OpenBook Themes: dressing the desk (ANAL-497)
 
-As of 2026-11-29. This is the look and behaviour of OpenBook Themes, the app of the theme engine (ANAL-485): where a person picks a theme, changes any part of it and applies it. **Nothing here is built.** It is drawn before the build so it can be seen and steered, and it is what ANAL-488 builds to. The engine underneath (what applying does, the theme file, permissions) is `docs/theme-engine.md` (ANAL-486), and where the two differ on behaviour, that document wins.
+As of 2026-12-01. This is the look and behaviour of OpenBook Themes, the app of the theme engine (ANAL-485): where a person picks a theme, changes any part of it and applies it. **Nothing here is built.** It is drawn before the build so it can be seen and steered, and it is what ANAL-488 builds to. The engine underneath (what applying does, the theme file, permissions) is `docs/theme-engine.md` (ANAL-486, merged 2026-12-01), and where the two differ on behaviour, that document wins. Its measurements settle three of this design's assumptions (§9).
 
 It follows the launcher's design (`docs/launcher-design.md`) and uses its and Quire's material, focus ring, type, spacing and motion (`docs/quire-design.md` §4, §5, §7).
 
 Labels: **C** = confirmed (read in our tree or the pinned AOSP source, or measured), **HYPOTHESIS** = the build or a spike of ANAL-486 has still to show it, and §9 draws what happens if it fails, **PREDICTION** = a colour computed here, not read from a device (§8).
 
-- **Prototype:** [`themes-design/index.html`](themes-design/index.html). `?screen=gallery|gallery-focus|menu|editor|wallpaper|daynight|icons|icons-app|type|pointer|sound|applying|applied|undone|dropped|picture|picture-drop|picture-refused|import|current|empty|loading|failed|missing|recipes`, `&theme=dark`, `&wall=folio|bloom|strata|tide` (the built-in theme on the desk behind Themes), `&glass=0` (blur off), `&fallback=1` (every HYPOTHESIS as its fallback), `&stage=2` (only what the first build has). `?play=1` is clickable: open a theme, change its parts, Apply, Undo; Tab, the arrow keys, Enter and Esc work throughout, and the sound buttons play OpenBook's own sounds.
+- **Prototype:** [`themes-design/index.html`](themes-design/index.html). `?screen=gallery|gallery-focus|menu|editor|wallpaper|daynight|icons|icons-app|type|pointer|sound|applying|applied|undone|dropped|picture|picture-drop|picture-refused|import|current|empty|loading|failed|missing|recipes`, `&theme=dark`, `&wall=folio|bloom|strata|tide` (the built-in theme on the desk behind Themes), `&glass=0` (blur off), `&fallback=1` (every HYPOTHESIS as its fallback), `&stage=2` (only what the first build has). `?play=1` is clickable: open a theme, change its parts, Apply, Undo; Tab, the arrow keys, Enter and Esc work throughout, and the sound buttons play OpenBook's own sounds. What play mode doesn't do is listed in §14.
 - **Open it:** `scripts/ui/render-themes-design.sh fonts` once (it links the icon font), then the file in a browser.
 - **Renders:** `scripts/ui/render-themes-design.sh` renders every screen, light and dark, at 1920 × 1200 dp at 1× and at the G14's 2880 × 1800 (1.5×, 240 dpi), plus the fallbacks, the stage 2 form and Themes under each built-in theme. They go to the design store (`$OPENBOOK_EVIDENCE/design/themes-design/`), not into Git.
-- **Contrast:** `scripts/ui/themes-contrast.py` scores every text and mark the prototype draws, in every state, through its whole stack over black and over white, on every palette a theme can produce here. All 181 checked pairs pass on 210 palettes; 5 decorative marks are listed without a target (C for the prediction, 2026-11-29, §8).
+- **Contrast:** `scripts/ui/themes-contrast.py` scores every text and mark the prototype draws, in every state, through its whole stack over black and over white, on every palette a theme can produce here. All 181 checked pairs pass on 210 palettes; 5 decorative marks are listed without a target, and the one pointer combination the prototype doesn't offer is listed as such (C for the prediction, 2026-12-01, §8).
 
 Every app, every theme called "yours", both icon packs, the picture, the theme file and every value on the screens is sample data. App icons and pack icons are stand-ins. The pack names are invented, and no real pack is drawn. Every render is a design, and is labelled so wherever it is shown (`assets/README.md`).
 
@@ -21,7 +21,7 @@ Every app, every theme called "yours", both icon packs, the picture, the theme f
 - **Day and night are one theme,** shown side by side.
 - **Themes wears the look it applied.** Its window is glass on the desk and its colours are the system's, so after Apply the window itself has changed.
 - **The four built-in themes differ in every part they can.** Folio is exactly today's OpenBook.
-- **What the platform hasn't shown yet is marked,** and its fallback is drawn (§9): the live desk, the wallpaper following dark theme, fonts in the system's own surfaces, and the glass window.
+- **What the platform hasn't shown yet is marked,** and its fallback is drawn (§9): the wallpaper following dark theme, the glass window and reading the pinned apps. Where the engine's measurements settled an assumption, the design follows them: the gallery shows saved cards and only the editor is live, and `variable-*` text keeps OpenBook's own type.
 
 ## 1. The idea
 
@@ -57,9 +57,9 @@ The one picture every screen is built from. Back to front:
 | Layer | What | Drawn by | Status |
 |---|---|---|---|
 | 1 | The theme's wallpaper, for day or for night | Themes: it holds the picture | C (a file Themes owns) |
-| 2 | What the person keeps on the desktop: shortcuts, with their names as a white bar with a dark edge, since a name is too small to read at this scale | the launcher's preview surface (`GridCustomizationsProxy`, `get_preview`), under layers 3 to 5 | **HYPOTHESIS** (ANAL-486 S5): that the surface serves Themes, several at once, without touching the real desktop. Fallback: left out |
-| 3 | A window of one of their apps, in front. Its header shows the app's icon and name in the theme's headline face; its body a headline, text and a filled button, so type and colour are seen together | Themes | The header's title uses `config_headlineFontFamilyMedium` (C: `frameworks/base/libs/WindowManager/Shell/res/layout/desktop_mode_app_header.xml:51`), which a pairing changes. That a runtime change reaches the header without a restart is S1's (HYPOTHESIS) |
-| 4 | The glass taskbar: the apps pill and the person's pinned apps in the theme's shape and icon style, the front app's line in `primary` | Themes, from the launcher's icons | **HYPOTHESIS:** Themes gets the pinned apps from OpenBook Launcher's provider (a read-only path ANAL-488 adds). Fallback: the first apps of the app list |
+| 2 | What the person keeps on the desktop: shortcuts, with their names as a white bar with a dark edge, since a name is too small to read at this scale | the launcher: the one live preview in the editor (`get_preview`), a saved picture for a card (`get_preview_bitmap`), both without the launcher's own bottom row | C: one live preview per window, and an edit never reaches the real desktop (`docs/theme-engine.md` §3.7). Until the launcher's preview request carries the shape and icon style (an ANAL-488 change), a card's desktop items are in the current shape and style. Fallback: left out |
+| 3 | A window of one of their apps, in front. Its header shows the app's icon and name in the theme's headline face; its body a headline, text and a filled button, so type and colour are seen together | Themes | C: the real header's title follows a pairing live, and the icon takes a new shape in new windows (`docs/theme-engine.md` §3.2). Open windows' icons were not observed |
+| 4 | The glass taskbar: the apps pill and the person's pinned apps in the theme's shape and icon style, the front app's line in `primary` | Themes, from the launcher's icons | **HYPOTHESIS:** the pinned apps come from OpenBook Launcher's `/pinned_apps` and each icon from its `/icon` (ANAL-488, ANAL-489). Fallback: the first apps of the app list |
 | 5 | The pointer, in the theme's fill, outline and size | Themes, from OpenBook's pointer vectors (`assets/pointer/`) | C (our own vectors and AOSP's colour styles) |
 
 Two sizes, one drawing:
@@ -72,7 +72,7 @@ Two sizes, one drawing:
 | Window | 30 × 22 units, header 4.4 units, title 2 units (11 dp at 326 dp); body: a headline and two lines standing for text | 44 × 30 units, header 4.6 units, title 1.85 units (13 dp at 704 dp); body: a headline, two lines of text, a button |
 | Corners | 16 dp | 20 dp (the launcher's desk tile) |
 
-A desk is a picture: nothing in it takes focus or a click. The card or the editor around it does.
+A desk is a picture: nothing in it takes focus or a click. The card or the editor around it does. **A card is a saved picture,** made once and kept until the theme, the pinned apps or the icon version changes; only the editor's desk is live, since one window can hold one live launcher preview (`docs/theme-engine.md` §4.8).
 
 **Until the icons reach the rest of the system (ANAL-490),** the window header keeps the app's own art, in the theme's shape. `?stage=2` draws that.
 
@@ -133,7 +133,7 @@ Opening a theme puts focus on Apply, so Enter, Enter applies a theme from the ga
 `?screen=icons`, `icons-app`, `missing`.
 
 - **Style,** as tiles that each show four of the person's apps drawn that way: **App icons** (as each app made them), **Minimal** (in the theme's colours; C: Launcher3 draws them `system_accent1_700` on `system_accent1_100`, and `system_accent1_200` on `system_accent2_800` in dark, `iconloaderlib/res/values-v31` and `values-night-v31`), and one tile per installed pack with its coverage ("19 of 24 apps").
-- **Shape:** the five the launcher offers (C: `ShapesProvider.kt`): Circle, Square, 4-sided cookie, 7-sided cookie, Arch. A pack's own icons keep the pack's outline, so with a pack chosen the label reads "for apps the pack doesn't draw". How a pack's bitmaps meet the shape is `docs/theme-engine.md`'s to settle; this is what the prototype assumes.
+- **Shape:** the five the launcher offers (C: `ShapesProvider.kt`): Circle, Square, 4-sided cookie, 7-sided cookie, Arch. The prototype draws the launcher's own four paths, copied unchanged with AOSP's copyright and licence notice beside them in `themes-design/themes.js`; the circle is OpenBook's. A pack's own icons keep the pack's outline, so with a pack chosen the label reads "for apps the pack doesn't draw". How a pack's bitmaps meet the shape is `docs/theme-engine.md`'s to settle; this is what the prototype assumes.
 - **Apps a pack doesn't cover:** on the pack's backdrop, or their own icons. Shown only with a pack chosen, with the count.
 - **Show app names:** a switch.
 - **One app's icon** opens inside the panel, so the desk stays in sight: the person's apps at the left (a dot marks a changed one), and for the chosen app its icon as the theme draws it, the app's own, Minimal, each pack that has one, or a picture; "Search your packs…", "Choose a picture…", and "Use the theme's" to reset. A line says what never changes: the app's name, and its real icon in permission, sign-in and install prompts.
@@ -154,13 +154,16 @@ Opening a theme puts focus on Apply, so Enter, Enter applies a theme from the ga
 
 The interface never names a font: the Google fonts' trademark terms forbid it for theirs (`device/anybook/common/desktop/fonts/README.md`), and one rule for all is simpler. A pairing that needs a named family the font config doesn't have yet (a medium weight, the rounded cut) adds a family to `fonts_customization.xml`, not a file (ANAL-491).
 
-**HYPOTHESIS (ANAL-486 S4):** that the 30 `variable-*` families the taskbar, quick settings and Settings ask for by name can follow a pairing. The line under the tiles says where a pairing shows. Fallback: "Shows in window headers, dialogs, Settings and apps. The taskbar, quick settings and the app list keep OpenBook's own type."
+**Where a pairing shows (C, `docs/theme-engine.md` §3.5, §5):** a pairing changes the four framework values, live. Text that asks for one of Material's `variable-*` families stays in Google Sans Flex: Settings' large titles, the notification shade and Quick Settings, and the launcher's labels. Making those follow needs a platform patch, which isn't in the epic. So the line under the tiles reads: "Shows in window headers, dialogs, Settings and apps. Settings' large titles, notifications, Quick Settings and the launcher's labels keep OpenBook's own type."
 
 ### 5.5 Pointer
 
 `?screen=pointer`. **Fill:** AOSP's six (black, green, red, pink, blue, purple; C: `assets/pointer/values/styles.xml`). **Outline:** white or black. **Size:** the system's slider, 1× to 2.5× (C: `PointerIcon.DEFAULT_POINTER_SCALE`, `LARGE_POINTER_SCALE`). **The whole set:** six of the twenty shapes in the chosen fill and outline, on the theme's own wallpaper.
 
-A theme can't choose "no outline": a pointer with one tone can vanish on a wallpaper. Every fill is at least 3.1:1 against either outline (§8). No outline stays where it is today, in Accessibility settings, and a person who set it there keeps it as their current look.
+**The outline is never the fill's own tone,** so a pointer always has two tones and shows on any wallpaper. That rules out "no outline" and a black outline on the black fill. The rest, every fill with either outline, is at least 3.1:1 (§8).
+- **In the picker,** a choice that would break the rule is shown but not offered: with the black fill, the black outline tile is inactive and drawn over a colour fill; with the black outline, the black fill tile is inactive and drawn with the white one. Each says why to a screen reader ("Black: needs the white outline"). Arrow keys pass over them. This holds whichever control changes first, and every setter checks the same rule (`pointerOffered` in `themes.js`).
+- **The check reads the rule from the prototype:** `themes-contrast.py` scores every fill with every outline, and lists the ones `POINTER_NOT_OFFERED` takes out as not offered. Removing the rule makes it fail (black on black, 1:1).
+- **Set elsewhere:** no outline, or black on black, stays possible in Accessibility settings, and a person who set it there keeps it as their current look. Saving that look as a theme keeps the fill and gives it the white outline; the editor's Changed list says so before Save. A theme file with a pointer the rule forbids is refused by the validator (`docs/theme-engine.md` §7).
 
 ### 5.6 Sound
 
@@ -173,8 +176,9 @@ A theme can't choose "no outline": a pointer with one tone can vanish on a wallp
 - **Applying:** Apply shows a ring and "Applying 3 of 6", one step per part as the platform confirms it. Cancel and Save are inactive. The parts are not promised to change on screen at the same instant, and the prototype doesn't draw them doing so.
 - **Applied:** Themes returns to the gallery, in the new look. A bar rises at the window's bottom centre: paper, 56 dp, pill-shaped, at least 520 dp wide, 24 dp above the edge: a tick, "**Bloom** is on your desk.", "Undo brings back Folio." in soft ink, and Undo (tonal), which has focus.
 - **Undo** brings back the whole look from before that apply, light or dark included; the bar then reads "**Folio** is back on your desk." for 4 s.
-- **The bar is not timed.** It stays while Undo is valid and goes when something newer would be overwritten: another apply, a wallpaper or setting changed by hand, or a day and night change (`docs/theme-engine.md` owns the rule). It lives in Themes's window, so it needs no window of its own and no extra permission; closing and reopening Themes shows it again while it is valid.
+- **The bar is not timed.** It stays while Undo is valid, that is while the platform still reads what that apply wrote, and goes when something newer would be overwritten: another apply, a wallpaper or setting changed by hand, a switch between light and dark made by hand, or the switch of a theme with a day and a night wallpaper (`docs/theme-engine.md` §4.6 owns the rule). It lives in Themes's window, so it needs no window of its own and no extra permission; closing and reopening Themes shows it again while it is valid.
 - **The same bar takes back what Themes itself dropped:** leaving the editor with changes ("Your changes to **Bloom** were dropped." Bring them back) and deleting a theme ("**Harbour** was deleted." Undo). So Cancel, Esc and Delete act at once and ask nothing.
+- **Every edit has a starting point,** kept when the editor opens: the saved theme, or for a new theme, a proposal from a picture or a renamed one, the look it was opened with. "Changed", Reset and the bar all compare with it, so a new draft left with Esc comes back like any other. Saving moves the starting point to what was saved.
 - **Failed:** the footer's hint becomes "**Bloom wasn't applied.** The wallpaper couldn't be set, so nothing on your desk was changed.", with the error icon, and Apply reads "Try again". It names the part that failed and says the desk is as it was, which is the engine's all-or-nothing rule.
 
 ## 6. From a picture, and a theme file
@@ -249,7 +253,7 @@ The window blurs 1440 × 944 dp: 3.1 Mpx at 1.5×, 59 % of the G14's panel, agai
 
 **Colours here are predictions.** `scripts/ui/themes-palettes.py` computes the roles in `themes-design/palettes.js` with the library `scripts/brand/monet.py` uses, which implements the 2025 colour specification where the pinned platform asks for 2026 (`monet.py`'s own header). The seeds are `monet.py`'s for the eight wallpapers (`assets/wallpapers/monet.json`) and for the sample picture. In Cuttlefish the device's primary colour matched `monet.py`'s within 3 RGB units for 7 of the 8 wallpapers (C for Tonal spot only, `docs/googlebook-ui.md` §2.5); the other six styles have never been compared with a device. **The device's own values are the truth for the build:** Themes shows colours from the platform's own palette code, and ANAL-488 re-runs this check on what the device reports.
 
-**Measured** with `scripts/ui/themes-contrast.py` (C for these predictions, 2026-11-29). Like `launcher-contrast.py`, each pair names its whole stack back to front (glass; paper on it; a tile on that paper; a field; a state layer), composited over black and over white, and the lower ratio counts. Each stack is also scored with blur off (glass at 96 %, paper opaque). Unlike the launcher's check, it runs on **every palette a theme can produce here:** 15 colour sources (the eight wallpapers, the picture, six presets) × 7 styles × light and dark = 210, because a theme changes the colours Themes itself is drawn in. `--sweep` adds every tenth hue at two chromas (1,218 palettes); all pass there too. Targets: 4.5:1 for text, 3:1 for marks, icons and focus rings, 9:1 between the tones of a two-tone mark on a wallpaper (C40). `--md` prints all 181 pairs; the lowest:
+**Measured** with `scripts/ui/themes-contrast.py` (C for these predictions, 2026-12-01). Like `launcher-contrast.py`, each pair names its whole stack back to front (glass; paper on it; a tile on that paper; a field; a state layer), composited over black and over white, and the lower ratio counts. Each stack is also scored with blur off (glass at 96 %, paper opaque). Unlike the launcher's check, it runs on **every palette a theme can produce here:** 15 colour sources (the eight wallpapers, the picture, six presets) × 7 styles × light and dark = 210, because a theme changes the colours Themes itself is drawn in. `--sweep` adds every tenth hue at two chromas (1,218 palettes); all pass there too. Only Default contrast is scored: the prototype holds no Medium or High palettes. Targets: 4.5:1 for text, 3:1 for marks, icons and focus rings, 9:1 between the tones of a two-tone mark on a wallpaper (C40). `--md` prints all 181 pairs; the lowest:
 
 | Pair | Built-in themes | Any light | Any dark | Target |
 |---|---|---|---|---|
@@ -261,7 +265,7 @@ The window blurs 1440 × 944 dp: 3.1 Mpx at 1.5×, 59 % of the G14's panel, agai
 | "Icon pack missing" chip (`errorContainer`, the system's own pair) | 4.5:1 | 4.5:1 | 4.5:1 | 4.5:1 |
 | "Edited", "Not saved" chips (`tertiaryContainer`) | 6.0:1 | 4.7:1 | 6.0:1 | 4.5:1 |
 | Soft ink on glass (leads, recipes, hints) | 4.8:1 | 4.8:1 | 4.9:1 | 4.5:1 |
-| A pointer's fill against its outline: colour fills on white 3.2:1, on black 6.6:1, black on white 21:1 | | | | 3:1 |
+| A pointer's fill against its outline, every combination offered: colour fills on white 3.2:1, on black 6.6:1, black on white 21:1. Black on black (1:1) is not offered (§5.5) | | | | 3:1 |
 | A desktop shortcut's name in a desk: white against its dark edge | 10.8:1 | | | 9:1 (C40) |
 
 Decorative, with no target: dividers, the lines that stand for text in a card's window, placeholder bars while loading, and a swatch's hairline. Stand-in app icons and pack icons are sample art and aren't scored. The desk's own pairs (the launcher's taskbar marks, the window header, Minimal icons) are scored in the look each desk previews, and pass in all 210.
@@ -277,16 +281,16 @@ The fixes are the four rows of §7.4. Soft ink on a hovered card is 4.2:1, as th
 
 ## 9. Hypotheses and their fallbacks
 
-`?fallback=1` draws all of them at once.
+`?fallback=1` draws all the open ones at once. The engine design's measurements (`docs/theme-engine.md` §4.8, merged 2026-12-01) settled rows 1, 3 and 5 as the Result column says; the others are still open.
 
-| # | Hypothesis | Settled by | The prototype draws | Fallback, as drawn |
-|---|---|---|---|---|
-| 1 | The live desk: the launcher's preview surface gives Themes the person's own desktop, several at once, and editing or cancelling one never touches the real desktop | ANAL-486 S5, then ANAL-488 on a `user` build | layer 2 of §3 in every desk | Themes draws every desk itself. Shortcuts and widgets on the desktop aren't shown, and the editor says so: "The desk is drawn by Themes." Cards may be cached pictures, redrawn when the theme or the pinned apps change |
-| 2 | The wallpaper follows dark theme | ANAL-498 | the switch and the "change together" line (§5.2) | both pictures stay in the theme; the wallpaper changes when the theme is applied |
-| 3 | Fonts reach the `variable-*` families | ANAL-486 S4, ANAL-491 | "…the taskbar, quick settings and apps" | the line names what keeps OpenBook's own type (§5.4) |
-| 4 | Themes's window keeps its own header and its glass | ANAL-488's VM run | the glass pane of §2 | an ordinary desktop window: the system's header (40 dp, the app's icon and name, minimise, maximise, close) over an opaque `surface` window with 16 dp corners. The breadcrumb stays under it; Themes's own close button and mark go |
-| 5 | A runtime change of shape and fonts reaches window headers without a restart | ANAL-486 S1 | the header's icon in the theme's shape and its title in the theme's face | the desk can only show what the system will show: if a restart is needed, Apply says so before it writes (wording in `docs/theme-engine.md`), and this isn't drawn |
-| 6 | Themes can read the pinned apps | ANAL-488 (a provider path in OpenBook Launcher) | the person's pinned apps in every taskbar | the first apps of the app list |
+| # | Hypothesis | Settled by | Result | The prototype draws | Fallback, as drawn |
+|---|---|---|---|---|---|
+| 1 | The live desk: the launcher's preview surface gives Themes the person's own desktop, several at once, and editing or cancelling one never touches the real desktop | ANAL-486 S5, then ANAL-488 on a `user` build | **Partly (C):** one live preview per window, and an edit never reaches the desktop. So the gallery shows saved cards and only the editor is live (§3) | layer 2 of §3 in every desk | Themes draws every desk itself. Shortcuts and widgets on the desktop aren't shown, and the editor says so: "The desk is drawn by Themes." |
+| 2 | The wallpaper follows dark theme | ANAL-498 | open: the launcher tells Themes of a switch (`docs/theme-engine.md` §4.7) | the switch and the "change together" line (§5.2) | both pictures stay in the theme; the wallpaper changes when the theme is applied |
+| 3 | Fonts reach the `variable-*` families | ANAL-486 S4 | **No (C):** they stay in Google Sans Flex. The design takes what was the fallback (§5.4), so `?fallback=1` no longer changes it | the line that names what keeps OpenBook's own type | n/a |
+| 4 | Themes's window keeps its own header and its glass | ANAL-488's VM run | open | the glass pane of §2 | an ordinary desktop window: the system's header (40 dp, the app's icon and name, minimise, maximise, close) over an opaque `surface` window with 16 dp corners. The breadcrumb stays under it; Themes's own close button and mark go |
+| 5 | A runtime change of shape and fonts reaches window headers without a restart | ANAL-486 S1 | **Yes (C)** for the title's font, and for the icon's shape in new windows; open windows not observed | the header's icon in the theme's shape and its title in the theme's face | the desk can only show what the system will show: if a restart is needed, Apply says so before it writes (wording in `docs/theme-engine.md`), and this isn't drawn |
+| 6 | Themes can read the pinned apps | ANAL-488 (a provider path in OpenBook Launcher) | open: `/pinned_apps` | the person's pinned apps in every taskbar | the first apps of the app list |
 
 ## 10. The built-in themes
 
@@ -320,7 +324,7 @@ Every control is reachable, and the focused one always has the same ring.
 | Where | Order and keys |
 |---|---|
 | Gallery | From a picture, Import; then each card and its More button, in reading order; the bar's button; Close. The arrow keys move between cards by row and column. Enter opens a card. Shift+F10 or the menu key opens its menu; F2 renames and Del deletes one of the person's own |
-| Start | the card that is on the desk; after an apply, Undo |
+| Start | the card that is on the desk; after an apply, a deletion or changes dropped by Esc or Cancel, the bar's button; back from the editor with nothing dropped, the theme's card |
 | Menu | ↑ ↓ move and wrap, Enter activates, Esc closes and gives focus back to More |
 | Editor | Back; the name (the person's own themes); Reset; Show the desk; the tabs; the panel's controls, left to right; Cancel, Save, Apply; Close |
 | Groups | The tabs, a row of tiles, a segmented control and the swatches are each one stop: ← → move inside, and moving chooses, so the desk follows the focus. Sliders take ← →. Switches and play buttons take Space or Enter |
@@ -356,7 +360,8 @@ Nothing loops, so nothing has to stop for economy. **The desktop's own change af
 
 For ANAL-488, beyond its description:
 - **The desk is five layers** (§3), and the PR says which the launcher's surface drew. Drawing the taskbar needs the pinned apps: one read-only provider path in OpenBook Launcher.
-- **The pointer** in a theme is one of six fills with a white or a black outline; no outline is not offered (§5.5).
+- **The pointer** in a theme is one of six fills with a white or a black outline, never the fill's own tone: no outline and black on black are not offered, and a look saved with either takes the white outline (§5.5).
+- **Every edit keeps its starting point,** for new themes and proposals too, so the bar can bring a dropped draft back (§5.7).
 - **Light, Dark or Automatic** is part of a theme, and the built-in ones are Automatic.
 - **The bar** lives in Themes's window, is not timed, and also takes back dropped changes and a deleted theme (§5.7). Themes has no confirmation dialogs.
 - **New theme** starts from the desk as it is; the current look gets a banner with two actions (§4).
@@ -366,9 +371,23 @@ For ANAL-488, beyond its description:
 
 For ANAL-489: the pack tile (four of the person's apps, coverage), the uncovered-apps choice, and "One app's icon" inside the panel (§5.3). For ANAL-491: the five pairings and their interface names (§5.4). For ANAL-492: the two pictures of a theme file and the parts list (§6). For ANAL-498: the two wells, the switch and the line (§5.2). For ANAL-499: the three recipes (§6).
 
-## 14. Not in this design
+## 14. Not in this design, and what play mode doesn't do
 
-Glass tint and corner scale as parts of a theme (ANAL-493), boot animation colours (ANAL-494), Quire making themes (ANAL-495), a store or a gallery of other people's themes, per-desk themes, and lock screen styling. The picker for "any hue", the search through a pack's icons and finding an app by typing are named, not drawn, and the prototype's buttons for them do nothing.
+Glass tint and corner scale as parts of a theme (ANAL-493), boot animation colours (ANAL-494), Quire making themes (ANAL-495), a store or a gallery of other people's themes, per-desk themes, and lock screen styling.
+
+**Play mode** works through everything in §4 to §6 and §11, with these exceptions. Each control below is drawn, and does what the table says:
+
+| Control | In play mode |
+|---|---|
+| Export, in a card's menu | closes the menu |
+| Choose a picture… (wallpaper, one app's icon), the Day and Night wells | nothing: there is no file chooser |
+| The any-colour slider | doesn't move; the six presets work |
+| Search your packs…, finding an app by typing | nothing |
+| From a picture › Choose a picture | always reads the sample picture |
+| Import | always opens the sample theme file |
+| Save as… | names the theme itself ("My theme", or the theme's name and ", mine") and selects the name, so typing renames it |
+| Opening Themes when the desk changed by hand | the HUD's "Change the wallpaper by hand" stands in for it |
+| A current look whose pointer was set in Accessibility settings (no outline, black on black) | not drawn; §5.5 says what Save does with it |
 
 ## Reproduce
 

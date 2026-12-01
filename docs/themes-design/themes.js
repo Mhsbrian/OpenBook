@@ -14,9 +14,26 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const ms = (name, cls = "") => `<span class="ms ${cls}" aria-hidden="true">${name}</span>`;
 
-/* ---- shapes: the five OpenBook Launcher offers. The circle is OpenBook's own two-arc path (docs/googlebook-ui.md
-   §2.4). The other four are Launcher3's (src/com/android/launcher3/shapes/ShapesProvider.kt, AOSP, Apache-2.0), so the
-   prototype draws exactly the masks the launcher draws. ---- */
+/* ---- shapes: the five OpenBook Launcher offers, so the prototype draws exactly the masks the launcher draws. The circle
+   is OpenBook's own two-arc path (docs/googlebook-ui.md §2.4). The square, 4-sided cookie, 7-sided cookie and arch path
+   strings are copied unchanged from Launcher3, src/com/android/launcher3/shapes/ShapesProvider.kt (android17-release),
+   which carries this notice:
+
+ * Copyright (C) 2025 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+
+   Only those four strings come from that file; the rest of this file is OpenBook's. ---- */
 const SHAPES = {
   circle: ["Circle", "M50,0 A50,50 0 1,1 50,100 A50,50 0 1,1 50,0 Z"],
   square: ["Square", "M53.689 0.82 L53.689 .82 C67.434 .82 74.306 .82 79.758 2.978 87.649 6.103 93.897 12.351 97.022 20.242 99.18 25.694 99.18 32.566 99.18 46.311 V53.689 C99.18 67.434 99.18 74.306 97.022 79.758 93.897 87.649 87.649 93.897 79.758 97.022 74.306 99.18 67.434 99.18 53.689 99.18 H46.311 C32.566 99.18 25.694 99.18 20.242 97.022 12.351 93.897 6.103 87.649 2.978 79.758 .82 74.306 .82 67.434 .82 53.689 L.82 46.311 C.82 32.566 .82 25.694 2.978 20.242 6.103 12.351 12.351 6.103 20.242 2.978 25.694 .82 32.566 .82 46.311 .82Z"],
@@ -58,6 +75,11 @@ const N_APPS = 24;
 const STYLES = { "tonal-spot": "Tonal spot", vibrant: "Vibrant", expressive: "Expressive", spritz: "Spritz", rainbow: "Rainbow", "fruit-salad": "Fruit salad", monochrome: "Monochrome" };
 const PRESETS = { indigo: "Indigo", violet: "Violet", rose: "Rose", amber: "Amber", teal: "Teal", moss: "Moss" };
 const FILLS = { black: ["Black", "#000000"], green: ["Green", "#1AA64A"], red: ["Red", "#F55E57"], pink: ["Pink", "#F94AAB"], blue: ["Blue", "#009DC9"], purple: ["Purple", "#AD72FF"] };
+/* A theme's pointer is one of the six fills with a white or a black outline, never the fill's own tone (§5.5).
+   The picker and every setter go through pointerOffered(). scripts/ui/themes-contrast.py reads FILLS, STROKES and
+   this list, scores every combination it leaves offered, and lists the ones it takes out. */
+const POINTER_NOT_OFFERED = [["black", "black"]];
+const pointerOffered = (fill, stroke) => !POINTER_NOT_OFFERED.some(([f, s]) => f === fill && s === stroke);
 const STROKES = { white: ["White", "#FFFFFF"], black: ["Black", "#000000"] };
 /* ---- font pairings: every file is already in the image (docs/themes-design.md §5.4). Names are ours: no interface
    text names a font ---- */
@@ -185,10 +207,11 @@ const wallWord = (look) => (look.wall[0] === look.wall[1] || wallName(look.wall[
 const pointerWord = (look) => `${FILLS[look.fill][0]}, ${STROKES[look.stroke][0].toLowerCase()} outline${look.scale > 1 ? `, ${look.scale}×` : ""}`;
 const recipe = (look) => [STYLES[look.style], SHAPES[look.shape][0], iconWord(look)].concat(STAGE2 ? [] : [typeOf(look).name]).join(" · ");
 const VALUE = { colour: colourWord, wallpaper: wallWord, icons: (l) => `${SHAPES[l.shape][0]} · ${iconWord(l)}`, type: (l) => typeOf(l).name, pointer: pointerWord, sound: (l) => SOUNDS[l.sound].name };
-function changes(look) {
-  const from = THEMES[look.id]; if (!from) return [];
-  return PARTS.filter(([p]) => VALUE[p](look) !== VALUE[p](from) || (p === "icons" && (look.names !== from.names || JSON.stringify(look.per) !== JSON.stringify(from.per) || look.uncovered !== from.uncovered))
-    || (p === "colour" && (look.mode !== from.mode || look.contrast !== from.contrast))).map(([p, n, g]) => [g, `${n}: ${VALUE[p](look)}`]);
+/* what differs between a look and the one it started from: S.base in the editor, the applied look for "On your desk" */
+function diff(look, from) {
+  if (!from) return [];
+  return (look.name !== from.name ? [["edit", `Name: ${look.name}`]] : []).concat(PARTS.filter(([p]) => VALUE[p](look) !== VALUE[p](from) || (p === "icons" && (look.names !== from.names || JSON.stringify(look.per) !== JSON.stringify(from.per) || look.uncovered !== from.uncovered))
+    || (p === "colour" && (look.mode !== from.mode || look.contrast !== from.contrast))).map(([p, n, g]) => [g, `${n}: ${VALUE[p](look)}`]));
 }
 
 /* ============================================================================================
@@ -200,12 +223,12 @@ const S = {
   applied: clone(THEMES[START]),         // the look on the desk
   hand: null,                            // what was changed outside Themes since the last apply, in words
   saved: ["harbour", "paper"],
-  page: "gallery", edit: null, part: "colour", view: "day",
+  page: "gallery", edit: null, base: null, part: "colour", view: "day",   // base: the look the editor started from
   undo: null, undone: null, note: null, menu: null, sub: null, subApp: null, applying: null, failed: false, playing: null, anim: false,
   fx: {},                                // still renders: which element is hovered, focused, pressed
 };
 const editing = () => S.edit;
-const isApplied = (look) => !S.hand && look.id === S.applied.id && changes(look).length === 0 && changes(S.applied).length === 0;
+const isApplied = (look) => !S.hand && look.id === S.applied.id && diff(look, S.applied).length === 0;
 const previewDark = () => (S.view === "night" ? true : S.view === "day" ? false : S.dark);
 const fx = (id) => (S.fx.focus === id ? " kfocus" : "") + (S.fx.hover === id ? " hover" : "") + (S.fx.pressed === id ? " pressed" : "");
 const B_ = (cls, act, label, o = {}) => `<button class="btn ${cls} hit${fx(o.fid || act)}" data-act="${act}" data-fid="${o.fid || act}" ${o.arg != null ? `data-arg="${esc(o.arg)}"` : ""} ${o.disabled ? "disabled" : ""}>${o.icon ? ms(o.icon) : ""}${o.pre || ""}${label}</button>`;
@@ -284,9 +307,9 @@ function menuFor(id) {
    §5 Editor: the desk on top, the parts beneath
    ============================================================================================ */
 function pageEditor() {
-  const L = S.edit, ch = changes(L), on = isApplied(L), dk = previewDark(), both = S.view === "both";
+  const L = S.edit, ch = diff(L, S.base), on = isApplied(L), dk = previewDark(), both = S.view === "both";
   const viewSeg = seg("view", S.view, [["day", "Day", "light_mode"], ["night", "Night", "dark_mode"], ["both", "Both"]]);
-  const nameBox = L.own ? `<div class="namefield${fx("name")}" role="textbox" tabindex="0" data-fid="name" aria-label="Name">${esc(L.name)}${S.fx.focus === "name" ? '<span class="caret"></span>' : ""}</div>`
+  const nameBox = L.own ? `<input class="namefield${fx("name")}" data-fid="name" aria-label="Name" value="${esc(L.name)}" spellcheck="false">`
     : `<h1>${esc(L.name)}</h1>`;
   const chips = `<div class="rowc" style="display:flex;gap:8px;flex-wrap:wrap">${L.own ? "" : `<span class="chip quiet">OpenBook’s</span>`}${on ? `<span class="chip on">${ms("check")}On your desk</span>` : ""}${ch.length ? `<span class="chip note">${ms("edit")}Edited</span>` : ""}
       ${L.missing ? `<span class="chip warn">${ms("error")}Icon pack missing</span>` : ""}</div>`;
@@ -314,7 +337,7 @@ function dayNightLine(L) {
   if (FALLBACK || STAGE2) return one ? "One wallpaper, day and night." : "The wallpaper changes when you apply the theme, not when dark theme turns on.";
   return one ? "One wallpaper, day and night. The colours follow dark theme." : "The wallpaper and the colours change together when dark theme turns on.";
 }
-const opt = (key, v, cur, inner, o = {}) => `<button class="opt hit ${o.cls || ""}${fx(`${key}-${v}`)}" role="radio" aria-checked="${v === cur}" data-act="set" data-key="${key}" data-arg="${v}" data-fid="${key}-${v}" data-group="${key}" ${o.label ? `aria-label="${esc(o.label)}"` : ""} ${o.style ? `style="${o.style}"` : ""}>${inner}</button>`;
+const opt = (key, v, cur, inner, o = {}) => `<button class="opt hit ${o.cls || ""}${fx(`${key}-${v}`)}" role="radio" aria-checked="${v === cur}" data-act="set" data-key="${key}" data-arg="${v}" data-fid="${key}-${v}" data-group="${key}" ${o.label ? `aria-label="${esc(o.label)}"` : ""} ${o.style ? `style="${o.style}"` : ""} ${o.disabled ? "disabled" : ""}>${inner}</button>`;
 const PANEL = {
   colour(L, dk) {
     const srcKey = palSrc(L, dk), seed = OB_PAL.seeds[srcKey], sw = (st) => { const r = roles(srcKey, st, dk); return `<span class="swq"><i style="background:${r.primary}"></i><i style="background:${r.secondaryContainer}"></i><i style="background:${r.tertiaryContainer}"></i><i style="background:${r.surfaceContainerHighest}"></i></span>`; };
@@ -361,8 +384,8 @@ const PANEL = {
         ${STAGE2 ? "" : `<div class="col">${B_("paperb", "sub", "Change one app’s icon…", { arg: "app", icon: "edit", fid: "one-app" })}</div>`}<div class="sp"></div>${packNote}</div></div>`;
   },
   type(L) {
-    const where = FALLBACK ? "Shows in window headers, dialogs, Settings and apps. The taskbar, quick settings and the app list keep OpenBook’s own type."
-      : "Shows in window headers, dialogs, Settings, the taskbar, quick settings and apps.";
+    /* measured (docs/theme-engine.md §5): text that asks for a variable-* family stays in OpenBook's own type */
+    const where = "Shows in window headers, dialogs, Settings and apps. Settings’ large titles, notifications, Quick Settings and the launcher’s labels keep OpenBook’s own type.";
     return `<div class="col" style="flex:1"><p class="label">Pairing <span class="n">· a headline face and a text face</span></p><div class="rowc nw" role="radiogroup" aria-label="Font pairing">${Object.entries(PAIRS).map(([k, p]) =>
       opt("type", k, L.type, `<span class="hd1" style="font-family:${p.head};font-weight:${p.w};letter-spacing:${p.ls || 0};font-variation-settings:${p.fv || "normal"}">Thursday, 4 pm</span>
         <span class="bd1" style="font-family:${p.body}">Proofs to the printer by noon. Call Ada about the cover, then lunch.</span><span class="nm1">${p.name}<span class="sub">${p.say}</span></span>`, { cls: "pair", label: `${p.name}. ${p.say}` })).join("")}</div>
@@ -370,9 +393,14 @@ const PANEL = {
   },
   pointer(L, dk) {
     const v = (L.scale - 1) / 1.5;
-    return `<div class="col"><p class="label">Fill</p><div class="rowc" role="radiogroup" aria-label="Pointer fill">${Object.entries(FILLS).map(([k, f]) => opt("fill", k, L.fill, ptr("arrow", k, L.stroke), { cls: "pfill", label: f[0] })).join("")}</div>
-        <p class="where">${ms("info")}No outline at all stays in Accessibility settings.</p></div>
-      <div class="col"><p class="label">Outline</p><div class="rowc" role="radiogroup" aria-label="Pointer outline">${Object.entries(STROKES).map(([k, s]) => opt("stroke", k, L.stroke, ptr("arrow", L.fill, k), { cls: "pfill", label: s[0] })).join("")}</div></div>
+    /* a tile that would give the fill its own tone is shown, not offered: drawn with the outline it can't have */
+    const fillOpt = ([k, f]) => { const ok = pointerOffered(k, L.stroke);
+      return opt("fill", k, L.fill, ptr("arrow", k, ok ? L.stroke : "white"), { cls: "pfill", label: ok ? f[0] : `${f[0]}: needs the white outline`, disabled: !ok }); };
+    const strokeOpt = ([k, s]) => { const ok = pointerOffered(L.fill, k);
+      return opt("stroke", k, L.stroke, ptr("arrow", ok ? L.fill : "green", k), { cls: "pfill", label: ok ? s[0] : `${s[0]}: not with a ${FILLS[L.fill][0].toLowerCase()} fill`, disabled: !ok }); };
+    return `<div class="col" style="width:376px"><p class="label">Fill</p><div class="rowc nw" role="radiogroup" aria-label="Pointer fill">${Object.entries(FILLS).map(fillOpt).join("")}</div>
+        <p class="where">${ms("info")}The outline is always another tone than the fill, so the pointer shows on any wallpaper. No outline stays in Accessibility settings.</p></div>
+      <div class="col"><p class="label">Outline</p><div class="rowc nw" role="radiogroup" aria-label="Pointer outline">${Object.entries(STROKES).map(strokeOpt).join("")}</div></div>
       <div class="col"><p class="label">Size <span class="n">· ${L.scale}×</span></p><div class="slider${fx("scale")}" role="slider" tabindex="0" aria-label="Pointer size" aria-valuemin="1" aria-valuemax="2.5" aria-valuenow="${L.scale}" data-fid="scale" data-slider="scale" style="--v:${v}">
         <span class="tr"></span>${[0, 1, 2, 3].map((i) => `<span class="stop" style="left:calc(10px + (100% - 20px) * ${i / 3})"></span>`).join("")}<span class="fill"></span><span class="th"></span></div></div>
       <div class="vr"></div>
@@ -463,13 +491,15 @@ function render(keepFocus) {
   $("#root").innerHTML = PAGE[S.page]();
   const st = $("#stage");
   B.style.cssText = st.style.cssText; B.dataset.theme = st.dataset.theme;
-  if (fid) { const el = $(`[data-fid="${fid}"]`); if (el) el.focus(); }
+  const el = fid && ($(`[data-fid="${fid}"]`) || (S.page === "gallery" && $(`[data-fid="card-${S.applied.id}"]`)));
+  if (el) { el.focus(); if (S.selectName && el.select) el.select(); }
+  S.selectName = false;
   const hd = $("#h-dark"); if (hd) hd.checked = S.dark;
   S.anim = false;
 }
 
 /* ---- still screens: the state each ?screen= draws ---- */
-const openEdit = (id, part = "colour", view = S.dark ? "night" : "day") => { S.page = "editor"; S.edit = clone(THEMES[id]); S.part = part; S.view = view; };
+const openEdit = (id, part = "colour", view = S.dark ? "night" : "day") => { S.page = "editor"; S.edit = clone(THEMES[id]); S.base = clone(THEMES[id]); S.part = part; S.view = view; };
 const other = () => (START === "bloom" ? "tide" : "bloom");
 const SCREENS = {
   gallery() { S.fx = { hover: "card-bloom", ptr: [770, 470] }; },
@@ -481,12 +511,12 @@ const SCREENS = {
   icons() { openEdit(other(), "icons"); S.edit.icons = STAGE2 ? "minimal" : "line"; S.fx = { focus: STAGE2 ? "icons-minimal" : "icons-line" }; },
   "icons-app"() { openEdit(other(), "icons"); S.edit.icons = "line"; S.edit.per = { Browser: "block" }; S.sub = "app"; S.subApp = "Browser"; S.fx = { focus: "pa-block" }; },
   type() { openEdit("strata", "type"); S.fx = { hover: "type-rounded", ptr: [1150, 838] }; },
-  pointer() { openEdit("tide", "pointer"); S.edit.scale = 1.5; S.fx = { focus: "scale" }; },
+  pointer() { openEdit("folio", "pointer"); S.edit.scale = 1.5; S.fx = { focus: "scale" }; },   /* the black fill: its black outline is shown, not offered (§5.5) */
   sound() { openEdit("folio", "sound"); S.playing = "openbook-1"; S.playAt = 45; S.fx = { focus: "play-openbook-1" }; },
   applying() { openEdit(other()); S.applying = { i: 3, n: PARTS.length }; },
   applied() { const prev = S.applied; S.applied = clone(THEMES[other()]); S.undo = { name: S.applied.name, prevName: prev.name, prev }; S.fx = { focus: "undo" }; },
   undone() { S.undone = S.applied.name; },
-  dropped() { S.note = { html: `Your changes to <b>${THEMES[other()].name}</b> were dropped.`, label: "Bring them back", act: "restore" }; S.fx = { focus: "undo" }; },
+  dropped() { const id = other(), L = { ...clone(THEMES[id]), style: "rainbow" }; S.note = { html: `Your changes to <b>${THEMES[id].name}</b> were dropped.`, label: "Bring them back", act: "restore", look: L, base: clone(THEMES[id]) }; S.fx = { focus: "undo" }; },
   picture() { S.page = "picture"; S.fx = { hover: "prop-p-vivid", ptr: [960, 640] }; },
   "picture-drop"() { S.page = "picture"; S.fx = { drop: true, focus: "pick" }; },
   "picture-refused"() { S.page = "picture"; S.fx = { drop: true, dropError: true }; },
@@ -510,7 +540,7 @@ function startEdit(arg) {
   let L;
   if (arg === "@current" || arg === "@new") L = { ...clone(S.hand_look || S.applied), id: "new-" + Date.now(), own: true, fresh: true, name: "My theme" };
   else L = clone(THEMES[arg] || PROPOSALS.find((p) => p.id === arg));
-  S.edit = L; S.part = "colour"; S.view = S.dark ? "night" : "day"; S.failed = false; goto("editor");
+  S.edit = L; S.base = clone(L); S.part = "colour"; S.view = S.dark ? "night" : "day"; S.failed = false; goto("editor");
 }
 function applyLook(L) {
   const prev = S.applied, n = PARTS.length;
@@ -527,10 +557,12 @@ function applyLook(L) {
 }
 const ACT = {
   open(arg) { S.note = null; startEdit(arg); S.focusNext = isApplied(S.edit) ? `tab-${PARTS[0][0]}` : "apply"; },
-  back() { stopSound(); const L = S.page === "editor" && S.edit; S.focusNext = L ? `card-${L.id}` : null; S.note = L && changes(L).length ? { html: `Your changes to <b>${esc(L.name)}</b> were dropped.`, label: "Bring them back", act: "restore", look: clone(L) } : null; goto("gallery"); },
+  back() { stopSound(); const L = S.page === "editor" && S.edit;
+    S.note = L && diff(L, S.base).length ? { html: `Your changes to <b>${esc(L.name)}</b> were dropped.`, label: "Bring them back", act: "restore", look: clone(L), base: clone(S.base) } : null;
+    S.focusNext = S.note ? "undo" : L ? `card-${L.id}` : null; goto("gallery"); },   /* focus: the bar when it can bring something back, else the theme's card */
   close() { ACT.back(); },
-  restore() { S.edit = S.note.look; S.note = null; S.failed = false; goto("editor"); },
-  undelete() { S.saved.push(S.note.id); S.note = null; },
+  restore() { S.edit = S.note.look; S.base = S.note.base; S.note = null; S.failed = false; goto("editor"); S.focusNext = "apply"; },
+  undelete() { S.saved.push(S.note.id); S.note = null; S.focusNext = `card-${S.saved[S.saved.length - 1]}`; },
   part(arg) { S.part = arg; S.sub = null; },
   set(arg, el) {
     const L = S.edit, k = el.dataset.key;
@@ -542,13 +574,14 @@ const ACT = {
     else if (k === "names") L.names = arg === "1";
     else if (k === "icons") { L.icons = arg; L.missing = false; }
     else if (k === "sound") { L.sound = arg; }
+    else if (k === "fill" || k === "stroke") { const f = k === "fill" ? arg : L.fill, s = k === "stroke" ? arg : L.stroke; if (pointerOffered(f, s)) L[k] = arg; }
     else L[k] = arg;
   },
   sub(arg) { S.sub = arg || null; S.subApp = S.subApp || "Browser"; },
   subApp(arg) { S.subApp = arg; },
   per(arg) { const n = S.subApp; if (arg === "theme") delete S.edit.per[n]; else S.edit.per[n] = arg; },
-  reset() { S.edit = clone(THEMES[S.edit.id]); },
-  save() { const L = S.edit; if (!L.own || L.fresh) { L.id = "mine-" + Date.now(); L.own = true; L.name = L.fresh ? L.name : `${L.name}, mine`; } delete L.fresh; THEMES[L.id] = clone(L); if (!S.saved.includes(L.id)) S.saved.push(L.id); },
+  reset() { S.edit = clone(S.base); },
+  save() { const L = S.edit; if (!L.own || L.fresh) { L.id = "mine-" + Date.now(); L.own = true; L.name = L.fresh ? L.name : `${L.name}, mine`; S.focusNext = "name"; S.selectName = true; } delete L.fresh; THEMES[L.id] = clone(L); S.base = clone(L); if (!S.saved.includes(L.id)) S.saved.push(L.id); },
   apply() { applyLook(S.edit); return false; },
   undo() { S.applied = S.undo.prev; S.dark = S.undo.prevDark; S.undone = S.applied.name; S.undo = null; S.anim = true; later(4000, () => { S.undone = null; render(true); }); },
   revert() { S.applied = clone(THEMES[S.applied.id] || S.applied); S.hand = null; S.hand_look = null; },
@@ -556,7 +589,8 @@ const ACT = {
     S.menuAt = up ? [r.right - w.left - 224, w.bottom - r.top + 4, 1] : [r.right - w.left - 224, r.bottom - w.top + 4, 0]; S.anim = true; },
   duplicate(arg) { const L = { ...clone(THEMES[arg]), id: "mine-" + Date.now(), own: true, name: `${THEMES[arg].name}, copy` }; THEMES[L.id] = L; S.saved.push(L.id); S.menu = null; },
   delete(arg) { S.saved = S.saved.filter((i) => i !== arg); S.menu = null; S.note = { html: `<b>${esc(THEMES[arg].name)}</b> was deleted.`, label: "Undo", act: "undelete", id: arg }; },
-  rename() { S.menu = null; }, export() { S.menu = null; },
+  rename(arg) { S.note = null; startEdit(arg); S.focusNext = "name"; S.selectName = true; },
+  export() { S.menu = null; },
   picture() { goto("picture"); S.fx = { drop: true }; },
   pick() { S.fx = { loading: true }; later(700, () => { S.fx = {}; render(true); }); },
   pickAgain() { S.fx = { drop: true }; },
@@ -583,20 +617,28 @@ function play() {
   });
   document.addEventListener("keydown", (e) => {
     const el = document.activeElement, k = e.key;
-    if (k === "Escape") { stopSound(); if (S.menu) S.menu = null; else if (S.sub) S.sub = null; else if (S.page !== "gallery") ACT.back(); render(true); return; }
+    if (k === "Escape") { stopSound(); if (S.menu) { S.focusNext = `more-${S.menu}`; S.menu = null; } else if (S.sub) S.sub = null; else if (S.page !== "gallery") ACT.back(); render(true); return; }
+    /* on a card: Shift+F10 or the menu key opens its menu with the first row focused; F2 renames and Del deletes one of the person's own */
+    const card = el && el.closest && el.closest(".card[data-arg]"), id = card && card.dataset.arg, own = id && THEMES[id] && THEMES[id].own;
+    if (card && ((k === "F10" && e.shiftKey) || k === "ContextMenu") && THEMES[id]) { e.preventDefault(); ACT.menu(id, $(`[data-fid="more-${id}"]`)); render(); const r = $(".menu .row"); if (r) r.focus(); return; }
+    if (card && own && k === "F2") { e.preventDefault(); ACT.rename(id); render(); return; }
+    if (card && own && k === "Delete") { e.preventDefault(); ACT.delete(id); S.focusNext = "undo"; render(); return; }
     if ((k === "Enter" || k === " ") && el && el.tagName !== "BUTTON" && el.dataset.act) { e.preventDefault(); el.click(); return; }
     if (el && el.dataset.slider && (k === "ArrowLeft" || k === "ArrowRight")) { S.edit.scale = Math.max(1, Math.min(2.5, S.edit.scale + (k === "ArrowRight" ? .5 : -.5))); render(true); return; }
     const move = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[k];
     if (!move || !el) return;
     const g = el.dataset.group, grid = el.dataset.grid;
     if (g || grid) {
-      const all = [...document.querySelectorAll(g ? `[data-group="${g}"]` : `[data-grid="${grid}"]`)], cols = grid === "cards" ? 4 : grid === "props" ? 3 : 0;
+      const all = [...document.querySelectorAll(g ? `[data-group="${g}"]` : `[data-grid="${grid}"]`)].filter((x) => !x.disabled), cols = grid === "cards" ? 4 : grid === "props" ? 3 : 0;
       let i = all.indexOf(el) + (cols && (k === "ArrowDown" || k === "ArrowUp") ? move * cols : move);
       if (cols) i = Math.max(0, Math.min(all.length - 1, i)); else i = (i + all.length) % all.length;
       e.preventDefault(); all[i].focus();
       if (g && ["radio", "tab"].includes(all[i].getAttribute("role"))) all[i].click();   /* in a group, moving chooses, so the desk follows the focus */
     }
   });
+  /* typing a name changes the draft; the editor redraws when the field is left, so the caret never jumps */
+  document.addEventListener("input", (e) => { if (e.target.dataset.fid === "name" && S.edit) S.edit.name = e.target.value; });
+  document.addEventListener("change", (e) => { if (e.target.dataset.fid === "name") render(); });
   $("#h-motion").onchange = (e) => { B.dataset.motion = e.target.checked ? "off" : "on"; };
   $("#h-glass").onchange = (e) => { B.dataset.glass = e.target.checked ? "0" : "1"; };
   $("#hud").insertAdjacentHTML("beforeend", `<label><input type="checkbox" id="h-dark" ${S.dark ? "checked" : ""}> Dark theme</label><label><input type="checkbox" id="h-hand"> Change the wallpaper by hand</label>`);

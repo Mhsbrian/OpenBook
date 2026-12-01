@@ -15,10 +15,12 @@
      fallback=1  every HYPOTHESIS drawn as its fallback (docs/themes-design.md §9)
      stage=2   only what the first build of Themes (ANAL-488) has: no type, packs, theme files, picture or day/night
   Play:        index.html?play=1[&theme=dark][&wall=…]
-     click a theme, change its parts, Apply, Undo; Tab, the arrow keys, Enter and Esc work throughout. The HUD
-     toggles Remove animations and Blur off. Sound buttons play OpenBook's own sounds from assets/sounds/.
+     click a theme, change its parts, Apply, Undo; Tab, the arrow keys, Enter and Esc work throughout, and on a card
+     Shift+F10 or the menu key, F2 and Del. The HUD toggles Remove animations, Blur off, dark theme and a wallpaper
+     changed by hand. Sound buttons play OpenBook's own sounds from assets/sounds/. What play mode doesn't do is
+     docs/themes-design.md §14.
   Render:      scripts/ui/render-themes-design.sh
-  Contrast:    scripts/ui/themes-contrast.py reads the tokens below and palettes.js.
+  Contrast:    scripts/ui/themes-contrast.py reads the tokens below, palettes.js, and the pointer rule in themes.js.
   Fonts:       text fonts are the image's own files (device/anybook/common/desktop/fonts/). Material Symbols Rounded
                (Apache-2.0) comes from fonts/, which is not committed; the render script links it.
 -->
@@ -330,10 +332,10 @@ h1 { font-size: 30px; line-height: 38px; font-weight: 400; margin: 0; letter-spa
 .e-top .pairlbl { display: flex; align-items: center; gap: 6px; justify-content: center; margin-top: 10px; font-size: 13px; line-height: 20px; font-weight: 500; }
 .e-top .pairlbl .ms { font-size: 18px; color: var(--on-surface-variant); }
 .e-side { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
-.e-side .namefield { height: 48px; border-radius: 24px; display: flex; align-items: center; padding: 0 16px; font-size: 16px; line-height: 24px; background: var(--field); box-shadow: inset 0 0 0 1px var(--paper-outline); }
+.e-side .namefield { height: 48px; width: 100%; border: 0; border-radius: 24px; padding: 0 16px; font: inherit; font-size: 16px; line-height: 24px; color: var(--ink); caret-color: var(--primary);
+  background: var(--field); box-shadow: inset 0 0 0 1px var(--paper-outline); }
 [data-glass="0"] .e-side .namefield { background: var(--field-solid); }
-.e-side .namefield.kfocus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
-.e-side .namefield .caret { display: inline-block; width: 2px; height: 22px; background: var(--primary); margin-left: 1px; border-radius: 1px; }
+.e-side .namefield:focus, .e-side .namefield:focus-visible, .e-side .namefield.kfocus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
 .e-side ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; line-height: 20px; }
 .e-side li { display: flex; gap: 8px; align-items: center; }
 .e-side li .ms { font-size: 16px; color: var(--on-surface-variant); }
@@ -356,6 +358,9 @@ h1 { font-size: 30px; line-height: 38px; font-weight: 400; margin: 0; letter-spa
 .opt { border-radius: var(--r-tile); padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; font-weight: 500; text-align: center; background: var(--paper); box-shadow: 0 0 0 1px var(--paper-outline); }
 [data-glass="0"] .opt { background: var(--paper-solid); }
 .opt[aria-checked="true"] { box-shadow: 0 0 0 2px var(--primary); background: var(--secondary-container); color: var(--on-secondary-container); }
+/* a choice that isn't offered with the current one (a pointer outline in the fill's own tone, §5.5): shown, not offered */
+.opt[disabled] { opacity: .38; cursor: default; box-shadow: 0 0 0 1px var(--paper-outline); }
+.opt[disabled]::before { display: none; }
 .opt .sub { font-weight: 400; color: var(--ink-soft); display: block; }
 .opt[aria-checked="true"] .sub { color: var(--on-secondary-container); }
 .opt.miss { box-shadow: 0 0 0 1px var(--paper-outline); }

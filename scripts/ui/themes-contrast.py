@@ -288,9 +288,19 @@ PAIRS = [
 # two-tone marks over a wallpaper, checked as C40 (>= 9:1 between the tones): (area, pair, tone a, tone b)
 C40 = [('miniature', 'Desktop shortcut’s name, too small to read: a white bar with a dark edge', (255, 255, 255),
         over((27, 27, 33), .85, (255, 255, 255)))]
-# the pointer: AOSP's six fills and the two outlines Themes offers. Fill against outline, any palette.
-FILLS = {'Black': '000000', 'Green': '1AA64A', 'Red': 'F55E57', 'Pink': 'F94AAB', 'Blue': '009DC9', 'Purple': 'AD72FF'}
-STROKES = {'white': 'FFFFFF', 'black': '000000'}
+# the pointer: read from the prototype (themes.js), so the check scores exactly what the picker offers. Every fill with
+# every outline is scored; a combination in POINTER_NOT_OFFERED is listed as not offered and is not a pass or a fail.
+# Any other combination under 3:1 fails, and so does a not-offered entry that names a fill or outline that isn't there.
+js = (R / 'docs/themes-design/themes.js').read_text()
+
+
+def js_table(name):
+    body = re.search(r'const ' + name + r' = \{(.*?)\};', js).group(1)
+    return {k: (label, hexc[1:]) for k, label, hexc in re.findall(r'(\w+): \["([^"]+)", "(#[0-9A-Fa-f]{6})"\]', body)}
+
+
+FILLS, STROKES = js_table('FILLS'), js_table('STROKES')
+NOT_OFFERED = set(re.findall(r'\["(\w+)", "(\w+)"\]', re.search(r'const POINTER_NOT_OFFERED = \[(.*?)\];', js).group(1)))
 
 
 def score(t):
@@ -340,9 +350,12 @@ for src, style, mode, t in list(palettes()) + (list(sweep()) if '--sweep' in sys
 fail = []
 for i, (area, name, fg, layers, target) in enumerate(PAIRS):
     if target and rows[i]['all'][0] < target: fail.append((area, name, rows[i]['all']))
-ptr = [(f'{n} fill, {s} outline', ratio(rgb(f), rgb(c))) for n, f in FILLS.items() for s, c in STROKES.items() if f != c]
+ptr = [(f'{FILLS[fk][0]} fill, {STROKES[sk][0].lower()} outline', ratio(rgb(FILLS[fk][1]), rgb(STROKES[sk][1])), (fk, sk) not in NOT_OFFERED)
+       for fk in FILLS for sk in STROKES]
+unknown = [p for p in NOT_OFFERED if p[0] not in FILLS or p[1] not in STROKES]
+fail += [('pointer', f'not offered, but no such fill or outline: {p}', (0, 'themes.js')) for p in unknown]
 c40 = [(area, name, ratio(a, b)) for area, name, a, b in C40]
-fail += [('pointer', n, (r, 'any')) for n, r in ptr if r < MARK] + [(a, n, (r, 'any')) for a, n, r in c40 if r < 9]
+fail += [('pointer', n, (r, 'any')) for n, r, offered in ptr if offered and r < MARK] + [(a, n, (r, 'any')) for a, n, r in c40 if r < 9]
 
 
 def on(layers):
@@ -358,8 +371,8 @@ if '--md' in sys.argv:
         ok = target is None or rows[i]['all'][0] >= target
         print(f'| {area} | {name} | {f} | {on(layers)} | {rows[i]["built"][0]:.2f}:1 | {rows[i]["light"][0]:.2f}:1 | '
               f'{rows[i]["dark"][0]:.2f}:1 | {f"{target:g}:1" if target else "decorative"} | {"pass" if ok else "**FAIL**"} |')
-    for n, r in ptr:
-        print(f'| pointer | {n} | fill | outline | {r:.2f}:1 | | | 3:1 | {"pass" if r >= MARK else "**FAIL**"} |')
+    for n, r, offered in ptr:
+        print(f'| pointer | {n} | fill | outline | {r:.2f}:1 | | | 3:1 | {("pass" if r >= MARK else "**FAIL**") if offered else "not offered"} |')
     for area, name, r in c40:
         print(f'| {area} | {name} | white | its edge (C40) | {r:.2f}:1 | | | 9:1 | {"pass" if r >= 9 else "**FAIL**"} |')
 else:
@@ -369,9 +382,11 @@ else:
         ok = target is None or r >= target
         print(f'{"PASS" if ok else "FAIL"} {r:5.2f}:1 (target {f"{target:g}" if target else "-"}) {area}: {name}: '
               f'{fg if isinstance(fg, str) else fg[0]} on {on(layers)}  [worst: {where}]')
-    for n, r in ptr: print(f'{"PASS" if r >= MARK else "FAIL"} {r:5.2f}:1 (target 3) pointer: {n}')
+    for n, r, offered in ptr:
+        print(f'{("PASS" if r >= MARK else "FAIL") if offered else "NOT OFFERED"} {r:5.2f}:1 (target 3) pointer: {n}')
     for area, name, r in c40: print(f'{"PASS" if r >= 9 else "FAIL"} {r:5.2f}:1 (target 9) {area}: {name} (C40)')
-checked = sum(1 for p in PAIRS if p[4]) + len(ptr) + len(c40)
-print(f'{checked} checked pairs on {count} palettes, {len(fail)} failing; {sum(1 for p in PAIRS if not p[4])} decorative',
+checked = sum(1 for p in PAIRS if p[4]) + sum(1 for p in ptr if p[2]) + len(c40)
+print(f'{checked} checked pairs on {count} palettes, {len(fail)} failing; {sum(1 for p in PAIRS if not p[4])} decorative; '
+      f'{sum(1 for p in ptr if not p[2])} pointer combination(s) not offered',
       file=sys.stderr)
 sys.exit(1 if fail else 0)
