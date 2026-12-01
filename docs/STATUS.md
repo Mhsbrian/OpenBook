@@ -27,14 +27,14 @@ only after its release tests and the owner's approval. It carries what `main` ha
 - Digitalis's translation cache (off by default), lower translator overhead and the WebAssembly fix;
 - OpenBook NVK 26.2.5-openbook.4.
 
-Themes and icon packs were checked in VMs only. The G14 has been off the network since 2026-11-09, so unless it
-returns, preview.4 ships without a smoke test on it.
+Themes and icon packs were checked in VMs only. adb on the G14 hasn't been reachable since 2026-11-09. Publishing
+preview.4 without a smoke test on the G14 would be an exception the owner approves explicitly, for this release only.
 
 ## On the G14 today
 
-The reference laptop was last seen on 2026-11-09, running OpenBook test build `ob20261106.3`: preview.3's NVK, Mesa
-and kernel with a newer OpenBook Launcher, Digitalis patches 1–9 and Quire setup. It has been off the network since
-then. Nothing merged after 2026-11-09 has run on it.
+The last confirmed look at the reference laptop's Android was on 2026-11-09, over adb: OpenBook test build
+`ob20261106.3`, which is preview.3's NVK, Mesa and kernel with a newer OpenBook Launcher, Digitalis patches 1–9 and
+Quire setup. adb hasn't been reachable on it since. Nothing merged after 2026-11-09 has run on it.
 
 | Area | State |
 |---|---|
