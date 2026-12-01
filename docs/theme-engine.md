@@ -320,6 +320,16 @@ The platform registers a fabricated overlay's contents **for every user** and un
 
 Writes, and reading `/pinned_apps`, need what the provider asks today (`BIND_WALLPAPER` or `GRID_CONTROL`). `/icon` and `/icons_version` are open to system apps: an app's chosen icon is not a secret.
 
+**As built (ANAL-489, 2026-12-01).** OpenBook Launcher's `OpenBookIcons` and `IconPackPaths` implement the table above, with these additions and settled points:
+- **Columns.** `/icon_packs`: `package`, `title`, `covered`, `total`, `has_backdrop`, `in_use`. `/icon_theme`: `value`, `uncovered`, and `pack_installed`, so Themes can show a pack in use that was uninstalled. `/app_icons`: `user`, `component`, `icon`; a write takes `component`, an optional `user` and `icon`, and an empty `icon` clears.
+- **`own` for one app** is a third value beside `pack:` and `image:`: the app's own icon even while a pack is in use.
+- **A picture** is written by opening `/app_icons?component=…` for writing; the launcher reads it when the caller closes the file, refuses it over 8 MB or 8,192 px, and keeps only a 256 px PNG named by its SHA-256.
+- **A pack is found** by the actions packs declare (`org.adw.launcher.THEMES`, `org.adw.launcher.icons.ACTION_PICK_ICON`, `com.gau.go.launcherex.theme`, `com.novalauncher.THEME`, `com.teslacoilsw.launcher.THEME`, `com.anddoes.launcher.THEME`) and must have an `appfilter.xml`. Its index is parsed once per installed version and kept in the launcher's cache.
+- **Matching:** an app's exact activity, or its package when the app has one launcher activity and the pack names one drawable for it. A calendar's day icon is the prefix and the day of the month.
+- **Minimal and one app's icon:** Minimal draws every icon in the theme's colours, a chosen one included. Minimal and a pack exclude each other.
+- **A pack in use that is uninstalled** keeps its place: its apps draw their own icons until it is back.
+- **Wallpaper & style's Style row** shows a third option, "Icon pack", while a pack is in use (OpenBook's ThemePicker patch). Default and Minimal replace the pack. With `icon_themed` the picker sends `openbook_icon_style` (`default`, `minimal`, `pack`), which the launcher's preview takes too.
+
 ### 6.2 Outside the launcher: the decision (ANAL-490)
 
 **A hook in the shared icon library. No overlays.**
@@ -493,7 +503,7 @@ The targets are what the build has to meet. The baselines are what this VM measu
 | Opening the editor's live preview | 100 ms for the request | 26 to 59 ms (§3.7) |
 | A saved card | 300 ms each, off the main thread, never while a person waits on Apply; no renderer left behind | 153 to 165 ms for two launcher bitmaps (§3.7); repeated cards and Themes's own drawing not measured |
 | Launcher memory while the editor is open | 20 MB over idle, returned on close | +14 to 17 MB; 44 MB before, 48 to 55 MB after release (§3.7) |
-| The launcher's cold start with a 5,000-entry pack | 150 ms over the same build with no pack; the index parsed off the main thread and cached | not measured: no pack code exists |
+| The launcher's cold start with a 5,000-entry pack | 150 ms over the same build with no pack; the index parsed off the main thread and cached | met (ANAL-489, 2026-12-01; medians of 10): first frame 247 ms with the 5,008-entry test pack, 252.5 ms with no pack; workspace bound 230 and 238 ms. The index is read from the launcher's cache in 5 to 7 ms, off the main thread. A 50,769-entry pack (Arcticons): 251.5 ms, index 37 to 47 ms; its first parse after install took 0.35 s in a warm process and 3.8 s in a cold one |
 
 ## 11. Rules every issue keeps
 
