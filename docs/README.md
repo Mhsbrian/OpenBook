@@ -42,6 +42,7 @@ The docs are grouped below by purpose. Their file names stay as they are, becaus
 | [`aosp-desktop.md`](aosp-desktop.md) | Desktop windowing and VM graphics in the AOSP 17 PC build |
 | [`graphics-amd.md`](graphics-amd.md) | AMD graphics in the device tree: Mesa, minigbm, the composer and ANGLE |
 | [`nvidia-open.md`](nvidia-open.md) | NVIDIA's open kernel driver and GSP firmware in OpenBook |
+| [`nvk-openbook.md`](nvk-openbook.md) | NVIDIA GPU for apps: OpenBook NVK, the `org.openbook.nvk` driver package, the per-app choice, and how they are built and tested |
 | [`nvidia-graphics-modes.md`](nvidia-graphics-modes.md) | Graphics modes (Eco, Hybrid, Ultimate) with automatic rollback |
 | [`nvidia.md`](nvidia.md) | Research: nouveau, NVK and PRIME offload for the RTX 50 Laptop GPU |
 | [`power-input.md`](power-input.md) | Power and input: amd-pstate, sleep, the lid, the touchpad and the keyboard |
@@ -61,11 +62,12 @@ The docs are grouped below by purpose. Their file names stay as they are, becaus
 | Doc | What it covers |
 |---|---|
 | [`quire-design.md`](quire-design.md) | Quire's note: glass and ink, states and interaction. The source is [`quire-design/index.html`](quire-design/index.html). |
-| [`launcher-design.md`](launcher-design.md) | OpenBook Launcher's M2 design: the taskbar, the All Apps panel, menus, Overview for desks and one motion system, on Quire's glass. The source is [`launcher-design/index.html`](launcher-design/index.html). |
+| [`launcher-design.md`](launcher-design.md) | OpenBook Launcher's design (the launcher's own milestone M2), built and released in 0.1.0-preview.3: the taskbar, the All Apps panel, menus, Overview for desks and one motion system, on Quire's glass. The source is [`launcher-design/index.html`](launcher-design/index.html). |
 | [`themes-design.md`](themes-design.md) | OpenBook Themes, a design that isn't built yet: themes as desks in miniature, the editor, Undo, day and night, a theme from a picture, and the four built-in themes. The source is [`themes-design/index.html`](themes-design/index.html). |
+| [`quire-setup.md`](quire-setup.md) | Quire setup: the wizard that readies the Linux environment, installs and signs in agents, and then manages them (built; on `main` since 0.1.0-preview.3). The prototype is [`quire-setup-design/index.html`](quire-setup-design/index.html). |
 | [`quire-pairing.md`](quire-pairing.md) | Quire: pairing a second computer (a design, not built yet) |
 | [`theme-engine.md`](theme-engine.md) | The theme engine: what a theme is, how OpenBook Themes applies one, icons outside the launcher, the theme file (a design, not built yet) |
-| [`digitalis-translation-cache.md`](digitalis-translation-cache.md) | Digitalis: keeping translated ARM code across app starts (a design, not built yet) |
+| [`digitalis-translation-cache.md`](digitalis-translation-cache.md) | Digitalis: keeping translated ARM code across app starts (built and on `main`, off by default; run in a VM only) |
 | [`installer-design/index.html`](installer-design/index.html) | The installer's high-fidelity design. Open it in a browser. |
 
 Design renders, test results, logs and screenshots don't go in the repository. Renders go to the maintainers' design

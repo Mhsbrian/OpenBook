@@ -239,6 +239,11 @@ The G14 product carries OpenBook NVK: NVK on NVIDIA's open kernel driver, in the
 ([`nvk-openbook.md`](nvk-openbook.md)). Build and stage it before the OS build. The product stops without it, and
 `OPENBOOK_NVK=false` builds an image without NVIDIA app support.
 
+> **Known gap:** the `nvk-rm-clean` build runs in the `anybook-mesa-android-rust` image
+> (`scripts/mesa-android-build.sh`), and its recipe, with the Rust and LLVM tools this NVK path needs, isn't in this
+> repository yet. `tools/Dockerfile.mesa-android` doesn't provide them. Until it is checked in, a G14 build from a clean
+> checkout is incomplete. It belongs to the reproducible-build work.
+
 ```bash
 scripts/nvk-provenance-check.sh                                    # the provenance gate: 0 hits, the clean-room files unchanged
 scripts/mesa-android-build.sh fetch deps clc rm setup build install verify -- nvk-rm-clean   # ~5 min with ccache
@@ -334,8 +339,8 @@ scripts/g14-adb.sh logcat -b all                           # follow; resumes aft
 scripts/g14-adb.sh persist-logs on                         # keep logcat across boots (product default)
 ```
 
-The G14 has no USB device mode, so adb is network-only, and it currently needs no authorization
-([`adb-debug.md`](adb-debug.md) §5).
+The G14 has no USB device mode, so adb is network-only. Images built since 2026-10-31 set `ro.adb.secure=1`, so a new
+computer must be allowed on the laptop once ([`adb-debug.md`](adb-debug.md) §5).
 
 ## Tests to run
 

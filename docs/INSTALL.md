@@ -160,9 +160,11 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
 5. **Test keys.** Images are signed with AOSP's public test keys, so verified boot is "orange" (unlocked). They are
    not suitable for daily use.
 6. **Only English** in the installer and setup.
-7. **On the G14:** deep sleep (S0i3) isn't reached yet (`docs/power-input.md`). Apps can't render on the NVIDIA GPU.
-   HDMI is wired to the NVIDIA GPU and stays dark in the default Hybrid mode until reverse PRIME lands (ANAL-249,
-   `docs/nvidia-graphics-modes.md` §2). The full list is in `docs/STATUS.md`.
+7. **On the G14:** deep sleep (S0i3) isn't reached yet (`docs/power-input.md`). Apps on the NVIDIA GPU (since
+   0.1.0-preview.3, `docs/nvk-openbook.md`) can still hit driver errors under heavy Vulkan stress, and start more
+   slowly than on the Radeon while the GPU wakes. HDMI is wired to the NVIDIA GPU and stays dark in the default
+   Hybrid mode until reverse PRIME lands (ANAL-249, `docs/nvidia-graphics-modes.md` §2). The full list is in
+   `docs/STATUS.md`.
 
 ## 9. Release checklist (the owner approves before anything is published)
 
@@ -186,6 +188,6 @@ Status as of 2026-10-31. ✅ done, ⬜ open, 🔒 owner decision.
 | 14 | **Tested on the target hardware:** the live boot, the installer, and an install on the G14 | ✅ live boots and a whole-disk install on the G14's internal NVMe (2026-10-18). Each release adds its own smoke test on the laptop (`CONTRIBUTING.md`). An install to a spare drive needs the owner to name it by `/dev/disk/by-id` (`docs/installer.md` §13.7) |
 | 15 | **User build:** a `user` (not `userdebug`) build signed with release keys | ⬜ after item 9 |
 | 16 | **Distribution:** `scripts/release/make-release.sh` makes the `.img.xz` (xz -9), a hybrid torrent with web seeds, `SHA256SUMS(.sig)` and `release.json` with these gates; openbook.page's `publish-release.sh --from` and the seeder accept only releases whose gates pass ([`RELEASE.md`](RELEASE.md)) | ✅ tooling, tested on a 2026-10-18 live image; 🔒 the mirror (GitHub Releases or R2) and the router port forward for the seeder |
-| 17 | **NVIDIA's GSP firmware under its distribution terms** (the Agreement's §1.1(d): unmodified, with the Agreement given to every recipient; the owner's decision of 2026-10-31, [`nvidia-open.md`](nvidia-open.md)) | ✅ `make-release.sh --nvidia-licence` checks every NVIDIA file against its pin and ships the Agreement with the download; openbook.page links it. `G14_NVIDIA_FIRMWARE=none` still builds an image without it. Apps on the RTX (NVK on NVIDIA's driver) stay out: GoodBook's `nvk-rm` needs a clean rewrite first |
+| 17 | **NVIDIA's GSP firmware under its distribution terms** (the Agreement's §1.1(d): unmodified, with the Agreement given to every recipient; the owner's decision of 2026-10-31, [`nvidia-open.md`](nvidia-open.md)) | ✅ `make-release.sh --nvidia-licence` checks every NVIDIA file against its pin and ships the Agreement with the download; openbook.page links it. `G14_NVIDIA_FIRMWARE=none` still builds an image without it. Apps on the RTX ship from 0.1.0-preview.3 on, through OpenBook NVK, a clean rewrite (`nvk-openbook.md`) |
 | 18 | **The live stick boots to the end:** Android commits its checkpoint through the boot HAL when a boot completes | ✅ fixed 2026-10-31: live images built from 2026-10-18 until then restarted at the end of every boot |
 | 19 | **adb asks before it lets a computer in** (`ro.adb.secure=1`): a debuggable PC build otherwise gives anyone on the network a root shell over tcp:5555 | ✅ 2026-10-31 (ANAL-320), and `make-release.sh` checks it (gate `adb_auth`, `docs/adb-debug.md` §5). `0.1.0-preview.1` shipped without it and was withdrawn the same day |

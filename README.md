@@ -7,115 +7,217 @@
 
 <br>
 
-[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-8A5CF0?style=flat-square)](docs/STATUS.md) [![Android 17 desktop](https://img.shields.io/badge/Android_17-desktop-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/aosp-desktop.md) [![Kernel: GKI 6.18](https://img.shields.io/badge/kernel-GKI_6.18-4355B9?style=flat-square&logo=linux&logoColor=white)](docs/kernel.md) [![Graphics: Mesa 26 radeonsi + RADV](https://img.shields.io/badge/graphics-Mesa_26_·_RADV-ED1C24?style=flat-square&logo=amd&logoColor=white)](docs/graphics-amd.md) [![dGPU: NVIDIA open driver](https://img.shields.io/badge/dGPU-NVIDIA_open_driver-76B900?style=flat-square&logo=nvidia&logoColor=white)](docs/nvidia-open.md) [![First target: ASUS ROG Zephyrus G14](https://img.shields.io/badge/first_target-ROG_Zephyrus_G14_(2025)-1B1B21?style=flat-square&logo=asus&logoColor=white)](docs/HARDWARE.md) [![License: pending](https://img.shields.io/badge/license-pending-lightgrey?style=flat-square)](#license-and-legal)
+[![Latest release: 0.1.0-preview.3](https://img.shields.io/badge/release-0.1.0--preview.3-8A5CF0?style=flat-square)](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3) [![Developer preview](https://img.shields.io/badge/status-developer_preview-F2A93B?style=flat-square)](#where-it-stands) [![Android 17 desktop](https://img.shields.io/badge/Android_17-desktop-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/aosp-desktop.md) [![Kernel: GKI 6.18](https://img.shields.io/badge/kernel-GKI_6.18-4355B9?style=flat-square&logo=linux&logoColor=white)](docs/kernel.md) [![Radeon: Mesa RADV](https://img.shields.io/badge/Radeon-Mesa_RADV-ED1C24?style=flat-square&logo=amd&logoColor=white)](docs/graphics-amd.md) [![NVIDIA: open driver and NVK](https://img.shields.io/badge/NVIDIA-open_driver_·_NVK-76B900?style=flat-square&logo=nvidia&logoColor=white)](docs/nvk-openbook.md) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1B1B21?style=flat-square)](LICENSE)
 
-**[Status](#status)** · **[Screenshots](#screenshots)** · **[Quire](#quire)** · **[Hardware](#hardware)** · **[How it works](#how-it-works)** · **[Build it](#build-it)** · **[Docs](#documentation)**
+**[Where it stands](#where-it-stands)** · **[Features](#features)** · **[Hardware](#hardware)** · **[Quire](#quire)** · **[Install](#install)** · **[Build](#build-it)** · **[Docs](#documentation)**
 
 </div>
 
 <br>
 
-**OpenBook** brings the Googlebook experience to laptops Google doesn't make. Googlebook is Google's new Android-based laptop OS. OpenBook gives you its desktop Android: apps in resizable windows and a taskbar. It is built from **public AOSP 17 source and open drivers**. The first target is an AMD Ryzen laptop with an NVIDIA GPU beside it. Intel laptops come later.
+**OpenBook** is an open operating system for x86_64 laptops that brings the Googlebook desktop experience to machines
+Google doesn't make. It is Android 17 in its desktop form: apps in resizable windows, a taskbar, and a launcher made
+for a keyboard and touchpad. It is built from public AOSP source, Google's GKI kernel and open drivers, with no Google
+apps or images inside. The first target is the ASUS ROG Zephyrus G14 (2025), with an AMD Ryzen AI 9 HX 370, a Radeon
+890M and an NVIDIA RTX 5070 Ti Laptop GPU. Intel and other AMD laptops come later.
 
-> [!NOTE]
-> **OpenBook is in early development.**
-> - **Works today:** our Android 17 desktop runs on an ASUS ROG Zephyrus G14 at 120 fps. It was [installed on the laptop's own drive](docs/installer.md) by our installer, and it updated itself over Wi-Fi into a spare slot, with automatic rollback.
-> - **New, 2026-10-30:** NVIDIA's open kernel driver. The laptop's RTX GPU now has a driver and powers itself off when idle. [What that covers →](docs/nvidia-open.md)
-> - **Latest release:** [0.1.0-preview.2](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.2) (2026-10-31), a `userdebug` developer preview with test keys. Download it from [openbook.page](https://openbook.page) or this repository's releases.
-> - **Not yet:** apps rendering on the NVIDIA GPU and the deepest sleep state (S0i3). Since 2026-10-23 the G14 has run our sibling image based on Google's own Googlebook OS. That image shares this kernel and vendor layer, and much of the hardware evidence below comes from it.
+## Where it stands
 
-<br>
+> [!IMPORTANT]
+> **OpenBook is a developer preview.** Releases are `userdebug` builds signed with AOSP's public test keys. Install
+> one only on a laptop that holds nothing you need.
 
-## Highlights
+**Latest release: [0.1.0-preview.3](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3)** (2026-11-06),
+for the G14. Its image passed the release tests in virtual machines: the live stick (40/40 checks), installing to a
+disk (13/13), and updating with rollback (33/33). On the G14 itself, a build with the same graphics driver, Mesa and
+kernel passed a smoke test. [Install it →](#install)
 
-<table>
-<tr>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/desktop_windows.png" width="44" alt=""><br>
-<b>A real Android desktop</b><br>
-<sub>Android 17 with freeform windows, a pinned taskbar and a desktop status bar, at 120 fps on the G14's panel. It uses the same desktop configuration as Google's AOSP Desktop image, built from public source.</sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/palette.png" width="44" alt=""><br>
-<b>The Googlebook look</b><br>
-<sub>Google Sans, circular icons, background blur, 84 of Googlebook's desktop features turned on, a clean desktop, and OpenBook's own wallpapers, boot animation, sounds and pointer. A nine-page first-run setup, with no account needed.</sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/memory.png" width="44" alt=""><br>
-<b>AMD-first hardware support</b><br>
-<sub>Google's GKI 6.18 kernel, rebuilt from source, plus open vendor modules for the Radeon GPU, Wi-Fi 7, the touchpad, the NPU and power management.</sub>
-</td>
-</tr>
-<tr>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/developer_board.png" width="44" alt=""><br>
-<b>NVIDIA, the open way</b><br>
-<sub>NVIDIA's open kernel driver (615.78.08) for the RTX 5070 Ti Laptop GPU, with its GSP firmware. It loads after boot and powers the GPU off when idle, while the desktop stays on the Radeon. <i>Apps on the RTX: next.</i></sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/usb.png" width="44" alt=""><br>
-<b>Install from a USB stick</b><br>
-<sub>A wizard that never touches a disk until you type its name. It installs on a whole disk or alongside Windows, survives power cuts at six points, and adds its own firmware boot entry.</sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/system_update.png" width="44" alt=""><br>
-<b>Safe updates over Wi-Fi</b><br>
-<sub>A/B system slots. An update goes into the spare slot. A slot that fails to boot three times rolls back on its own, and an interrupted update resumes. Your apps, settings, files and PIN stay put.</sub>
-</td>
-</tr>
-<tr>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/apps.png" width="44" alt=""><br>
-<b>ARM apps on x86</b><br>
-<sub>The open, Apache-2.0 Digitalis bridge, ported to Android 17 and built from source. It runs 14 of 16 ARM-only test apps, and ARM64 Chromium renders on the G14. Bring Google's apps yourself, or use the microG option.</sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/auto_awesome.png" width="44" alt=""><br>
-<b><a href="#quire">Quire</a>, your agents in the OS</b><br>
-<sub>Summon a note from anywhere and talk to your own coding agents, running in the laptop's Linux environment. They know they are OpenBook's assistant and can operate the laptop, asking first before anything destructive.</sub>
-</td>
-<td width="33%" valign="top">
-<img src="assets/readme/icons/verified_user.png" width="44" alt=""><br>
-<b>Open, and honest about it</b><br>
-<sub>Open-source code throughout, with no Google images and no GMS. Firmware ships unmodified under its own licences. Every claim is backed by test logs on its issue, and anything unproven is labelled.</sub>
-</td>
-</tr>
-</table>
+- **Shown on the G14:** the Android desktop with SELinux enforcing. OpenBook Launcher's taskbar, All Apps, menus and
+  Overview. Apps on the NVIDIA GPU through OpenBook NVK, with the GPU powered off when idle. ARM64 apps running
+  translated. Wi-Fi, Bluetooth audio, touchpad, keyboard, lid sleep, speakers and battery. A whole-disk install to the
+  internal drive, and A/B updates pushed over Wi-Fi that kept apps and data.
+- **Shown in a VM only:** most of the launcher's individual features, the first-run setup, installing alongside
+  Windows, automatic rollback, the translation cache, WebAssembly in translated browsers, and Quire's setup wizard.
+- **Not working yet:** the deepest sleep state (S0i3). A real switch between the Eco and Hybrid graphics modes. Heavy
+  Vulkan stress on the RTX, which can still hit driver errors. The NVIDIA GPU driving the panel or HDMI. Quire's
+  agents on a published image, which needs OpenBook's Linux image (not released yet).
 
-## Screenshots
-
-### In a VM: our Android 17 desktop build
+The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Nothing merged
+after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14). **Next:**
+0.1.0-preview.4 is being prepared. It will carry the work marked *on `main`* below.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/desktop-dark.jpg">
-  <img src="assets/readme/desktop-light.jpg" alt="OpenBook's Android 17 desktop build: Settings and Files open as freeform windows above a pinned taskbar" width="100%">
+  <img src="assets/readme/desktop-light.jpg" alt="OpenBook's desktop: Settings and Files open as windows, with OpenBook Launcher's All Apps panel open above the taskbar" width="100%">
 </picture>
 
-<sub>A real, unedited screenshot from 2026-10-16: <code>anybook_cf_x86_64_pc</code> running in Cuttlefish and rendered on a Radeon 610M through RADV, with 0% janky frames.</sub>
+<sub>A real, unedited capture from 2026-12-01: OpenBook build <code>20261106.393</code> running in a Cuttlefish VM
+with software rendering, with Settings and Files in windows and OpenBook Launcher's All Apps panel open. Its launcher
+and desktop configuration are the ones <code>main</code> builds today. The light and dark captures were taken one
+after the other, with OpenBook's Folio wallpaper in each.</sub>
 
-### The installer: design
+## Features
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/showcase-dark.jpg">
-  <img src="assets/readme/showcase-light.jpg" alt="OpenBook installer design: welcome, disk choice and progress screens" width="100%">
-</picture>
+Each feature carries its state and where it was shown to work.
 
-<sub>High-fidelity design renders (Material 3 Expressive) of the recommended installer, an Android app in the live session. Hardware values are sample data. Full set and rationale: <a href="assets/readme/installer/gallery.png">gallery</a> · <a href="docs/installer.md"><code>docs/installer.md</code></a>.</sub>
+- **Released:** in the published releases since 0.1.0-preview.2. *(preview.3)* marks what first shipped in preview.3.
+- **On `main`:** merged since preview.3, in no release yet.
+- **In progress** and **Planned:** not built, or not finished. Nothing here is described as working until it is.
+- **Shown on:** the G14, a VM, or not yet. A VM result is not a hardware result.
 
-<table>
-<tr>
-<td><img src="assets/readme/installer/welcome.png" alt="Welcome and language"><br><sub><b>1 · Welcome.</b> Language, keyboard test, and accessibility from the first screen.</sub></td>
-<td><img src="assets/readme/installer/hardware.png" alt="Hardware check"><br><sub><b>2 · Hardware check.</b> One verdict, plus a tile per component.</sub></td>
-</tr>
-<tr>
-<td><img src="assets/readme/installer/confirm.png" alt="Typed confirmation before erasing a disk"><br><sub><b>5 · Confirm.</b> Before-and-after view. You type the disk's name to enable the button.</sub></td>
-<td><img src="assets/readme/installer/boot.png" alt="Quiet boot screen"><br><sub><b>Boot.</b> The menu stays hidden. The laptop's logo hands straight over to OpenBook.</sub></td>
-</tr>
-</table>
+### Desktop and launcher
+
+| Feature | State | Shown on |
+|---|---|---|
+| Apps in freeform, resizable windows, a pinned taskbar and a desktop status bar | Released | G14 |
+| Boots to the desktop with SELinux enforcing | Released | G14 |
+| The 120 Hz panel: the desktop drew at 120 fps with no missed frames | Released | G14, measured once with a test build of the composer (2026-10-18) |
+| **OpenBook Launcher**, a fork of AOSP's Launcher3: a glass taskbar with each app's state, All Apps as a centred glass panel, one glass menu, and Overview for desks | Released *(preview.3)* | G14 (each part opens and draws); details in a VM |
+| Click a taskbar icon to minimize, middle-click for a new window, Meta+1 to Meta+9, drag a pin off to remove it, type on the desktop to search | Released *(preview.3)* | VM |
+| New apps stay off the desktop (a setting turns this back on) | Released *(preview.3)* | VM |
+| A four-finger swipe moves between desks; the two-finger swipe up for All Apps follows the fingers | On `main` | G14, as a test build |
+
+### Look and sound
+
+| Feature | State | Shown on |
+|---|---|---|
+| Google Sans, circular icons and background blur | Released | G14 |
+| 84 of the desktop flags Googlebook turns on, such as window shadows, cascading windows and Quick Settings tooltips | Released | G14 (flag state); the effects in a VM |
+| A clean desktop: no search bar, no desktop icons, a short set of pinned apps | Released | VM |
+| OpenBook's wallpapers (Folio, Bloom, Strata and Tide, each light and dark) and boot animation | Released | G14 |
+| OpenBook's ringtone, notification, alarm and UI sounds, and quiet-by-default touch sounds | Released | G14 (set as defaults); VM |
+| OpenBook's pointer: 20 shapes that keep Android's colour and size settings | Released | VM |
+| Wallpaper & style › Icons: style, shape and app names, as on Googlebook | In progress | not yet |
+| OpenBook Themes: pick, edit and apply a whole theme with Undo, and icon packs ([design](docs/themes-design.md)) | Planned | not yet |
+| Themed icons outside the launcher, font pairings, theme files, day-and-night themes and a theme from any picture ([design](docs/theme-engine.md)) | Planned | not yet |
+
+### Setup
+
+| Feature | State | Shown on |
+|---|---|---|
+| A nine-page first-run setup with no account: language, keyboard, internet, time, name and lock | Released | VM, including preview.3's own image |
+| Skip setup, and no setup on the live stick | Released | VM |
+
+### Graphics
+
+| Feature | State | Shown on |
+|---|---|---|
+| **Radeon 890M:** the desktop renders through ANGLE on Mesa's RADV, with minigbm and drm_hwcomposer | Released | G14 |
+| Radeon conformance: Vulkan 1.4 passes 45,220 dEQP cases with 5 failures; OpenGL ES on ANGLE had 0 failures on the earlier Vulkan 1.1 build | Released | G14 (2026-10-17) |
+| **NVIDIA RTX 5070 Ti:** NVIDIA's open kernel driver 615.78.08 and its GSP firmware | Released | G14 |
+| The RTX powers off when idle and wakes when an app needs it | Released | G14 |
+| The RTX stays off through sleep | Released | G14, on the sibling image only |
+| **Apps on the RTX:** OpenBook NVK, a Vulkan driver on NVIDIA's open driver, with OpenGL ES through ANGLE | Released *(preview.3)* | G14: glmark2 `build` at 2,562 fps and a Vulkan n-body demo at 351.6 fps |
+| "NVIDIA GPU for apps" on or off, and a GPU choice for each app, in OpenBook Graphics | Released *(preview.3)* | G14, on a build before preview.3 |
+| NVK fixes: no more 630 ms frees under contention, safer test teardown | On `main` | G14, as a test copy |
+| The RTX stays stable under heavy multi-context Vulkan stress | In progress | fails on the G14 |
+| Apps on the RTX start as fast as on the Radeon (today about 2.6 s against 0.16 s, while the GPU wakes) | Planned | not yet |
+| Switching between the Eco and Hybrid graphics modes. The switcher ships with firmware writes off | In progress | VM, against a simulated firmware |
+| Ultimate mode (the RTX drives the panel) and HDMI output, which is wired to the RTX | Planned | not yet |
+
+Known limits on the Radeon: one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU
+hang resets the whole GPU and restarts the UI.
+
+### ARM apps
+
+| Feature | State | Shown on |
+|---|---|---|
+| ARM64 Android apps run through **Digitalis**, an open translator built from source | Released | G14: six apps on preview.3's build. VM: 14 of 16 ARM-only test apps (2026-10-17) |
+| Speed on the G14: about 0.37× native on CoreMark; Lichess starts 3.4× slower; a GPU-bound game runs at 0.95× | Released *(preview.3)* | G14 |
+| ARM64 Chromium runs without stalling other apps' launches. It is slow, and WebAssembly crashes it | Released | G14 |
+| WebAssembly in translated browsers | On `main` | VM |
+| Lower translator overhead: faster byte shuffles, cheaper JIT memory mapping, fewer wasted optimizer runs | On `main` | G14, as test builds. App start-up didn't get faster |
+| A per-app translation cache that keeps translated code between launches. Off by default | On `main` | VM only. No gain measured on a device |
+| 32-bit ARM (armeabi-v7a) apps | Not supported: Digitalis translates arm64 only | — |
+
+Developer tools on `main`: a host script that finds installed apps with an x86_64 build available on F-Droid, an
+updater that keeps Chromium on its x86_64 snapshot builds, and app-performance tooling over adb
+([`docs/native-apps.md`](docs/native-apps.md), [`docs/app-performance.md`](docs/app-performance.md)).
+
+### Google apps
+
+OpenBook ships no Google software. Two options are built in:
+
+| Feature | State | Shown on |
+|---|---|---|
+| **microG**, as an optional add-on: the image has the signature-spoofing patch and the installer switch, not microG itself | Released | G14, installed over adb on a pre-release build; the installer switch in a VM |
+| Install a Google apps package you provide, at install time. Any A/B update removes it | Released | VM, with stand-in packages |
+
+### Quire agents
+
+Quire is OpenBook's agent layer: the AI coding agents you already use, built into the OS. More [below](#quire).
+
+| Feature | State | Shown on |
+|---|---|---|
+| Shake the pointer or press Meta+Space, and a note opens beside the pointer | Released | G14, on test builds (2026-10-19) |
+| Works with coding agents over the open Agent Client Protocol: Claude Code, opencode, GitHub Copilot CLI, Cursor Agent, Kimi Code and others | Released | Development host. On the G14, opencode |
+| Agents get 37 OS tools over MCP: open apps, change settings, read the screen, move windows | Released | G14, on a test build; VM |
+| The agent uses an app on a separate display that the note mirrors live, with Pause, Take over and Stop | Released | G14, on a test build |
+| It asks before anything destructive, and every changed setting has an Undo | Released | VM |
+| Private by default: nothing goes to an agent until you connect one, and secure windows stay dark | Released | VM; the consent dialog on the G14 |
+| Setup wizard: readies the Linux environment, installs the agents you pick (opencode's free model needs no account), signs them in and tries one | On `main` | VM. On the G14 it couldn't reach the Linux environment, which ran Google's image |
+| The wizard spots a Linux environment without Quire's helper and shows the fix; it explains a pasted sign-in code that did nothing | On `main` | VM |
+| Voice: hold to talk, with on-device speech to text | Planned | not yet |
+| Use your agents from a second computer ([design](docs/quire-pairing.md)) | Planned | not yet |
+
+> [!NOTE]
+> Quire's agents run in OpenBook's own Linux image, which carries its helper, `quired`. No release includes that image
+> yet, so on a published preview Quire finds no agent unless the image is installed from a build host
+> ([`docs/quire-setup.md`](docs/quire-setup.md)).
+
+### Linux environment
+
+| Feature | State | Shown on |
+|---|---|---|
+| Android's Linux environment: the Terminal app's Debian VM, on AVF over plain KVM. Off by default, in Developer options; it needs virtualization (SVM) on in the firmware | Released | G14 |
+| OpenBook's own Linux image with `quired`, so Quire's agents work out of the box | Planned | VM; on the G14 from a build host |
+| `quired` updates itself inside the Linux environment and keeps its files | On `main` | VM |
+
+### Install and updates
+
+| Feature | State | Shown on |
+|---|---|---|
+| A live session from a USB stick that leaves the laptop untouched | Released | VM: preview.3's stick, 40/40 checks. G14: development sticks |
+| An install wizard that won't erase a disk until you type its name, and refuses to start on a low battery | Released | G14, from a development stick; VM |
+| Install on a whole disk | Released | G14 (2026-10-18) |
+| Install alongside Windows. The public beta's stick will offer only a whole-disk install and the live session | Released | VM |
+| Survives a power cut at any of six points during the install, and adds its own firmware boot entry | Released | VM |
+| A/B updates into the spare slot that keep apps, settings and files | Released | G14: four updates, pushed over Wi-Fi from a build host |
+| A slot that fails to boot three times rolls back by itself, and an interrupted update resumes | Released | VM: preview.3, 33/33 checks |
+| adb asks before it lets a computer in | Released | VM |
+
+Updates are pushed from a build host over adb today ([`docs/adb-debug.md`](docs/adb-debug.md)). There is no update
+server yet, and the G14 has only taken test builds this way.
+
+## Hardware
+
+**ASUS ROG Zephyrus G14 (2025, GA403WR):** Ryzen AI 9 HX 370 (Zen 5), Radeon 890M, NVIDIA RTX 5070 Ti Laptop GPU,
+MediaTek MT7925 Wi-Fi and Bluetooth, and a 2880×1800 120 Hz OLED panel.
+
+| Component | On the G14 | Not yet, or not shown |
+|---|---|---|
+| Radeon 890M (gfx1150) | ✅ Drives the panel at 120 Hz; renders the desktop | Rendering into Android hardware buffers; recovery from a GPU hang |
+| RTX 5070 Ti Laptop (GB205) | ✅ Runs apps through OpenBook NVK; powers off when idle | Errors under heavy Vulkan stress; Ultimate mode; HDMI |
+| Wi-Fi (MT7925) | ✅ Internet over 5 GHz at 160 MHz | Only Wi-Fi 6 links were shown; no throughput test |
+| Bluetooth (MT7925) | ✅ Pairs; A2DP audio streams under SELinux enforcing | Reconnecting after a dropped link |
+| Touchpad and keyboard | ✅ Work | Occasional phantom input bursts, cause unknown. Reports of broken tap-and-drag weren't reproduced |
+| Lid and sleep | ✅ Closing the lid sleeps; opening it wakes. amd-pstate-epp follows the workload | The deepest idle state (S0i3) |
+| Speakers and microphone | ✅ Work through ALSA; Android audio plays on the speakers and over Bluetooth | The headphone jack |
+| Battery | ✅ Charge and health reach Android | — |
+| USB-C and USB4 | 🧪 Detected by the kernel | No data, display or charging test |
+| XDNA 2 NPU | 🧪 Detected (`accel0`) | Nothing in Android uses it yet |
+| Webcam (UVC) | 🧪 The camera provider is in the image | Works on the sibling image; not checked on OpenBook |
+
+Most rows come from OpenBook builds of 2026-10-16 to 10-19 and haven't been repeated on a release image. The driver
+and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:** run
+[`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). Apart from installing the read-only tools it uses (`--no-install`
+skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine.
 
 ## Quire
 
-**Quire is OpenBook's agent layer: the AI agents you already use, built into the OS.** Call it from anywhere, ask in plain words, and the agent does the work on your laptop where you can watch it. Googlebook's agent features run on Gemini through Google's own apps. Quire works with any agent, over open protocols.
+**Quire puts the AI agents you already use into the OS.** Call it from anywhere, ask in plain words, and the agent does
+the work on your laptop where you can watch it. Quire works with any agent that speaks the open Agent Client
+Protocol, and gives it the laptop's tools over MCP.
 
 <table>
 <tr>
@@ -128,87 +230,88 @@
 </tr>
 </table>
 
-<sub>Real screenshots of the G14 image in QEMU on 2026-10-19, cropped to the note: the live mirror from the update that put Quire on the laptop, the other three from Quire Q6 with the glass-and-ink note.</sub>
+<sub>Real screenshots of OpenBook's G14 image running in QEMU on 2026-10-19, cropped to the note: the live mirror from
+the test build that first put Quire on the laptop, the other three from the build that added the glass-and-ink note.</sub>
 
-- **Any agent you have.** Claude Code, Codex CLI, GitHub Copilot CLI, Cursor Agent, Gemini CLI, Grok CLI, Kimi Code, opencode and more: any agent that speaks the open Agent Client Protocol (ACP). opencode comes installed and uses its free model, with no account. Each agent runs its own sign-in, and Quire never sees your password.
-- **Running on your laptop.** Agents live in OpenBook's Linux environment, Android's own virtual machine with the Terminal app. `quired`, Quire's harness host, finds them there and connects them to the note.
-- **It can operate the laptop.** Every agent knows it is OpenBook's assistant and gets 37 OS tools over MCP: "open Files and show my Downloads", "make the text bigger", "what's on my screen?", "move this window to the left".
-- **Private by default.** Nothing is sent to an agent until you connect it, and Quire never reads a window marked secure. The first time an agent reads your screen or works in an app, Android asks you.
-- **Glass and ink.** The note is a pane of the system's own blur that a pen draws out: your words in ink, the agent's arriving word by word, each step a tick. With blur off, it becomes plain paper.
-
-**Shipped to the G14 on 2026-10-19. Next: voice,** with hold-to-talk and on-device speech to text. Try it: [`docs/quire-howto.md`](docs/quire-howto.md). How it works: [`docs/quire.md`](docs/quire.md). The design: [`docs/quire-design.md`](docs/quire-design.md).
-
-## Status
-
-| | Area | State |
-|:-:|---|---|
-| ✅ | **Research**, baselines, image analysis | Done. See [`docs/RESEARCH.md`](docs/RESEARCH.md) |
-| ✅ | **VM boot:** our Android 17 build boots in a VM | `boot_completed` in 17–29 s |
-| ✅ | **Desktop windowing** and GPU graphics in a VM | Matches Google's desktop image; RADV on an AMD iGPU |
-| ✅ | **OpenBook kernel** on real hardware | **Installed on the G14's internal NVMe** (2026-10-18), booting our kernel to the desktop with SELinux enforcing. On the live stick, 235 modules loaded with 0 failures |
-| ✅ | **USB installer** | **The installer put OpenBook on the G14.** In a VM it passes 79/79 end-to-end checks: a whole disk; alongside Windows with Windows untouched; power cuts at six points; reinstall. Updates then arrive over Wi-Fi into the spare A/B slot: 55/55 update and rollback checks in a VM, and every later build reached the G14 this way ([`docs/INSTALL.md`](docs/INSTALL.md), [`docs/adb-debug.md`](docs/adb-debug.md)) |
-| 🚧 | **AMD graphics** stack | **120 fps on the G14:** 959 of 959 frames on time after a composer fix. Conformance on the Radeon 890M: Vulkan 1.4 passes 45,220 dEQP cases with 5 failures; GLES on ANGLE and radeonsi has 0 failures. Fixed on the laptop: Photos crashing the display. Open: rendering into Android hardware buffers |
-| 🚧 | **Desktop, input and power** on the laptop | On the G14: desktop, touchpad, keyboard, Wi-Fi with internet, Bluetooth pairing, battery health and lid sleep/wake. Deep sleep (S0i3) is under investigation. The lid guard and the S0i3 diagnostics module from the sibling image are now in OpenBook's kernel, not yet enabled here |
-| 🚧 | **ARM app** compatibility | The open Digitalis bridge, built from source: 14 of 16 ARM-only test apps run, and **ARM64 Chromium renders on the G14** without stalling app starts |
-| 🚧 | **Performance and parity** | **The Googlebook look on the G14:** Google Sans, circular icons, blur, Googlebook's desktop flags, OpenBook's wallpapers, boot animation and sounds, and the first-run setup. Google apps: the microG option (installed on the G14) or your own package at install time. Benchmarks later |
-| 🚧 | **NVIDIA** dGPU | **NVIDIA's open kernel driver and GSP firmware are in the image** (2026-10-30). On the G14 the driver loads, binds the RTX, and powers it off when idle and through sleep. Graphics modes (Eco/Hybrid) are designed and in the vendor layer, with firmware writes off. Next: apps on the RTX ([`docs/nvidia-open.md`](docs/nvidia-open.md)) |
-| 🚧 | **Quire** Agents in the OS | **On the G14 from 2026-10-19:** the note, consent, a live mirror of what an agent does, agents in the Linux environment, and agents that can drive the whole laptop and confirm only destructive actions. Next: voice ([more](#quire)) |
-
-> [!TIP]
-> **2026-10-30: NVIDIA joins OpenBook.** OpenBook and its sibling Googlebook-based image now build **one kernel and one vendor layer**. NVIDIA's open driver, its GSP firmware and the graphics-mode switcher come to OpenBook from the work done there. On the G14, NVIDIA's driver holds the RTX in its deepest power state whenever no app needs it. [Read how it works →](docs/nvidia-open.md)
->
-> **2026-10-18: installed on the G14.** The installer put OpenBook on the laptop's internal drive. Every OpenBook build after that reached it over Wi-Fi as an A/B update: the 120 fps composer fix, Quire, the Photos fix and the ARM64 Chromium fix. Each one booted, was marked good, and kept the owner's apps, settings and files.
->
-> **2026-10-17: the Android desktop on real hardware.** Our build reached the desktop on the G14's own panel from a USB stick, **with SELinux enforcing**, in 28 s.
-
-Where things stand: [`docs/STATUS.md`](docs/STATUS.md). The roadmap: [`docs/PLAN.md`](docs/PLAN.md).
-
-## Hardware
-
-**First target: ASUS ROG Zephyrus G14 (2025, GA403WR).** It has a Ryzen AI 9 HX 370 (Zen 5), Radeon 890M, an NVIDIA RTX 5070 Ti Laptop GPU, MediaTek MT7925 and a 2880×1800 120 Hz OLED.
-
-| Component | On the G14 today | Notes |
-|---|---|---|
-| Radeon 890M (gfx1150) | ✅ amdgpu drives the panel at **120 Hz** (959/959 frames on time); the desktop renders on ANGLE/RADV with 0 dropped frames; dEQP: Vulkan 1.4 45,220 pass / 5 fail, GLES 0 fail | Composition runs on the GPU and stays on the Radeon even with NVIDIA's driver loaded. Open: rendering into Android hardware buffers; a GPU hang resets the whole GPU and restarts the UI |
-| NVIDIA RTX 5070 Ti Laptop (GB205) | ✅ NVIDIA's open driver 615.78.08 loads after boot, binds the GPU, and holds it in D3cold whenever it is idle, including across sleep | Shown with this kernel and vendor layer on the sibling image. Apps on the RTX, Ultimate mode and HDMI come later ([`docs/nvidia-open.md`](docs/nvidia-open.md)) |
-| Wi-Fi 7 / Bluetooth (MT7925) | ✅ Android Wi-Fi with internet (5 GHz, 160 MHz); Bluetooth pairs, A2DP with LDAC | 🚧 Bluetooth audio under SELinux enforcing: connects with no crash; sound still to be heard |
-| Touchpad, keyboard, lid | ✅ Pointer and keyboard work; closing the lid sleeps and opening it wakes | 🚧 Touchpad feel: a scroll start can read as two fingers, and tap-and-drag doesn't work yet. The lid guard (a lid-closed sleep that wakes itself) is in the kernel, not yet enabled here |
-| XDNA 2 NPU | ✅ `accel0` | Userspace later |
-| Battery, USB-C, USB4 | ✅ Battery charge and health reach Android (88.7 %, GOOD) | OpenBook's health HAL, checked on the G14 |
-| CPU power and sleep | ✅ amd-pstate-epp switches modes with the screen and app launches; Android's own sleep and wake work | 🚧 Deepest idle (S0i3) not reached yet. The PSP is ruled out; a diagnostics module (`openbook_sleep_diag`) is in the image to find the blocker |
-| Audio (ALC285 + CS35L56) | ✅ Speakers and microphone work through ALSA | 🚧 Android's audio path: the codec-paced HAL and the SELinux fixes are in; G14 listening check next |
-| Webcam (UVC) | 🧪 Android's UVC camera provider is in the image | Brought over from the sibling image; not yet checked on OpenBook |
-
-The full driver and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:** run [`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). It is read-only and redacts serial numbers, and its output is how we plan support for a new machine.
+Try it: [`docs/quire-howto.md`](docs/quire-howto.md). How it works: [`docs/quire.md`](docs/quire.md). The note's
+design: [`docs/quire-design.md`](docs/quire-design.md). Setup: [`docs/quire-setup.md`](docs/quire-setup.md).
 
 ## How it works
 
-```mermaid
-flowchart LR
-  boot["UEFI · systemd-boot<br/>A/B slots, AVB (orange)"] --> kernel
-  subgraph kernel["Google GKI 6.18, rebuilt from source"]
-    kmod["OpenBook vendor modules<br/>AMD · NVIDIA open driver"]
-    fw["linux-firmware subset<br/>+ NVIDIA GSP firmware"]
-  end
-  kernel --> android
-  subgraph android["Android 17 desktop (public AOSP)"]
-    ui["Desktop windowing<br/>taskbar · freeform apps"]
-    gfx["Mesa radeonsi + RADV<br/>ANGLE · minigbm · HWC"]
-    nb["ARM native bridge<br/>(Digitalis)"]
-    q["Quire<br/>agents in the OS"]
-  end
-  hw[("Ryzen AI 300 laptop<br/>Radeon 890M + RTX 50")] --- kernel
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Apps: x86_64 Android apps, and ARM64 apps translated by Digitalis            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Android 17 desktop (public AOSP)                                             │
+│   OpenBook Launcher · freeform windows · taskbar · Quire, agents in the OS   │
+│   Graphics: Mesa RADV (Radeon) · OpenBook NVK (RTX) · ANGLE · minigbm · HWC  │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Google GKI 6.18, rebuilt from source                                         │
+│   OpenBook vendor modules (AMD, NVIDIA's open driver)                        │
+│   linux-firmware subset · NVIDIA GSP firmware                                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ UEFI · systemd-boot · A/B slots · AVB (orange, test keys)                    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Ryzen AI 300 laptop: Radeon 890M + RTX 50 Laptop GPU                         │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Kernel:** Google's GKI 6.18 rebuilt from source, plus vendor modules built against its interface. To serve NVIDIA's driver, the vendor symbol list is wider (61 symbols, no existing export changed), and one owner-approved exception to Google's symbol denylist lets the RTX power off when idle ([`docs/kernel.md`](docs/kernel.md), [`docs/nvidia-open.md`](docs/nvidia-open.md)).
-- **Graphics:** Mesa radeonsi and RADV, built for Android with ACO and no LLVM. A boot-time probe picks the GPU that drives the panel, and the composer and allocator are pinned to it ([`docs/graphics-amd.md`](docs/graphics-amd.md), [`docs/nvidia-graphics-modes.md`](docs/nvidia-graphics-modes.md)).
-- **Desktop:** a reusable `device/anybook/common/desktop` configuration matching Google's AOSP Desktop image, with the Googlebook look on top ([`docs/aosp-desktop.md`](docs/aosp-desktop.md), [`docs/googlebook-ui.md`](docs/googlebook-ui.md)).
-- **Boot and updates:** a raw GPT image with systemd-boot and A/B slots. `openbook-bootsync` keeps the boot menu in step with the slots, so a failed update rolls back by itself ([`docs/installer.md`](docs/installer.md), [`docs/adb-debug.md`](docs/adb-debug.md)).
-- **Shared with the sibling track:** `kernel/` and most of `device/` are identical to the Googlebook-based image's. A fix made for one goes to the other with `git format-patch` / `git am`.
+- **Kernel:** Google's GKI 6.18 rebuilt from source, plus vendor modules built against its interface. NVIDIA's driver
+  needs a wider vendor symbol list (61 symbols, no existing export changed) and one owner-approved exception to
+  Google's symbol denylist, so the RTX can power off when idle ([`docs/kernel.md`](docs/kernel.md),
+  [`docs/nvidia-open.md`](docs/nvidia-open.md)).
+- **Graphics:** Mesa's RADV for the Radeon, built for Android with ACO and no LLVM, and ANGLE for OpenGL ES. A
+  boot-time probe pins the composer and allocator to the GPU that drives the panel. Apps on the RTX get OpenBook NVK
+  as an updatable graphics driver (`org.openbook.nvk`) ([`docs/graphics-amd.md`](docs/graphics-amd.md),
+  [`docs/nvk-openbook.md`](docs/nvk-openbook.md)).
+- **Desktop:** a reusable `device/anybook/common/desktop` configuration based on Google's AOSP Desktop image, with
+  OpenBook Launcher and the Googlebook look on top ([`docs/aosp-desktop.md`](docs/aosp-desktop.md),
+  [`docs/googlebook-ui.md`](docs/googlebook-ui.md), [`docs/launcher-design.md`](docs/launcher-design.md)).
+- **Boot and updates:** a raw GPT image with systemd-boot and A/B slots. `openbook-bootsync` keeps the boot menu in
+  step with the slots, so a failed update rolls back by itself ([`docs/installer.md`](docs/installer.md),
+  [`docs/adb-debug.md`](docs/adb-debug.md)).
+- **Shared with the sibling track:** `kernel/` and most of `device/` are the same as in the sibling image built on
+  Google's Googlebook OS. A fix made for one goes to the other.
+
+## Install
+
+> [!WARNING]
+> Installing to a whole disk erases it. Use a laptop with nothing on it you need, and keep Secure Boot off: the
+> stick's loader isn't signed for it yet.
+
+1. Download the image, `SHA256SUMS` and `SHA256SUMS.sig` from the
+   [latest release](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3), or through
+   [openbook.page](https://openbook.page).
+2. Check them against OpenBook's release key (`keys/allowed_signers` in this repository):
+   ```bash
+   ssh-keygen -Y verify -f allowed_signers -I release@openbook.page -n openbook-release -s SHA256SUMS.sig < SHA256SUMS
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+3. Write the image to a USB stick of 4 GB or more, boot the G14 from it (hold **Esc** at power-on), and try OpenBook
+   live. The installer offers to install it from there.
+
+Every step, the requirements and the known issues: [`docs/INSTALL.md`](docs/INSTALL.md). Each release also carries
+the complete source of its GPL and LGPL parts, with the scripts that built them.
+
+<details>
+<summary><b>The installer's design</b></summary>
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/showcase-dark.jpg">
+  <img src="assets/readme/showcase-light.jpg" alt="OpenBook installer design: welcome, disk choice and progress screens" width="100%">
+</picture>
+
+<sub><b>Design renders, not screenshots.</b> High-fidelity renders (Material 3 Expressive) of the installer, an Android
+app in the live session, with sample hardware values. Full set and rationale:
+<a href="assets/readme/installer/gallery.png">gallery</a> · <a href="docs/installer.md"><code>docs/installer.md</code></a>.</sub>
+
+</details>
 
 ## Build it
 
-**Needs:** Linux x86_64 with KVM and Docker, but no root. Plan for about 64 GB of RAM (an Android build peaks around 41 GiB), about 600 GB of disk, and a Radeon or NVIDIA GPU for accelerated VM graphics.
+**Needs:** Linux x86_64 with KVM and Docker, but no root. Plan for about 64 GB of RAM (an Android build peaks around
+41 GiB), about 600 GB of disk, and a Radeon or NVIDIA GPU for accelerated VM graphics.
 
 ```bash
 git clone https://github.com/Mhsbrian/OpenBook && cd OpenBook
@@ -219,7 +322,7 @@ docker build -t anybook-aosp -f tools/Dockerfile.aosp \
 scripts/aosp-docker.sh -d anybook-aosp-sync /repo/scripts/aosp-sync.sh all
 docker wait anybook-aosp-sync
 
-# 2 · Mesa for Android (radeonsi + RADV), staged into the tree
+# 2 · Mesa for Android (RADV and radeonsi), staged into the tree
 docker build -t anybook-mesa-android -f tools/Dockerfile.mesa-android tools/
 scripts/mesa-android-build.sh fetch deps setup build install verify -- upstream
 scripts/graphics-amd-stage-mesa.sh
@@ -228,35 +331,28 @@ scripts/graphics-amd-stage-mesa.sh
 AOSP_JOBS=32 scripts/aosp-docker.sh -d anybook-aosp-build \
   /repo/scripts/aosp-build.sh anybook_cf_x86_64_pc-cp2a-userdebug
 docker wait anybook-aosp-build
+docker build -t anybook-cuttlefish -f tools/Dockerfile.cuttlefish tools/
 CF_GPU=amd CF_GPU_MODE=gfxstream_guest_angle CF_DEVICE=anybook_vsoc_x86_64 \
   scripts/cf-boot.sh
 ```
 
-The full, tested steps, including the kernel, the hardware-check stick and the installer, are in [`docs/BUILD.md`](docs/BUILD.md).
-
-<details>
-<summary><b>Build the G14 image, with NVIDIA's driver</b></summary>
-<br>
-
-```bash
-scripts/kernel-g14-package.sh                      # the G14 kernel: AMD modules and NVIDIA's open driver (Kleaf)
-python3 scripts/kernel-nvidia-open-firmware.py \
-  --pin kernel/firmware/anybook-nvidia-open.tsv \
-  --run NVIDIA-Linux-x86_64-615.78.08.run --out ~/anybook/kernel/nvidia-open-firmware
-G14_NVIDIA_FIRMWARE=~/anybook/kernel/nvidia-open-firmware scripts/g14-stage-kernel.sh <dist>
-scripts/aosp-docker.sh -d anybook-aosp-build /repo/scripts/aosp-build.sh anybook_g14_x86_64-cp2a-userdebug
-scripts/g14-image.sh                               # a USB-ready disk image; writing a stick is your own step
-```
-
-Every image and firmware file is checked against its pin, and staging refuses NVIDIA's driver without its firmware. NVIDIA's firmware ships unchanged under its driver licence, and its licence text goes next to any image you share ([`docs/nvidia-open.md`](docs/nvidia-open.md)).
-
-</details>
+**The G14 image** takes more steps: the kernel with NVIDIA's open driver, NVIDIA's GSP firmware checked against its
+pin, OpenBook NVK, the G14 product and a USB disk image. They are in [`docs/BUILD.md`](docs/BUILD.md)
+([Kernel](docs/BUILD.md#kernel), [NVK](docs/BUILD.md#nvk-the-nvidia-driver-for-apps),
+[The G14 product](docs/BUILD.md#the-g14-product)). **Known gap:** the NVK step runs in a build image
+(`anybook-mesa-android-rust`) whose Rust and LLVM toolchain recipe isn't in this repository yet, so a G14 build from a
+clean checkout is incomplete until it is. Staging refuses NVIDIA's driver without its firmware, and NVIDIA's
+licence goes next to any image you share ([`docs/nvidia-open.md`](docs/nvidia-open.md)). Writing a stick is always a
+separate step you take yourself.
 
 <details>
 <summary><b>Try the hardware check on your own laptop</b></summary>
 <br>
 
-`scripts/installer/make-hwcheck-stick.sh` builds `openbook-hwcheck-<date>.img`. Flash it to a USB stick and boot from it. It loads OpenBook's kernel, drivers and firmware, writes a report and the kernel log to the stick, and powers off. **It never writes to the laptop's disks.** The script only creates image files; flashing a stick is a separate step you do yourself. Details are in [`docs/installer.md`](docs/installer.md) §2.7.
+`scripts/installer/make-hwcheck-stick.sh` builds `openbook-hwcheck-<date>.img`. Write it to a USB stick and boot from
+it. It loads OpenBook's kernel, drivers and firmware, writes a report and the kernel log to the stick, and powers off.
+**It never writes to the laptop's disks.** The script only creates image files. Details are in
+[`docs/installer.md`](docs/installer.md) §2.7.
 
 </details>
 
@@ -266,51 +362,72 @@ All docs, grouped by purpose: [`docs/README.md`](docs/README.md).
 
 | Area | Docs |
 |---|---|
-| **Start here** | [`STATUS`](docs/STATUS.md) · [`PLAN`](docs/PLAN.md) · [`CONTRIBUTING`](CONTRIBUTING.md) |
-| **Install and use** | [`INSTALL`](docs/INSTALL.md) · [`setup`](docs/setup.md) · [`gapps`](docs/gapps.md) · [`quire-howto`](docs/quire-howto.md) · [`adb-debug`](docs/adb-debug.md) |
+| **Start here** | [`STATUS`](docs/STATUS.md) · [`PLAN`](docs/PLAN.md) · [`CHANGELOG`](CHANGELOG.md) · [`CONTRIBUTING`](CONTRIBUTING.md) |
+| **Install and use** | [`INSTALL`](docs/INSTALL.md) · [`setup`](docs/setup.md) · [`gapps`](docs/gapps.md) · [`quire-howto`](docs/quire-howto.md) · [`native-apps`](docs/native-apps.md) · [`adb-debug`](docs/adb-debug.md) |
 | **Build and release** | [`BUILD`](docs/BUILD.md) · [`aosp-build`](docs/aosp-build.md) · [`kernel`](docs/kernel.md) · [`mesa`](docs/mesa.md) · [`RELEASE`](docs/RELEASE.md) · [`tests`](tests/README.md) |
-| **Architecture** | [`HARDWARE`](docs/HARDWARE.md) · [`g14-product`](docs/g14-product.md) · [`graphics-amd`](docs/graphics-amd.md) · [`nvidia-open`](docs/nvidia-open.md) · [`nvidia-graphics-modes`](docs/nvidia-graphics-modes.md) · [`power-input`](docs/power-input.md) · [`installer`](docs/installer.md) · [`digitalis`](docs/digitalis.md) · [`COMPAT-MATRIX`](docs/COMPAT-MATRIX.md) · [`quire`](docs/quire.md) |
-| **Design** | [`quire-design`](docs/quire-design.md) · [`launcher-design`](docs/launcher-design.md) · [`installer design`](docs/installer-design/index.html) · [installer gallery](assets/readme/installer/gallery.png) |
+| **Architecture** | [`HARDWARE`](docs/HARDWARE.md) · [`g14-product`](docs/g14-product.md) · [`graphics-amd`](docs/graphics-amd.md) · [`nvidia-open`](docs/nvidia-open.md) · [`nvk-openbook`](docs/nvk-openbook.md) · [`nvidia-graphics-modes`](docs/nvidia-graphics-modes.md) · [`power-input`](docs/power-input.md) · [`installer`](docs/installer.md) · [`digitalis`](docs/digitalis.md) · [`COMPAT-MATRIX`](docs/COMPAT-MATRIX.md) · [`quire`](docs/quire.md) |
+| **Design** | [`launcher-design`](docs/launcher-design.md) · [`quire-design`](docs/quire-design.md) · [`quire-setup`](docs/quire-setup.md) · [`theme-engine`](docs/theme-engine.md) · [`themes-design`](docs/themes-design.md) · [`installer design`](docs/installer-design/index.html) |
 
 <details>
 <summary><b>Repository layout</b></summary>
 
 ```text
-device/anybook/   AOSP device tree: desktop config, AMD graphics, graphics modes, G14 and VM products
+device/anybook/   AOSP device tree: desktop config, AMD graphics, NVK, graphics modes, G14 and VM products
 kernel/           kernel patches, vendor-module builds (AMD, NVIDIA), G14 module lists, firmware pins
-aosp/patches/     patches to AOSP projects (e.g. minigbm, drm_hwcomposer)
+aosp/patches/     patches to AOSP projects, and the pin of OpenBook Launcher
 manifests/        source pins: the AOSP revision pin, kernel and Digitalis manifests
+mesa/             Mesa patches and the Android build of RADV, radeonsi and NVK
 scripts/          build, image, installer, release and inventory tools; VM test harnesses
 tests/            fast host tests (tests/run.sh, run by CI)
 tools/            toolbox Dockerfiles
-assets/           brand mark, README art and its sources
-quire/quired/     Quire's harness host: runs the person's coding agents over ACP
+assets/           brand mark, wallpapers, boot animation, sounds, pointer, README art and their sources
+quire/            Quire's harness host (quired) and its Linux-environment package
 docs/             install, build, architecture and design docs (docs/README.md)
 ```
 
-`kernel/` and most of `device/anybook/` are shared, byte for byte, with the sibling Googlebook-based repository. [`docs/nvidia-open.md`](docs/nvidia-open.md) lists what is shared.
+`kernel/` and most of `device/anybook/` are shared with the sibling repository built on Google's Googlebook OS.
+[`docs/nvidia-open.md`](docs/nvidia-open.md) lists what is shared.
 
 </details>
 
 ## How we work
 
-Every change lands as a pull request that follows [`CONTRIBUTING.md`](CONTRIBUTING.md). Test results, logs and screenshots go on the issue, not into the repository. Claims without logs are labelled as hypotheses. Work is planned as epics and tracked on Multica.
+Every change lands as a pull request that follows [`CONTRIBUTING.md`](CONTRIBUTING.md): one feature or fix, a
+Conventional Commits title, CI green and an independent review, then a squash merge. Test results, logs and screenshots
+go on the issue, not into the repository. A claim without a log or test output is labelled a hypothesis, and a VM
+result is never presented as a hardware result.
 
-A hardware feature only counts once it has been reproduced on the laptop itself. Hardware safety comes first: nothing touches a physical disk or firmware without explicit confirmation that names the exact device.
+Hardware safety comes first. Nothing flashes, repartitions or wipes a disk, USB stick or laptop, or writes firmware,
+without the owner's approval of a request that names the exact image, operation and device.
 
 ## License and legal
 
-- **License:** OpenBook's own code is licensed under the [Apache License 2.0](LICENSE). Files that state another license keep it.
-- **Third-party components** keep their own licenses: AOSP (Apache-2.0), the Linux kernel (GPL-2.0), NVIDIA's open kernel modules (MIT/GPL-2.0), Mesa (MIT), Digitalis (Apache-2.0), microG (Apache-2.0, an optional add-on) and linux-firmware (per-file licenses).
-- **Firmware:** the files from linux-firmware ship unmodified under their own licenses. NVIDIA's GSP firmware ships unmodified from NVIDIA's 615.78.08 driver package under that driver's licence, whose §1.1(d) allows redistributing it unmodified, for an OSI-licensed kernel, with the licence given to every recipient. Every release that includes it carries `LICENSE.nvidia-driver-615.78.08` next to the image, and the release tooling checks that each NVIDIA file is byte-for-byte NVIDIA's.
-- **No Google software:** OpenBook does not ship or redistribute Google Mobile Services or Googlebook OS images. It does not bypass Play Integrity, DRM or verified boot on devices you don't own.
-- **Trademarks:** OpenBook is an independent project, not affiliated with or endorsed by Google, ASUS, AMD or NVIDIA. Googlebook, Android and Chrome are trademarks of Google LLC, and other names belong to their owners.
+- **License:** OpenBook's own code is licensed under the [Apache License 2.0](LICENSE). Files that state another
+  license keep it. The brand assets (wallpapers, boot animation, sounds, pointer) are CC-BY-4.0
+  ([`assets/LICENSE`](assets/LICENSE)).
+- **Third-party components** keep their own licenses: AOSP (Apache-2.0), the Linux kernel (GPL-2.0), NVIDIA's open
+  kernel modules (MIT/GPL-2.0), Mesa (MIT), Digitalis (Apache-2.0), microG (Apache-2.0, an optional add-on) and
+  linux-firmware (per-file licenses).
+- **Corresponding source:** every release carries the complete source of its GPL and LGPL parts, with the scripts that
+  built them.
+- **Firmware:** linux-firmware files ship unmodified under their own licenses. NVIDIA's GSP firmware ships unmodified
+  from NVIDIA's 615.78.08 driver package under that driver's licence, whose §1.1(d) allows redistributing it
+  unmodified, for an OSI-licensed kernel, with the licence given to every recipient. Every release that includes it
+  carries `LICENSE.nvidia-driver-615.78.08` next to the image, and the release tooling checks that each NVIDIA file is
+  byte for byte NVIDIA's.
+- **No Google software:** OpenBook does not ship or redistribute Google Mobile Services or Googlebook OS images. It
+  does not bypass Play Integrity, DRM or verified boot on devices you don't own.
+- **Trademarks:** OpenBook is an independent project, not affiliated with or endorsed by Google, ASUS, AMD or NVIDIA.
+  Googlebook, Android and Chrome are trademarks of Google LLC, and other names belong to their owners.
 
 <details>
 <summary><b>About the name</b></summary>
 <br>
 
-The project was called **AnyBook** until 2026-10-16, and the old `Mhsbrian/AnyBook` URL redirects here. Build identifiers still use the old name until one coordinated rename. That covers `device/anybook/`, the `anybook_*` products, the kernel's `//devices/anybook` and the `anybook-*` Docker images. Old issues and logs keep whatever name was in use at the time. The installer already uses OpenBook throughout.
+The project was called **AnyBook** until 2026-10-16, and the old `Mhsbrian/AnyBook` URL redirects here. Build
+identifiers still use the old name until one coordinated rename, planned before the public beta. That covers
+`device/anybook/`, the `anybook_*` products, the kernel's `//devices/anybook` and the `anybook-*` Docker images. The
+installer and the releases already use OpenBook.
 
 </details>
 

@@ -40,7 +40,9 @@ Battery Saver can't turn on while the laptop is plugged in. Android allows it on
 Open **Quire** from All Apps, or click **Set up Quire** in the note. Setup is one window with four steps, and a step
 that is already done is skipped:
 
-1. **Linux:** Quire turns on the Linux environment, downloads it (about 800 MB, once), checks it and starts it. You
+1. **Linux:** Quire turns on the Linux environment, checks it and starts it. OpenBook's own Linux image, which
+   carries Quire's helper, isn't published yet; today it is installed from a build host ([`quire-setup.md`](quire-setup.md)).
+   Without it the Terminal app downloads Google's image, which has no helper, and setup says so. You
    can close the window; a notification says when it's ready. If the laptop's virtualization is off in its
    firmware, the page says how to turn it on.
 2. **Agents:** pick the ones you want. Each card says who makes it and what it needs: opencode works with free

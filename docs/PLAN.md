@@ -103,7 +103,7 @@ number.
 8. **NVIDIA.** Android has no hybrid-GPU plumbing. OpenBook ships NVIDIA's open kernel driver and its GSP firmware
    (`docs/nvidia-open.md`), which bind the RTX and hold it in D3cold when idle (shown on the GoodBook image, which
    shares the kernel and vendor layer), and a graphics-mode switcher (Eco, Hybrid, Ultimate) with automatic rollback,
-   shipped with firmware writes off (`docs/nvidia-graphics-modes.md`). Apps can't render on the RTX yet; that is M1. Research on nouveau and
+   shipped with firmware writes off (`docs/nvidia-graphics-modes.md`). Apps render on the RTX through OpenBook NVK since 0.1.0-preview.3 (M1, `docs/nvk-openbook.md`). Research on nouveau and
    NVK for the RTX 50 Laptop GPU is in `docs/nvidia.md`.
 
 ## 4. Milestones

@@ -7,7 +7,7 @@ As of 2026-10-19. How ARM-only Android apps, and apps that need Google Play serv
 **What a verdict means.** "Runs" means the app is alive 15 s after launch, with no crash, ANR or tombstone, plus a screenshot; it does not mean every feature works. For the corpus apps, each column comes from two runs from wiped data with identical outcomes. "—" means not tested.
 
 **Columns.**
-- **OpenBook:** `anybook_cf_x86_64_pc-cp2a-userdebug` (Android 17, `CP2A.260605.016`) with Digitalis ported to Android 17 and the ANAL-200 fixes, in Cuttlefish (6 vCPUs, 8 GiB, SwiftShader), 2026-10-17. The G14 product ships the same bridge files.
+- **OpenBook:** `anybook_cf_x86_64_pc-cp2a-userdebug` (Android 17, `CP2A.260605.016`) with Digitalis ported to Android 17 and the ANAL-200 fixes, in Cuttlefish (6 vCPUs, 8 GiB, SwiftShader), 2026-10-17. The published G14 images (0.1.0-preview.2 and preview.3) ship the same bridge files; `main` adds later translator patches that this corpus hasn't been run on.
 - **libndk_translation:** Google's AOSP Desktop (Preview) 37.0 emulator image (`CLE1.260506.004`), whose bridge is proprietary; the reference, 2026-10-15 (ANAL-180).
 - **houdini:** libhoudini from the Googlebook image, not run yet (the image doesn't boot in a VM; `docs/PLAN.md`).
 
@@ -46,7 +46,7 @@ As of 2026-10-19. How ARM-only Android apps, and apps that need Google Play serv
 
 In the same VM, Digitalis runs at about 65% of libndk_translation's speed. The higher Cuttlefish figure comes from a different VM (HYPOTHESIS: Cuttlefish passes AVX2, BMI and FMA to the guest and the emulator doesn't). CoreMark is integer-only and these VMs render on SwiftShader, so the numbers say nothing about GPU-bound apps.
 
-**On the G14** (bare metal, 2026-10-18): the bridge self-check and the ARM apps check pass. The arm64 probe passes 18/20 groups there, failing only `isa` and `signals`, and the x86_64 control passes 18/18 with 2 skips. **Not yet seen on the laptop:** an arm64 corpus app in an enforcing boot, and the Chromium native-service path.
+**On the G14** (bare metal, 2026-10-18): the bridge self-check and the ARM apps check pass. The arm64 probe passes 18/20 groups there, failing only `isa` and `signals`, and the x86_64 control passes 18/18 with 2 skips. **Seen later on the laptop:** the Chromium native-service path (`20261019.armfix1`, 2026-10-19, ANAL-224), and arm64 apps running translated in an enforcing boot (preview.3's build `ob20261103.1`, 2026-11-04, ANAL-380).
 
 ## Apps that use Google Play services (microG add-on, ANAL-210)
 
