@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v5
       # The whole tree, on every pull request and every push to main (CONTRIBUTING.md, "What goes in this repository").
       - run: python3 scripts/ci/check-hygiene.py
+      # Every relative link and #anchor in the Markdown docs resolves (external links are checked by hand).
+      - run: python3 scripts/ci/check-doc-links.py
 
   syntax:
     name: Shell and Python syntax
