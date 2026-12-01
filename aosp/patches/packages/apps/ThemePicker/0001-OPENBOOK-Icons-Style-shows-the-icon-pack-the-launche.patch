@@ -1,0 +1,302 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:13:10 -0500
+Subject: [PATCH] =?UTF-8?q?OPENBOOK:=20Icons=20=E2=80=BA=20Style=20shows?=
+ =?UTF-8?q?=20the=20icon=20pack=20the=20launcher=20draws?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+OpenBook Launcher can draw app icons from an icon pack (ANAL-489). A
+pack is one more icon style there: it and Minimal exclude each other.
+Wallpaper & style knew only Default and Minimal, read from icon_themed,
+so with a pack in use it showed Default while the desktop showed the
+pack.
+
+- Style reads the launcher's icon_theme path. With a pack in use and
+  installed it shows a third option, "Icon pack", selected; without
+  one the option isn't listed. A launcher without that path reads as
+  before.
+- Picking Default or Minimal replaces the pack; keeping "Icon pack"
+  keeps it. The launcher is told through icon_themed, as before, plus
+  openbook_icon_style (default, minimal or pack), which the launcher's
+  preview also takes, so trying Minimal and going back shows the pack
+  again in the preview.
+- The pack's tile shows the camera as the launcher draws it, from the
+  launcher's icon path, and the app's own icon when the launcher has
+  none.
+
+A pack itself is chosen in OpenBook Themes or the launcher's Home
+settings, not here.
+---
+ res/values/strings.xml                        |  3 +
+ .../ThemePickerIconStyleRepository.kt         | 88 +++++++++++++++++--
+ .../icon/shared/model/ThemePickerIconStyle.kt |  3 +
+ .../ui/util/ThemePickerIconStyleViewUtil.kt   | 41 +++++++++
+ .../ThemePickerWorkspaceCallbackBinder.kt     | 10 +++
+ 5 files changed, 138 insertions(+), 7 deletions(-)
+
+diff --git a/res/values/strings.xml b/res/values/strings.xml
+index 2c6a53f3..8369a412 100755
+--- a/res/values/strings.xml
++++ b/res/values/strings.xml
+@@ -165,6 +165,9 @@
+         [CHAR LIMIT=15] -->
+     <string name="app_icons_style_minimal">Minimal</string>
+ 
++    <!-- OpenBook: the style of app icons while the launcher draws them from an icon pack. [CHAR LIMIT=20] -->
++    <string name="app_icons_style_pack">Icon pack</string>
++
+     <!-- Title of a tab to change the app icon shape [CHAR LIMIT=15] -->
+     <string name="app_icons_shape">Shape</string>
+ 
+diff --git a/src/com/android/customization/picker/icon/data/repository/ThemePickerIconStyleRepository.kt b/src/com/android/customization/picker/icon/data/repository/ThemePickerIconStyleRepository.kt
+index 2148c1b9..b6b8fac2 100644
+--- a/src/com/android/customization/picker/icon/data/repository/ThemePickerIconStyleRepository.kt
++++ b/src/com/android/customization/picker/icon/data/repository/ThemePickerIconStyleRepository.kt
+@@ -45,6 +45,7 @@ import kotlinx.coroutines.channels.awaitClose
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.SharingStarted
+ import kotlinx.coroutines.flow.callbackFlow
++import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.flow.flatMapLatest
+ import kotlinx.coroutines.flow.flow
+@@ -119,12 +120,51 @@ constructor(
+                 initialValue = false,
+             )
+ 
++    /**
++     * OpenBook: the launcher's icon style, an icon pack included. OpenBook Launcher reports it on
++     * `icon_theme`; a launcher without that path reports Default or Minimal on `icon_themed` only.
++     */
++    private val launcherIconStyle: Flow<ThemePickerIconStyle> =
++        previewUtilsFlow
++            .flatMapLatest {
++                callbackFlow {
++                    var disposableHandle: DisposableHandle? = null
++                    if (it != null) {
++                        val contentObserver =
++                            object : ContentObserver(null) {
++                                override fun onChange(selfChange: Boolean) {
++                                    trySend(readIconStyle(it))
++                                }
++                            }
++                        listOf(ICON_THEMED, SET_ICON_THEMED, ICON_THEME).forEach { path ->
++                            contentResolver.registerContentObserver(
++                                it.getUri(path),
++                                /* notifyForDescendants= */ true,
++                                contentObserver,
++                            )
++                        }
++                        trySend(readIconStyle(it))
++                        disposableHandle = DisposableHandle {
++                            contentResolver.unregisterContentObserver(contentObserver)
++                        }
++                    }
++                    awaitClose { disposableHandle?.dispose() }
++                }
++            }
++            .stateIn(
++                scope = backgroundScope,
++                started = SharingStarted.WhileSubscribed(),
++                initialValue = ThemePickerIconStyle.DEFAULT,
++            )
++
+     override val iconStyleModels: Flow<List<IconStyleModel>> =
+-        isCustomizationAvailable.map { isThemedIconAvailable ->
++        combine(isCustomizationAvailable, launcherIconStyle) { isThemedIconAvailable, style ->
+             ThemePickerIconStyle.entries
+                 .toList()
+                 // Filter entries if themed icon is not available
+                 .filter { isThemedIconAvailable || it != ThemePickerIconStyle.MONOCHROME }
++                // OpenBook: an icon pack is listed only while the launcher uses one.
++                .filter { it != ThemePickerIconStyle.PACK || style == ThemePickerIconStyle.PACK }
+                 .map { it.toIconStyleModel() }
+         }
+ 
+@@ -132,13 +172,30 @@ constructor(
+         return IconStyleModel(iconStyle = this, name = Text.Resource(nameResId))
+     }
+ 
+-    override val selectedIconStyle =
+-        isThemedIconActivated.map {
+-            when (it) {
+-                true -> ThemePickerIconStyle.MONOCHROME
+-                false -> ThemePickerIconStyle.DEFAULT
++    override val selectedIconStyle = launcherIconStyle
++
++    private fun readIconStyle(previewUtils: PreviewUtils): ThemePickerIconStyle {
++        val themed = getThemedIconEnabled(previewUtils.getUri(ICON_THEMED))
++        contentResolver
++            .query(
++                previewUtils.getUri(ICON_THEME),
++                /* projection= */ null,
++                /* selection= */ null,
++                /* selectionArgs= */ null,
++                /* sortOrder= */ null,
++            )
++            ?.use { cursor ->
++                val value = cursor.getColumnIndex(COL_ICON_THEME_VALUE)
++                val installed = cursor.getColumnIndex(COL_PACK_INSTALLED)
++                if (cursor.moveToNext() && value >= 0 && installed >= 0) {
++                    val style = cursor.getString(value) ?: ""
++                    if (style.startsWith(ICON_THEME_PACK_PREFIX) && cursor.getInt(installed) == ENABLED) {
++                        return ThemePickerIconStyle.PACK
++                    }
++                }
+             }
+-        }
++        return if (themed) ThemePickerIconStyle.MONOCHROME else ThemePickerIconStyle.DEFAULT
++    }
+ 
+     private fun getThemedIconEnabled(uri: Uri): Boolean {
+         val cursor =
+@@ -199,6 +256,8 @@ constructor(
+         previewUtilsFlow.first()?.let {
+             val values = ContentValues()
+             values.put(COL_ICON_THEMED_VALUE, iconStyle == ThemePickerIconStyle.MONOCHROME)
++            // OpenBook: Default and Minimal replace an icon pack; the pack's own entry keeps it.
++            values.put(KEY_OPENBOOK_ICON_STYLE, openBookIconStyle(iconStyle))
+             val rowsUpdated =
+                 contentResolver.update(
+                     it.getUri(ICON_THEMED),
+@@ -269,6 +328,21 @@ constructor(
+     }
+ 
+     companion object {
++        // OpenBook Launcher's icon style, an icon pack included (docs/theme-engine.md §6.1).
++        private const val ICON_THEME = "icon_theme"
++        private const val COL_ICON_THEME_VALUE = "value"
++        private const val COL_PACK_INSTALLED = "pack_installed"
++        private const val ICON_THEME_PACK_PREFIX = "pack:"
++        /** With `icon_themed`, the style OpenBook Launcher applies: default, minimal or pack. */
++        const val KEY_OPENBOOK_ICON_STYLE = "openbook_icon_style"
++
++        fun openBookIconStyle(iconStyle: IconStyle): String =
++            when (iconStyle) {
++                ThemePickerIconStyle.MONOCHROME -> "minimal"
++                ThemePickerIconStyle.PACK -> "pack"
++                else -> "default"
++            }
++
+         const val ICON_THEMED = "icon_themed"
+         const val SET_ICON_THEMED = "set_icon_themed"
+         const val COL_ICON_THEMED_VALUE = "boolean_value"
+diff --git a/src/com/android/customization/picker/icon/shared/model/ThemePickerIconStyle.kt b/src/com/android/customization/picker/icon/shared/model/ThemePickerIconStyle.kt
+index e14dc1ea..e6e30341 100644
+--- a/src/com/android/customization/picker/icon/shared/model/ThemePickerIconStyle.kt
++++ b/src/com/android/customization/picker/icon/shared/model/ThemePickerIconStyle.kt
+@@ -27,4 +27,7 @@ enum class ThemePickerIconStyle(
+ ) : IconStyle {
+     DEFAULT(R.string.app_icons_style_default, APP_ICON_STYLE_UNSPECIFIED),
+     MONOCHROME(R.string.app_icons_style_minimal, APP_ICON_STYLE_THEMED),
++    // OpenBook: the launcher draws the icons from an icon pack. Listed only while one is in use; it is
++    // chosen in OpenBook Themes or the launcher's Home settings.
++    PACK(R.string.app_icons_style_pack, APP_ICON_STYLE_UNSPECIFIED),
+ }
+diff --git a/src/com/android/customization/picker/icon/ui/util/ThemePickerIconStyleViewUtil.kt b/src/com/android/customization/picker/icon/ui/util/ThemePickerIconStyleViewUtil.kt
+index 8551ba57..eb2183eb 100644
+--- a/src/com/android/customization/picker/icon/ui/util/ThemePickerIconStyleViewUtil.kt
++++ b/src/com/android/customization/picker/icon/ui/util/ThemePickerIconStyleViewUtil.kt
+@@ -17,6 +17,9 @@
+ package com.android.customization.picker.icon.ui.util
+ 
+ import android.content.Context
++import android.graphics.BitmapFactory
++import android.graphics.drawable.BitmapDrawable
++import android.graphics.drawable.Drawable
+ import android.graphics.drawable.AdaptiveIconDrawable
+ import android.view.View
+ import android.widget.ImageView
+@@ -32,7 +35,9 @@ import com.android.themepicker.R
+ import com.android.wallpaper.picker.common.icon.ui.viewbinder.IconViewBinder
+ import com.android.wallpaper.picker.common.icon.ui.viewmodel.Icon
+ import com.android.wallpaper.picker.customization.ui.viewmodel.ColorUpdateViewModel
++import com.android.wallpaper.model.Screen
+ import com.android.wallpaper.picker.option.ui.viewmodel.OptionItemViewModel2
++import com.android.wallpaper.util.PreviewUtils
+ import dagger.hilt.android.qualifiers.ApplicationContext
+ import dagger.hilt.android.scopes.ActivityScoped
+ import javax.inject.Inject
+@@ -112,6 +117,12 @@ constructor(@ApplicationContext private val context: Context) : IconStyleViewUti
+ 
+     override fun getIcon(iconStyleModel: IconStyleModel?, shapePath: String?): Icon {
+         val previewIconPackageName = context.resources.getString(R.string.camera_package)
++        // OpenBook: an icon pack's tile shows the app as the launcher draws it from the pack.
++        if (iconStyleModel?.iconStyle == ThemePickerIconStyle.PACK) {
++            launcherIcon(previewIconPackageName)?.let {
++                return Icon.Loaded(drawable = it, contentDescription = null)
++            }
++        }
+         val appIconDrawable = ShapeIconViewBinder.loadAppIcon(context, previewIconPackageName)
+         return Icon.Loaded(
+             drawable =
+@@ -125,9 +136,39 @@ constructor(@ApplicationContext private val context: Context) : IconStyleViewUti
+         )
+     }
+ 
++    /** OpenBook: [pkg]'s icon from OpenBook Launcher's `icon` path, or null. */
++    private fun launcherIcon(pkg: String): Drawable? =
++        try {
++            val component = context.packageManager.getLaunchIntentForPackage(pkg)?.component
++            val size = (PACK_TILE_ICON_DP * context.resources.displayMetrics.density).toInt()
++            component?.let {
++                val uri =
++                    PreviewUtils(
++                            context,
++                            context.getString(R.string.themed_icon_metadata_key),
++                            screen = Screen.HOME_SCREEN,
++                        )
++                        .getUri("icon")
++                        .buildUpon()
++                        .appendQueryParameter("component", it.flattenToString())
++                        .appendQueryParameter("size", size.toString())
++                        .build()
++                context.contentResolver.openInputStream(uri)?.use { stream ->
++                    BitmapFactory.decodeStream(stream)?.let { b -> BitmapDrawable(context.resources, b) }
++                }
++            }
++        } catch (e: Exception) {
++            // No launcher icon: the tile shows the app's own.
++            null
++        }
++
+     override fun bindListDivider(
+         options: List<OptionItemViewModel2<IconStyleModel>>,
+         list: RecyclerView,
+         optionIconHeightPx: Int?,
+     ) {}
++
++    private companion object {
++        const val PACK_TILE_ICON_DP = 48
++    }
+ }
+diff --git a/src/com/android/wallpaper/picker/common/preview/ui/binder/ThemePickerWorkspaceCallbackBinder.kt b/src/com/android/wallpaper/picker/common/preview/ui/binder/ThemePickerWorkspaceCallbackBinder.kt
+index 1405693e..6301f131 100644
+--- a/src/com/android/wallpaper/picker/common/preview/ui/binder/ThemePickerWorkspaceCallbackBinder.kt
++++ b/src/com/android/wallpaper/picker/common/preview/ui/binder/ThemePickerWorkspaceCallbackBinder.kt
+@@ -30,6 +30,7 @@ import com.android.customization.model.grid.DefaultShapeGridManager.Companion.CO
+ import com.android.customization.model.grid.DefaultShapeGridManager.Companion.COL_SHAPE_KEY
+ import com.android.customization.picker.clock.ui.view.ClockViewFactory
+ import com.android.customization.picker.color.data.util.MaterialColorsGenerator
++import com.android.customization.picker.icon.data.repository.ThemePickerIconStyleRepository
+ import com.android.customization.picker.icon.shared.model.ThemePickerIconStyle
+ import com.android.systemui.shared.keyguard.shared.model.KeyguardQuickAffordanceSlots.SLOT_ID_BOTTOM_END
+ import com.android.systemui.shared.keyguard.shared.model.KeyguardQuickAffordanceSlots.SLOT_ID_BOTTOM_START
+@@ -324,6 +325,15 @@ constructor(
+                                                     KEY_BOOLEAN_VALUE,
+                                                     it == ThemePickerIconStyle.MONOCHROME,
+                                                 )
++                                                // OpenBook: with an icon pack, the preview shows
++                                                // Default and Minimal without it, and the pack again.
++                                                putString(
++                                                    ThemePickerIconStyleRepository
++                                                        .KEY_OPENBOOK_ICON_STYLE,
++                                                    ThemePickerIconStyleRepository.openBookIconStyle(
++                                                        it
++                                                    ),
++                                                )
+                                             },
+                                         )
+                                     }

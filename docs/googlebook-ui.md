@@ -258,6 +258,8 @@ Corner radii already match. Googlebook ships its own wallpaper set (`DesktopWall
 - **Checked in the VM** (C, Cuttlefish, 2026-12-01, OpenBook Launcher `497cf296`, evidence on ANAL-487): the picker shows Style, Shape and Names. Minimal, the 4-sided cookie, Square and Names off each show on the desktop, the taskbar, All Apps, Overview's chips and Alt-Tab. The taskbar's running lines, hover, press and focus ring draw correctly on Minimal icons. The choices survive a launcher restart and a reboot. The crash buffer stayed empty.
 - **Still the system mask:** Settings, SystemUI, the window header and notifications. Making them follow is the Themes work (ANAL-488, ANAL-490).
 
+**Icon packs** (ANAL-489). Googlebook's Help page doesn't mention icon packs; OpenBook adds them as a third Style. While the launcher draws icons from a pack, Wallpaper & style › Icons › Style lists "Icon pack" beside Default and Minimal, selected; picking Default or Minimal replaces the pack. A pack is chosen in Home settings › Icons or in OpenBook Themes (`docs/theme-engine.md` §6.1).
+
 **On the G14** (C, as of 2026-10-18, from logs and the laptop's own screen captures): `getprop` shows 55 and 12, and every taskbar icon is a circle. The dim can't be seen there: every OpenBook wallpaper carries a dark-theme or dark-text hint, so neither AOSP's 0.05 nor our 0 would dim it.
 
 **Gotcha found on the way (fixed):** Wallpaper & style crashed when a full wallpaper preview was opened from a desktop window. In AOSP's `WallpaperPreviewActivity`, the `onResult(result: Void)` callback is non-null in Kotlin, but the framework passes `null` on success. The fix is `Void?` (`aosp/patches/packages/apps/WallpaperPicker2`).
