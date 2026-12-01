@@ -6,6 +6,61 @@ What changed in each OpenBook release, for people who use it. The format follows
 Developer previews are `userdebug` builds signed with AOSP's public test keys. They are for testing, not for daily
 use. The first target is the ASUS ROG Zephyrus G14 (2025, GA403WR).
 
+## [0.1.0-preview.4] - 2026-12-01
+
+The first release of OpenBook's theme engine. A theme and an icon pack can be picked, applied and undone. Themes and
+icon packs were checked in virtual machines only.
+
+### Added
+
+- **OpenBook Themes**, one place to pick, edit and apply a whole look: wallpaper, light or dark, colour, contrast,
+  app icons, pointer and sounds. It comes with four themes, Folio (today's OpenBook look), Bloom, Strata and Tide, and
+  an editor with a live preview of the launcher. Undo puts back what the last apply changed. An apply cut short by a
+  crash or a restart is finished or rolled back at the next start. Open it from the launcher, Settings › Display, the
+  desktop's menu or Wallpaper & style.
+- **Icon packs.** Install an icon pack app, and OpenBook Launcher can draw its icons on the taskbar, All Apps, the
+  desktop, Overview and Alt-Tab. One app's icon can be changed on its own. OpenBook ships no icon packs.
+- **Wallpaper & style › Icons** offers Style (Default or Minimal), Shape and Names, as on Googlebook, on every
+  launcher surface. While an icon pack is in use, it shows as a third Style.
+- **Desks:** a four-finger swipe slides to the neighbouring desk.
+- **Quire setup**, a wizard that readies the Linux environment, installs the agents you pick, signs them in and
+  tries one. Quire in All Apps and the note's "Set up Quire" both open it.
+  - It recognises a Linux environment set up from Google's image, which lacks Quire's helper, and shows the two ways
+    to fix it.
+  - Claude Code's paste-back sign-in says why a pasted code did nothing.
+- **A translation cache for ARM apps** that keeps Digitalis's translated code between launches. It is off by default
+  and turned on per app, for testing.
+
+### Changed
+
+- **The ARM translator costs less:** faster byte shuffles (`TBL`/`TBX`), cheaper JIT memory mapping and fewer wasted
+  optimizer runs. App start-up didn't get measurably faster.
+- **OpenBook NVK 26.2.5-openbook.4.** A memory free on the RTX no longer waits behind busy threads: on the G14 the
+  longest wait went from 630 ms to 3.4–10.7 ms. Two one-time log lines are now thread-safe.
+- The two-finger swipe up opens All Apps once and follows the fingers.
+- For diagnostics, the vendor helper can hand over one run's GPU lines from the kernel log, with proof that none
+  is missing.
+
+### Fixed
+
+- Translated (arm64) Chromium no longer crashes on its first WebAssembly call.
+- An executable mapping placed over translated code now drops the old translations.
+- An empty `berberis.profiling` property no longer makes every translated program write a perf map.
+- Heavy translations no longer depend on leftover memory. No miscompile was seen; optimization choices varied.
+
+### Known issues
+
+- Under heavy multi-context Vulkan stress, the RTX 5070 Ti Laptop GPU (GB205) can still hit driver errors.
+- After the RTX drops off the bus (Xid 79), the kernel's hotplug thread can hang in `nvidia-modeset`. Reading the
+  source suggests this blocks reboot and suspend; it hasn't been observed.
+- Switching between the Eco and Hybrid graphics modes stays off: the switcher ships with firmware writes off.
+- The G14's touchpad can send bursts of empty input while a game renders on the RTX.
+- This release includes no Linux environment image, so Quire's agents need OpenBook's image installed from a build
+  host.
+- Apps on the RTX take longer to start than apps on the Radeon, because the GPU wakes from its deepest power state
+  first.
+- The images use AOSP's public test keys and report an unlocked (orange) verified-boot state.
+
 ## [0.1.0-preview.3] - 2026-11-03
 
 ### Added
@@ -55,5 +110,6 @@ The first public build. It was withdrawn about 12 minutes after publication beca
 preview.2 fixes. It added the live USB stick and its installer, NVIDIA's open kernel driver with its GSP firmware
 (under NVIDIA's distribution terms), and the GPL/LGPL source bundle.
 
+[0.1.0-preview.4]: https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.4
 [0.1.0-preview.3]: https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3
 [0.1.0-preview.2]: https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.2

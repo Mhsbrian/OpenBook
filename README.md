@@ -37,14 +37,16 @@ kernel passed a smoke test. [Install it →](#install)
   translated. Wi-Fi, Bluetooth audio, touchpad, keyboard, lid sleep, speakers and battery. A whole-disk install to the
   internal drive, and A/B updates pushed over Wi-Fi that kept apps and data.
 - **Shown in a VM only:** most of the launcher's individual features, the first-run setup, installing alongside
-  Windows, automatic rollback, the translation cache, WebAssembly in translated browsers, and Quire's setup wizard.
+  Windows, automatic rollback, the translation cache, WebAssembly in translated browsers, Quire's setup wizard, and
+  the theme engine: OpenBook Themes and icon packs.
 - **Not working yet:** the deepest sleep state (S0i3). A real switch between the Eco and Hybrid graphics modes. Heavy
   Vulkan stress on the RTX, which can still hit driver errors. The NVIDIA GPU driving the panel or HDMI. Quire's
   agents on a published image, which needs OpenBook's Linux image (not released yet).
 
 The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Nothing merged
 after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14). **Next:**
-0.1.0-preview.4 is being prepared. It will carry the work marked *on `main`* below.
+0.1.0-preview.4 is being prepared. It is a candidate, not a release yet, and will carry the work marked *on `main`*
+below, the theme engine's first stage among it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/desktop-dark.jpg">
@@ -87,8 +89,9 @@ Each feature carries its state and where it was shown to work.
 | OpenBook's wallpapers (Folio, Bloom, Strata and Tide, each light and dark) and boot animation | Released | G14 |
 | OpenBook's ringtone, notification, alarm and UI sounds, and quiet-by-default touch sounds | Released | G14 (set as defaults); VM |
 | OpenBook's pointer: 20 shapes that keep Android's colour and size settings | Released | VM |
-| Wallpaper & style › Icons: style, shape and app names, as on Googlebook | In progress | not yet |
-| OpenBook Themes: pick, edit and apply a whole theme with Undo, and icon packs ([design](docs/themes-design.md)) | Planned | not yet |
+| Wallpaper & style › Icons: Style (Default or Minimal), Shape and Names, as on Googlebook, on every launcher surface | On `main` | VM |
+| **OpenBook Themes:** pick, edit and apply a whole look (wallpaper, light or dark, colour, contrast, app icons, pointer, sounds) from four built-in themes, with a live launcher preview and Undo. An apply cut short is finished or rolled back at the next start ([design](docs/themes-design.md)) | On `main` | VM: `userdebug` and `user` builds |
+| Icon packs you install, and any one app's icon, on the taskbar, All Apps, the desktop, Overview and Alt-Tab. OpenBook ships no packs | On `main` | VM |
 | Themed icons outside the launcher, font pairings, theme files, day-and-night themes and a theme from any picture ([design](docs/theme-engine.md)) | Planned | not yet |
 
 ### Setup
