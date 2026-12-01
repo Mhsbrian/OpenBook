@@ -58,9 +58,9 @@ version has no NVIDIA driver for apps, offers no switch or choice, and writes no
   NVK, shipped in 0.1.0-preview.3 ([`nvk-openbook.md`](nvk-openbook.md)). GoodBook's `nvk-rm` tree has 3 backend files
   and 13 Mesa patches that cite reverse engineering of NVIDIA's proprietary libraries, and the owner's rule for it is
   "private use, never shared; replace these parts first if anything is ever shared" (GoodBook `docs/nvidia-rm-nvk.md`
-  §8, ANAL-298). Bringing apps on the RTX to OpenBook needs that replacement first: a clean rewrite of the 6 places
-  in the backend core from open-gpu-kernel-modules' MIT headers, and of the 13 patches. GoodBook's estimate for the
-  core: "looks small (HYPOTHESIS until done)".
+  §8, ANAL-298). Bringing apps on the RTX to OpenBook needed that replacement first: a clean rewrite of the 6 places
+  in the backend core from open-gpu-kernel-modules' MIT headers, and of the 13 patches. That was the plan before
+  OpenBook NVK; it is what preview.3 shipped.
 - **The kernel's GKI exception** (ANAL-297; with NVIDIA's driver in the public image, it ships too): Google's GKI denylist forbids
   `filp_open`, `kernel_read` and `kernel_write` on partner symbol lists. NVIDIA's runtime D3 and its saving of video
   memory across suspend need exactly those, so `kernel/patches/build-kernel/0001` takes an explicit exception for

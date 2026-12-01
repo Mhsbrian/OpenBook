@@ -42,9 +42,9 @@ kernel passed a smoke test. [Install it →](#install)
   Vulkan stress on the RTX, which can still hit driver errors. The NVIDIA GPU driving the panel or HDMI. Quire's
   agents on a published image, which needs OpenBook's Linux image (not released yet).
 
-The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Everything merged
-since 2026-11-09 has been tested in VMs only so far. **Next:** 0.1.0-preview.4 is being prepared. It will carry the
-work marked *on `main`* below.
+The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Nothing merged
+after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14). **Next:**
+0.1.0-preview.4 is being prepared. It will carry the work marked *on `main`* below.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/desktop-dark.jpg">
@@ -238,21 +238,22 @@ design: [`docs/quire-design.md`](docs/quire-design.md). Setup: [`docs/quire-setu
 
 ## How it works
 
-```mermaid
-flowchart LR
-  boot["UEFI · systemd-boot<br/>A/B slots, AVB (orange)"] --> kernel
-  subgraph kernel["Google GKI 6.18, rebuilt from source"]
-    kmod["OpenBook vendor modules<br/>AMD · NVIDIA open driver"]
-    fw["linux-firmware subset<br/>+ NVIDIA GSP firmware"]
-  end
-  kernel --> android
-  subgraph android["Android 17 desktop (public AOSP)"]
-    ui["OpenBook Launcher<br/>freeform windows · taskbar"]
-    gfx["Mesa RADV · OpenBook NVK<br/>ANGLE · minigbm · HWC"]
-    nb["ARM translation<br/>(Digitalis)"]
-    q["Quire<br/>agents in the OS"]
-  end
-  hw[("Ryzen AI 300 laptop<br/>Radeon 890M + RTX 50")] --- kernel
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Apps: x86_64 Android apps, and ARM64 apps translated by Digitalis            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Android 17 desktop (public AOSP)                                             │
+│   OpenBook Launcher · freeform windows · taskbar · Quire, agents in the OS   │
+│   Graphics: Mesa RADV (Radeon) · OpenBook NVK (RTX) · ANGLE · minigbm · HWC  │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Google GKI 6.18, rebuilt from source                                         │
+│   OpenBook vendor modules (AMD, NVIDIA's open driver)                        │
+│   linux-firmware subset · NVIDIA GSP firmware                                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ UEFI · systemd-boot · A/B slots · AVB (orange, test keys)                    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Ryzen AI 300 laptop: Radeon 890M + RTX 50 Laptop GPU                         │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Kernel:** Google's GKI 6.18 rebuilt from source, plus vendor modules built against its interface. NVIDIA's driver
@@ -338,7 +339,9 @@ CF_GPU=amd CF_GPU_MODE=gfxstream_guest_angle CF_DEVICE=anybook_vsoc_x86_64 \
 **The G14 image** takes more steps: the kernel with NVIDIA's open driver, NVIDIA's GSP firmware checked against its
 pin, OpenBook NVK, the G14 product and a USB disk image. They are in [`docs/BUILD.md`](docs/BUILD.md)
 ([Kernel](docs/BUILD.md#kernel), [NVK](docs/BUILD.md#nvk-the-nvidia-driver-for-apps),
-[The G14 product](docs/BUILD.md#the-g14-product)). Staging refuses NVIDIA's driver without its firmware, and NVIDIA's
+[The G14 product](docs/BUILD.md#the-g14-product)). **Known gap:** the NVK step runs in a build image
+(`anybook-mesa-android-rust`) whose Rust and LLVM toolchain recipe isn't in this repository yet, so a G14 build from a
+clean checkout is incomplete until it is. Staging refuses NVIDIA's driver without its firmware, and NVIDIA's
 licence goes next to any image you share ([`docs/nvidia-open.md`](docs/nvidia-open.md)). Writing a stick is always a
 separate step you take yourself.
 
