@@ -13,7 +13,8 @@
 #
 # Usage: tools/compile-check.sh [--keep]   (--keep reuses the extracted library jars from a previous run)
 # APP=<dir> checks another app laid out the same way (Android.bp, AndroidManifest.xml, res/, src/), with EXTRA_SRCS
-# (space-separated .kt files) compiled in too: OpenBook setup's tools/compile-check.sh does that.
+# (space-separated .kt files) compiled in too: OpenBook setup's tools/compile-check.sh does that. EXTRA_LIBS names
+# static_libs that aren't androidx prebuilts and EXTRA_CP holds their jars (OpenBook Themes: monet).
 set -euo pipefail
 
 APP="${APP:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -149,8 +150,10 @@ for name in order:
                         out.write(z.read(entry))
                     cp.append(dst)
 
+# Platform libraries the caller puts on the classpath itself (EXTRA_LIBS names them, EXTRA_CP holds their jars).
+extra = set(os.environ.get("EXTRA_LIBS", "").split())
 for name in roots:
-    if name not in index and name not in kotlin_jars:
+    if name not in index and name not in kotlin_jars and name not in extra:
         sys.exit("compile-check: static_libs entry %r is not an androidx prebuilt or a known kotlin jar" % name)
 for name in missing:
     print("compile-check: note: transitive %s not resolved (not needed to compile)" % name, file=sys.stderr)
@@ -183,7 +186,7 @@ javac -nowarn -source 17 -target 17 -cp "$ANDROID_JAR" -d "$OUT/r-classes" $(fin
 mapfile -t SRCS < <(find "$APP/src" -name '*.kt' | sort)
 # shellcheck disable=SC2206  # a list of paths without spaces
 SRCS+=(${EXTRA_SRCS:-})
-CP="$FRAMEWORK_JAR:$ANDROID_JAR:$OUT/r-classes:$CP_LIBS"
+CP="$FRAMEWORK_JAR:$ANDROID_JAR:$OUT/r-classes:$CP_LIBS${EXTRA_CP:+:$EXTRA_CP}"
 set +e
 "$KOTLINC/bin/kotlinc" -no-jdk -no-stdlib -jvm-target 17 -language-version 2.2 \
     -Xplugin="$COMPOSE_PLUGIN" \

@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 16:00:00 +0000
+Subject: [PATCH] OPENBOOK: the themes entry opens OpenBook Themes
+
+AOSP 17 ships Wallpaper & style's themes entry
+(com.android.wallpaper.enable_pack_theme_entry, on in OpenBook's image)
+with an empty repository behind it, so the entry shows and does
+nothing. Point it at OpenBook Themes (dev.openbook.themes), the one
+place that applies a whole theme, when the image has it; without it the
+entry stays as AOSP leaves it.
+
+ANAL-488, docs/theme-engine.md.
+---
+ AndroidManifest.xml                           |  2 +
+ res/values/openbook_strings.xml               | 11 ++++++
+ .../ThemePickerPackThemeRepository.kt         | 38 +++++++++++++++++--
+ 3 files changed, 47 insertions(+), 4 deletions(-)
+ create mode 100644 res/values/openbook_strings.xml
+
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index a5542143..386a7586 100755
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -35,6 +35,8 @@
+         <!-- Specific intents Wallpaper picker query for -->
+         <!-- Package for theme stub -->
+         <package android:name="com.android.customization.themes" />
++        <!-- OPENBOOK: the themes entry opens OpenBook Themes (ANAL-488) -->
++        <package android:name="dev.openbook.themes" />
+         <!-- Intent filter with action SET_WALLPAPER -->
+         <intent>
+             <action android:name="android.intent.action.SET_WALLPAPER" />
+diff --git a/res/values/openbook_strings.xml b/res/values/openbook_strings.xml
+new file mode 100644
+index 00000000..734d0a4e
+--- /dev/null
++++ b/res/values/openbook_strings.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Copyright (C) 2026 The OpenBook Authors
++  SPDX-License-Identifier: Apache-2.0
++
++  OPENBOOK: the themes entry, which opens OpenBook Themes (ANAL-488).
++-->
++<resources>
++    <string name="openbook_themes_entry_title">Themes</string>
++    <string name="openbook_themes_entry_description">Wallpaper, colours, icons and pointer, in one step</string>
++</resources>
+diff --git a/src/com/android/customization/packtheme/data/repository/ThemePickerPackThemeRepository.kt b/src/com/android/customization/packtheme/data/repository/ThemePickerPackThemeRepository.kt
+index 6d16b058..cb4d8d5a 100644
+--- a/src/com/android/customization/packtheme/data/repository/ThemePickerPackThemeRepository.kt
++++ b/src/com/android/customization/packtheme/data/repository/ThemePickerPackThemeRepository.kt
+@@ -16,21 +16,51 @@
+ 
+ package com.android.customization.packtheme.data.repository
+ 
++import android.content.ComponentName
++import android.content.Context
+ import com.android.customization.picker.pack.data.PackThemeData
++import com.android.customization.picker.pack.data.ThemePackInfo
++import com.android.themepicker.R
++import dagger.hilt.android.qualifiers.ApplicationContext
+ import javax.inject.Inject
+ import javax.inject.Singleton
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+ 
+-/** Implementation of [PackThemeRepository]. */
+ @Singleton
+-class ThemePickerPackThemeRepository @Inject constructor() : PackThemeRepository {
++class ThemePickerPackThemeRepository
++@Inject
++constructor(@ApplicationContext private val context: Context) : PackThemeRepository {
+ 
+     private val _packThemeData: MutableStateFlow<PackThemeData> =
+-        MutableStateFlow<PackThemeData>(PackThemeData())
++        MutableStateFlow<PackThemeData>(openBookThemes())
+     override val packThemeData: StateFlow<PackThemeData>
+         get() = _packThemeData.asStateFlow()
+ 
+-    override fun refetchPackTheme() {}
++    override fun refetchPackTheme() {
++        _packThemeData.value = openBookThemes()
++    }
++
++    // OPENBOOK: the themes entry opens OpenBook Themes, when the image has it (ANAL-488).
++    private fun openBookThemes(): PackThemeData {
++        val themes = ComponentName(OPENBOOK_THEMES_PACKAGE, OPENBOOK_THEMES_ACTIVITY)
++        val installed = runCatching { context.packageManager.getActivityInfo(themes, 0) }.isSuccess
++        if (!installed) return PackThemeData()
++        return PackThemeData(
++            isEnabled = true,
++            launchingPackageName = OPENBOOK_THEMES_PACKAGE,
++            launchingDetailActivityClass = OPENBOOK_THEMES_ACTIVITY,
++            currentThemePackInfo =
++                ThemePackInfo(
++                    title = context.getString(R.string.openbook_themes_entry_title),
++                    description = context.getString(R.string.openbook_themes_entry_description),
++                ),
++        )
++    }
++
++    companion object {
++        private const val OPENBOOK_THEMES_PACKAGE = "dev.openbook.themes"
++        private const val OPENBOOK_THEMES_ACTIVITY = "dev.openbook.themes.app.ThemesActivity"
++    }
+ }
+-- 
+2.56.1
+

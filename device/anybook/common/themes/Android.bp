@@ -1,0 +1,58 @@
+// Copyright (C) 2026 The OpenBook Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// OpenBook Themes (ANAL-488, docs/theme-engine.md, docs/themes-design.md): one place to pick, edit and apply a theme,
+// and the only writer of theme state. A privileged app in /system_ext, signed with the build's default key and not
+// the platform key: it gets the five allow-listed permissions of design §8 and nothing a platform signature adds.
+//
+// tools/compile-check.sh compiles it outside Soong; tests/themes/unit-test.sh runs the host tests of model/ and engine/.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_app {
+    name: "OpenBookThemes",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    static_libs: [
+        "monet",
+        "androidx.activity_activity",
+        "androidx.activity_activity-compose",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.ui_ui",
+        "androidx.compose.ui_ui-graphics",
+        "androidx.compose.ui_ui-text",
+        "androidx.compose.ui_ui-unit",
+        "androidx.compose.foundation_foundation",
+        "androidx.compose.foundation_foundation-layout",
+        "androidx.compose.animation_animation",
+        "androidx.compose.material3_material3",
+        "androidx.compose.material_material-icons-core",
+        "androidx.compose.material_material-icons-extended",
+        "androidx.lifecycle_lifecycle-common",
+        "androidx.lifecycle_lifecycle-runtime",
+        "androidx.lifecycle_lifecycle-runtime-compose",
+        "androidx.lifecycle_lifecycle-viewmodel",
+        "kotlinx-coroutines-android",
+        "kotlinx-coroutines-core",
+    ],
+    optimize: {
+        optimize: true,
+        shrink_resources: true,
+        proguard_flags_files: ["proguard.flags"],
+    },
+    required: ["privapp_whitelist_dev.openbook.themes"],
+}
+
+prebuilt_etc {
+    name: "privapp_whitelist_dev.openbook.themes",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-dev.openbook.themes.xml",
+    filename_from_src: true,
+}

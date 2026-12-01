@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors
+  SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="app_name">Themes</string>
+    <string name="settings_title">Themes</string>
+    <string name="settings_summary">Wallpaper, colours, icons and pointer, in one step</string>
+</resources>

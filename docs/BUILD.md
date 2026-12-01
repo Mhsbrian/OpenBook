@@ -635,6 +635,31 @@ scripts/quire/linux-env-sources.py --check OUT BUNDLE                  # make-re
 - Why each piece: `quire.md` §4.1, §5.4; pairing a second computer is a design under review
   ([`quire-pairing.md`](quire-pairing.md)).
 
+### OpenBook Themes
+
+OpenBook Themes (`device/anybook/common/themes/`, ANAL-488) is built into the desktop product (`desktop.mk` inherits
+`themes.mk`). Its design is `docs/theme-engine.md` and `docs/themes-design.md`.
+
+```bash
+tests/themes/unit-test.sh                                   # model, serializer and apply plan; host only (CI runs it)
+device/anybook/common/themes/tools/compile-check.sh         # the whole app, outside Soong
+# Iterate on a running Cuttlefish copy: build the module in the lane, then install it over the image's copy (an
+# update of the privileged app keeps its allow-listed permissions).
+scripts/aosp-docker.sh /repo/scripts/aosp-build.sh anybook_cf_x86_64_pc-cp2a-userdebug OpenBookThemes
+adb -s SERIAL install -r -d ~/anybook/aosp/src/out/target/product/anybook_vsoc_x86_64/system_ext/priv-app/OpenBookThemes/OpenBookThemes.apk
+# On a private Cuttlefish copy of the product, from a fresh /data: every built-in theme applied and read back, Undo,
+# rollback, a kill and a reboot in the middle of an apply, a reboot after one, changes made elsewhere (one through
+# Wallpaper & style), previews, the device's own palettes scored by themes-contrast.py --device, a screen recording of
+# an apply, 40 saved cards, two users, denials and permissions.
+scripts/ui/themes-vm-check.py SERIAL OUT
+scripts/ui/themes-vm-check.py SERIAL OUT --only builtins,undo     # a subset
+```
+
+- Rollback, kill and reboot use the debug-only properties `debug.openbook.themes.fail_at`, `pause_after` and
+  `pause_ms`; a `user` build ignores them and the script skips those steps there.
+- Themes logs `RESULT identity|look|apply|undo|recover ...` under the tag `Themes`: its own readback of every part,
+  with the launcher provider's permission, so the checks need no root.
+
 ## Reference: Googlebook OS and the AOSP Desktop emulator (M0)
 
 Tools for studying Google's own images. They download Google's files to `~/anybook/dl/` for local analysis only;

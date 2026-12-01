@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors
+  SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <color name="ic_themes_background">@android:color/system_accent1_100</color>
+    <color name="ic_themes_foreground">@android:color/system_accent1_700</color>
+</resources>

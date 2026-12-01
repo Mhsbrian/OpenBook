@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors
+  SPDX-License-Identifier: Apache-2.0
+
+  OpenBook Themes (ANAL-488): its five privileged permissions, and no others (docs/theme-engine.md §8).
+  /system_ext/etc/permissions/
+-->
+<permissions>
+    <privapp-permissions package="dev.openbook.themes">
+        <!-- Its user's overlay on android: the icon mask and the four font values. -->
+        <permission name="android.permission.CHANGE_OVERLAY_PACKAGES"/>
+        <!-- The theme setting (colour) and contrast. -->
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+        <!-- The launcher's provider, as Wallpaper & style holds it. -->
+        <permission name="android.permission.BIND_WALLPAPER"/>
+        <!-- Light or dark. -->
+        <permission name="android.permission.MODIFY_DAY_NIGHT_MODE"/>
+        <!-- A copy of the current wallpaper for the journal and Undo. -->
+        <permission name="android.permission.READ_WALLPAPER_INTERNAL"/>
+    </privapp-permissions>
+</permissions>

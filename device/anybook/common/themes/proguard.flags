@@ -1,0 +1,2 @@
+# OpenBook Themes: the receivers and the activity are named in the manifest; R8 keeps them. Nothing else is reflected.
+-keep class dev.openbook.themes.app.** { *; }
