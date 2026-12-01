@@ -21,11 +21,15 @@ Labels:
 | The RTX powering off when idle | ✅ Runtime D3cold, CONFIRMED on the G14 | the GPU wakes for a client and goes back to D3cold |
 | Graphics modes | 🧪 The switcher reads the mode (Hybrid) and keeps the stack on the panel's GPU; the OpenBook Graphics app shows it | switching waits for firmware writes, which stay off, and the app says so ([`nvidia-graphics-modes.md`](nvidia-graphics-modes.md)) |
 | A GPU health line in `dgpu-report` | ✅ NVRM/Xid counts and NVIDIA's runtime-D3 status | for diagnosis over adb |
-| Apps on the RTX (Vulkan, GL) | ❌ Not on OpenBook | needs NVK on NVIDIA's driver, which stays private to GoodBook (below) |
+| Apps on the RTX (Vulkan, GL) | ✅ Since 0.1.0-preview.3, through OpenBook NVK | a clean rewrite of NVK on NVIDIA's driver ([`nvk-openbook.md`](nvk-openbook.md)) |
 | nouveau | ⏸ In `vendor_dlkm`, blocklisted, never loaded | owner decision 2026-10-27: NVIDIA's open driver only |
 | Display through the RTX (Ultimate, HDMI in Hybrid) | ❌ Not yet | ANAL-244, ANAL-249 |
 
-**Why apps can't use the RTX here:** an Android app reaches a GPU through a Vulkan driver, and the only one that
+> **Since 0.1.0-preview.3** apps can use the RTX: OpenBook NVK is the clean rewrite this section calls for, shipped as
+> the system package `org.openbook.nvk` ([`nvk-openbook.md`](nvk-openbook.md)). The paragraph below describes
+> OpenBook before it.
+
+**Why apps couldn't use the RTX here:** an Android app reaches a GPU through a Vulkan driver, and the only one that
 runs on NVIDIA's kernel driver is NVK built from the `nvk-rm` tree. The owner cleared that code for one laptop and
 one private repository (ANAL-298, 2026-10-26), so it is not in OpenBook. Upstream NVK runs only on nouveau, which is
 off. When NVIDIA's driver binds, init still offers the OpenBook NVK package to apps (`ro.gfx.driver.0`). OpenBook
@@ -50,7 +54,8 @@ version has no NVIDIA driver for apps, offers no switch or choice, and writes no
     firmware under §1.1(d). `scripts/release/make-release.sh --nvidia-licence` checks every NVIDIA file in the
     image against its pin (unmodified), and puts the Agreement next to the image, in `SHA256SUMS` and in
     `release.json`. openbook.page links it from the download, and the image has it in `/vendor/firmware/LICENSES`.
-- **NVK on NVIDIA's driver (apps on the RTX) stays out of OpenBook.** GoodBook's `nvk-rm` tree has 3 backend files
+- **NVK on NVIDIA's driver (apps on the RTX) stayed out of OpenBook until a clean rewrite.** That rewrite is OpenBook
+  NVK, shipped in 0.1.0-preview.3 ([`nvk-openbook.md`](nvk-openbook.md)). GoodBook's `nvk-rm` tree has 3 backend files
   and 13 Mesa patches that cite reverse engineering of NVIDIA's proprietary libraries, and the owner's rule for it is
   "private use, never shared; replace these parts first if anything is ever shared" (GoodBook `docs/nvidia-rm-nvk.md`
   §8, ANAL-298). Bringing apps on the RTX to OpenBook needs that replacement first: a clean rewrite of the 6 places
@@ -138,7 +143,8 @@ All of it lives in `kernel/`, identical in both repositories.
   entries in the boot menu (`openbook-bootsync`). The G14 product installs the OpenBook Graphics app from the same
   folder (ANAL-323, `gfx-mode-app.mk`): a privileged `system_ext` app with the platform certificate, in its own
   `openbook_graphics_app` domain, not stopped at first boot (`openbook-graphics-sysconfig.xml`). It shows the mode,
-  says when switching is off, and says that apps cannot use the RTX here. Design and rollback rules:
+  says when switching is off, and, since 0.1.0-preview.3, has the "NVIDIA GPU for apps" switch and a GPU choice for each
+  app. Design and rollback rules:
   [`nvidia-graphics-modes.md`](nvidia-graphics-modes.md).
 
 ## What was shown on the G14

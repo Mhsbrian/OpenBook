@@ -2,7 +2,9 @@
 
 As of 2026-11-06. This is the design of Quire setup: a short wizard that gets the Linux environment ready, installs
 the agents a person picks, signs them in and checks that one answers. After setup, the same window is where agents
-are managed. It is built (ANAL-393) and checked in Cuttlefish; the G14 gets it with the next release. Not built yet:
+are managed. It is built (ANAL-393) and checked in Cuttlefish. It is in no release yet. It reached the G14 once, as the test update
+`ob20261106.3` (2026-11-06), where it couldn't reach the Linux environment: the laptop ran Google's image, which has
+no `quired`. Not built yet:
 the Quire card on OpenBook setup's Extras page (§4.4) and the Settings tile (§2.1). How Quire works is
 [`quire.md`](quire.md); the note's design is [`quire-design.md`](quire-design.md).
 

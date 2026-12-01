@@ -291,7 +291,7 @@ Corner radii already match. Googlebook ships its own wallpaper set (`DesktopWall
   - touch sounds, the on-screen keyboard's keypress sound and the non-forced screenshot sound are off.
 
   The mechanisms, what depended on `QuickSearchBox`, and what was left alone are in [`aosp-desktop.md`](aosp-desktop.md#the-default-desktop-no-search-box-taskbar-pins-quiet-sounds-anal-206).
-- **Still different:** AOSP 17's Launcher3 adds every newly installed app to the desktop, and the setting's default can't be changed without a Launcher3 patch. The screenshot still flashes; no setting exists for it.
+- **Still different:** the screenshot still flashes; no setting exists for it. (AOSP 17's Launcher3 adds every newly installed app to the desktop; since 0.1.0-preview.3 OpenBook Launcher doesn't, unless the Home setting turns it back on.)
 
 ### 2.7 Out of reach
 

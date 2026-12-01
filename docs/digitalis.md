@@ -18,7 +18,7 @@ Digitalis (https://github.com/DigitalisX64) is an Apache-2.0 fork of AOSP's Berb
 - **Three bugs are fixed** (CONFIRMED, [below](#the-three-bugs)): `MRS` of the ID registers (Tor VPN), bit-exact `FRECPE`/`FRSQRTE`, and `Build.CPU_ABI` for bridged apps (Fennec).
 - **Speed** (CONFIRMED numbers, CoreMark arm64 / native x86_64): 0.394 (executable) and 0.399 (in an app) in Cuttlefish; 0.361 and 0.351 on the G14. On Google's emulator image the same bridge gives 0.300 / 0.298 and libndk_translation 0.457 / 0.456, so Digitalis reaches about 65% of libndk_translation's speed in the same VM.
 - **Licensing is clean** (CONFIRMED). Everything is built from source. The only prebuilt among the bridge's files is AOSP's own toolchain `libc++.so`, the same library the x86_64 system ships. No Digitalis binary is in the image.
-- **On the G14** (CONFIRMED, bare metal, Ryzen AI 9 HX 370): the bridge self-check passes all five verdicts, and the ARM apps check passes all five of its own; the arm64 probe app gives the same results as in Cuttlefish and QEMU ([On the G14](#on-the-g14-bare-metal)). An arm64 app in an enforcing boot is still unobserved.
+- **On the G14** (CONFIRMED, bare metal, Ryzen AI 9 HX 370): the bridge self-check passes all five verdicts, and the ARM apps check passes all five of its own; the arm64 probe app gives the same results as in Cuttlefish and QEMU ([On the G14](#on-the-g14-bare-metal)). An arm64 app in an enforcing boot was first seen on preview.3's build `ob20261103.1` (2026-11-04, ANAL-380).
 
 ## Why Digitalis
 
@@ -620,7 +620,7 @@ DIGITALIS_JOBS=24 scripts/compat/digitalis/docker.sh /repo/scripts/compat/digita
 
 ## Next
 
-1. An arm64 app in an **enforcing** G14 boot. The default boot has no arm64 app, and the add-on runs permissive. A small arm64 app preinstalled on the live image, or a device agent (ANAL-194), would close this.
+1. ~~An arm64 app in an **enforcing** G14 boot.~~ Done: arm64 apps ran translated on the enforcing G14 on preview.3's build `ob20261103.1` (2026-11-04, ANAL-380).
 2. A like-for-like libndk_translation baseline on the G14. It is proprietary and lives only in Google's images, so it can't go on ours. Google's AOSP Desktop emulator image under KVM on the G14's own Linux would give one (device loop, ANAL-194/195).
 3. Why the G14 ratio is 0.36 and Cuttlefish's 0.39: pin CoreMark to a Zen 5 core and to a Zen 5c core in the add-on (`taskset`), and record the core each run used. Low priority.
 4. Merge android17-release into the fork once Digitalis tracks Android 17, or do it ourselves (64 conflicts).

@@ -341,13 +341,14 @@ One PR in OpenBookLauncher per item, each with its VM run (the epic's recipe, AN
 | 4 | #10 Overview for desks | `DesktopTaskView.kt:157` (background view), `DesktopTaskContentView.kt:39` (clip); `LauncherDepthController.kt:34` (blur gate); `OverviewState.java:169` (scrim) and `:212` (depth) | Overview from the desktop with 1 and 3 windows; wallpaper behind the desk tile; backdrop blur; Clear all |
 | 5 | #12 Motion | `AllAppsState.getTransitionDuration` (`:52`), `ArrowPopup.java:82` and `:669`, `ComposePopup.kt:528`, `TaskbarRunningAppStateAnimationController.kt:55`; the tokens as one `OpenBookMotion` object in `openbook/` | Frame timing of each animation (`dumpsys gfxinfo`); Remove animations cuts all of them |
 
-The G14 sees it only in a numbered OpenBook release; the blur budgets in §8 are measured there.
+OpenBook Launcher shipped in 0.1.0-preview.3, and test builds also went onto the G14 as app updates (2026-11-04). The
+blur budgets in §8 haven't been measured on the 890M yet: preview.3 shipped without that measurement.
 
 ## 10. Open points
 
-- **All Apps blur** works on the panel's own bounds in the overlay window: one blur region, the desktop sharp, the 96 % tint with blur off (C, #9's VM run, 2026-11-03). Its cost on the 890M is measured in the release (§8).
-- **Taskbar blur** works on the taskbar's own window region: `BackgroundBlurDrawable` from the taskbar window's `ViewRootImpl` gives SurfaceFlinger one blur region on `VRI-Taskbar`, a window behind the bar shows blurred, and with blur off the region goes and the bar is the 96 % tint (C, #8's VM run, 2026-11-03). Its cost on the 890M is measured in the release (§8).
+- **All Apps blur** works on the panel's own bounds in the overlay window: one blur region, the desktop sharp, the 96 % tint with blur off (C, #9's VM run, 2026-11-03). Its cost on the 890M hasn't been measured yet (§8).
+- **Taskbar blur** works on the taskbar's own window region: `BackgroundBlurDrawable` from the taskbar window's `ViewRootImpl` gives SurfaceFlinger one blur region on `VRI-Taskbar`, a window behind the bar shows blurred, and with blur off the region goes and the bar is the 96 % tint (C, #8's VM run, 2026-11-03). Its cost on the 890M hasn't been measured yet (§8).
 - **Overview's desk tiles** show the windows at AOSP's positions over the wallpaper (C, #10, §5.3): AOSP 17 lays a desk's windows out side by side in Overview, each with its title and close button.
-- **Overview's backdrop cost** on the 890M is measured in the release: it blurs the full screen, as the shade does (§8).
+- **Overview's backdrop cost** on the 890M hasn't been measured yet: it blurs the full screen, as the shade does (§8).
 - **Window transitions** (open, minimize, restore) belong to WM Shell. Matching them to §7 is an OpenBook `frameworks/base` change, listed here and not in this milestone.
 - **Owner references** are welcome at any point; the tokens are the knobs.

@@ -312,5 +312,6 @@ Both images captured with the same script at 1920×1080, 160 dpi (as of 2026-10-
 
 - **The 79 reference flags** have no regression tests beyond the boot, the desktop capture and the scroll benchmark.
 - **Wi-Fi** is off in the Cuttlefish product, as noted in the differences table.
-- **"Add new apps to Home screen"** stays on until a Launcher3 patch changes AOSP's hard-coded default.
+- **"Add new apps to Home screen"** is off by default since 0.1.0-preview.3: OpenBook Launcher reads
+  `pref_add_icon_to_home_default=false`, and the Home setting turns it back on.
 - **`drm_virgl`** doesn't run with either crosvm build; use a gfxstream mode.

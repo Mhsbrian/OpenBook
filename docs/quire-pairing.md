@@ -1,7 +1,7 @@
-# Quire: pairing a second computer (design, for review before it is built)
+# Quire: pairing a second computer (design, not built yet)
 
-As of 2026-10-19. Part of Q4 (ANAL-218). Status: **design only, revision 2, under review.** Nothing here is
-implemented; the Checker's review (ANAL-217) comes first.
+As of 2026-10-19. Part of Q4 (ANAL-218). Status: **design only, revision 2.** The Checker's review (ANAL-217)
+said Proceed on 2026-10-19. Nothing here is built yet.
 
 Revision 2 answers the Checker's hold on revision 1 (ANAL-218, 2026-10-18): neither side resumes TLS sessions and the
 pin check runs on every connection (§4.3), and a transcript with both pins is bound into the exporter's context, the

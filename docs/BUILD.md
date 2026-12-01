@@ -334,8 +334,8 @@ scripts/g14-adb.sh logcat -b all                           # follow; resumes aft
 scripts/g14-adb.sh persist-logs on                         # keep logcat across boots (product default)
 ```
 
-The G14 has no USB device mode, so adb is network-only, and it currently needs no authorization
-([`adb-debug.md`](adb-debug.md) §5).
+The G14 has no USB device mode, so adb is network-only. Images built since 2026-10-31 set `ro.adb.secure=1`, so a new
+computer must be allowed on the laptop once ([`adb-debug.md`](adb-debug.md) §5).
 
 ## Tests to run
 
