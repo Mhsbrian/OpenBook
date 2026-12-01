@@ -8,8 +8,8 @@ Labels: **C** = confirmed, measured in a VM or read in the pinned source (the ro
 
 ## Summary
 
-- **One owner.** OpenBook Themes (`dev.openbook.themes`), a privileged app in `/system_ext`, holds the themes and is the only thing that applies one. It runs in the `priv_app` domain with five allow-listed permissions and is not platform-signed (C, §8).
-- **The platform does the work.** Colour goes through the setting Wallpaper & style writes. Shape and fonts are one runtime overlay on five framework values. The launcher's choices go through its own provider. Pointer and sound are settings. Themes forks none of it.
+- **One owner.** OpenBook Themes (`dev.openbook.themes`), a privileged app in `/system_ext`, holds the themes and is the only thing that applies one. It runs in the `priv_app` domain and is not platform-signed (C, §3.6). The design gives it five allow-listed permissions, fewer than the tested stand-in had (H: ANAL-488, §8).
+- **The platform does the work.** Colour goes through the setting Wallpaper & style writes. Shape and fonts are one runtime overlay per user on five framework values. The launcher's choices go through its own provider. Pointer and sound are settings. Themes forks none of it.
 - **Icons outside the launcher use a hook, not overlays** (C, §6). An overlay on an app's icon also changes the icon on the package installer's and the device-admin screens, cannot reach an app that declares `<overlayable>`, and cannot carry an image from anywhere but an APK.
 - **Font pairings change four framework values** (C, §5). Text that asks for Material's `variable-*` families stays in Google Sans Flex: remapping those at runtime needs signed font files, is device-wide and reaches only restarted processes.
 - **Applying is a journalled sequence, not a transaction.** Each part is read back from the platform. A failed part rolls the earlier ones back. The parts land one after another over about 0.2 to 0.5 s (C, §4.4); nothing promises they change on screen at the same instant.
@@ -119,7 +119,7 @@ All rows C except where marked read.
 
 ### 3.6 The production caller (S5)
 
-A throwaway `dev.openbook.themes`, privileged, in `/system_ext/priv-app`, signed with the build's default key (not the platform key), with its allow-list in `/system_ext/etc/permissions`. SELinux enforcing, `ro.control_privapp_permissions=enforce`, a non-root shell that only started its activity. It ran as `u:r:priv_app:s0`.
+A throwaway `dev.openbook.themes`, privileged, in `/system_ext/priv-app`, signed with the build's default key (not the platform key), with its allow-list in `/system_ext/etc/permissions`. SELinux enforcing, `ro.control_privapp_permissions=enforce`, a non-root shell that only started its activity. It ran as `u:r:priv_app:s0`. It held six privileged permissions, `UPDATE_FONTS` among them, and `QUERY_ALL_PACKAGES`: more than the design gives Themes (§8).
 
 | Call, made by the app | Result |
 |---|---|
@@ -148,7 +148,7 @@ The stand-in asked the launcher's `get_preview` for differently themed cards, as
 | Editing a card: shape to Square, then Minimal | the card's icons changed. The real desktop still read `circle` and Minimal off, and its taskbar was unchanged: a preview has its own preferences (C) |
 | Cancelling | an unknown message destroys that preview; so does a new request on the same host token; closing the window released everything (preview layers 14 → 1) (C) |
 | Cost | a request returned in 26 to 59 ms. The launcher's PSS rose from 44 MB to 58–61 MB while a preview was up, and fell to 48–55 MB after release (C) |
-| A saved picture of a card | the launcher's one-shot `get_preview_bitmap` returned a 655×665 bitmap in 153 to 165 ms and left a live preview in the same window alive (C). Its request has keys for colours, not for a shape or an icon style (read) |
+| A saved picture of a card | the launcher's one-shot `get_preview_bitmap` returned a 655×665 bitmap in 153 to 165 ms and left a live preview in the same window alive (C). Its request has keys for colours, not for a shape or an icon style. On success it returns before it releases its renderer (`GridCustomizationsProxy.java:369`, cleanup at `:373`), so each card would keep one until that is fixed (read). Two captures show it renders; repeated cards were not measured |
 | Copying a live preview's pixels | not possible from the app: `PixelCopy` of the `SurfaceView` returned no data, and of the window returned only the app's own drawing (C) |
 
 ## 4. Applying a theme
@@ -161,7 +161,7 @@ Nothing is written before every input is valid: the theme parsed, the wallpaper 
 2. **Wallpaper.** It is the slowest part, and SystemUI derives colour from it.
 3. **Light or dark, and contrast.** Before the colour write, so there is one final palette to read back. A theme set to Automatic writes no mode.
 4. **Colour.** One setting write, always with the seed explicit: a preset seed with `color_source` `preset`, or the wallpaper's seed (computed by Themes with the platform's own `WallpaperColors` and `ColorScheme`) with `color_source` `home_wallpaper`. That recolours at once whether or not Themes is in the foreground, and still lets a later wallpaper change take over (§3.1).
-5. **Shape and type.** One fabricated overlay, `dev.openbook.themes:theme`, registered and enabled in one transaction.
+5. **Shape and type.** One fabricated overlay for this user, `dev.openbook.themes:theme_u<userId>`, registered and enabled in one transaction (§4.9).
 6. **The launcher:** shape, style or pack, per-app icons, names.
 7. **Pointer and sound.**
 8. **Close the journal** and disable the recovery receiver.
@@ -190,7 +190,7 @@ The person ends with the whole previous look, plus anything they changed themsel
 
 ### 4.4 Not at the same instant
 
-Timed inside the privileged app, each part read back (C, S5):
+Timed inside the stand-in app (C, S5). This is a **subset** of an apply: wallpaper, colour, the overlay and the launcher's shape, with no journal, no mode or contrast step, no pointer or sound, and colour read back as a changed accent, not against the full expected palette. The full coordinator and its readback are ANAL-488's to time (H).
 
 | Apply | Total | Parts, ms after the first call |
 |---|---|---|
@@ -276,6 +276,16 @@ A theme may name a light and a dark wallpaper. One wallpaper for both stays vali
 **Colours shown before an apply come from the platform's own palette code,** for the pinned release: `WallpaperColors.fromBitmap`, `ColorScheme.getSeedColors` and `ColorScheme` from the `monet` and `libmonet` libraries in the same tree, which is what SystemUI runs (`ThemeOverlayController.java:306`) and what Wallpaper & style links. The inputs are the same four: seed, style, light or dark, contrast. So a preview, a proposal and the readback after an apply (§1) are all computed by one piece of code. `scripts/brand/monet.py` is not that: it follows the 2025 colour specification where the platform asks for 2026 (its own header says so), and stays a prediction for design renders.
 
 **A theme from a picture** (ANAL-499) is three themes made by Themes from one image: the picture as wallpaper, its first seed, and the styles Tonal spot (calm), Vibrant (vivid) and Monochrome (mono). The rest of each recipe is `docs/themes-design.md`'s. A proposal is an ordinary unsaved theme: shown as a card, applied and undone like any other. The picture passes the wallpaper limits of §7 first.
+
+### 4.9 One overlay per user
+
+The platform registers a fabricated overlay's contents **for every user** and unregisters them for every user; only enabling is per user (`OverlayManagerServiceImpl.java:608-650`, `:671-688`, read). One shared name would let user B's apply replace or remove user A's mask and fonts.
+
+- **Each user has its own name:** `theme_u<userId>`, owned by `dev.openbook.themes`. It is registered for every user, as the platform does, and enabled only for its own.
+- **Themes touches only its own user's name.** Apply, rollback, recovery and Undo each register, enable, replace or unregister `theme_u<own userId>` and nothing else. Registering it updates a disabled entry in every other user, which draws nothing there.
+- **A user who is removed leaves an orphan.** Themes running as the system user unregisters a `theme_u<N>` whose user no longer exists at its next start. The platform allows it: every user's Themes has the same package.
+- **Readback** is the user's own: the resolved strings in Themes's own context.
+- **Isolation at runtime is H** until ANAL-488's two-user check passes: two users with different masks and pairings, and B's apply, Undo and recovery leaving A unchanged.
 
 ## 5. Type
 
@@ -380,7 +390,7 @@ A theme file is data. It is a ZIP archive holding `theme.json` and images, and n
 | Values | style, shape, pairing and sound set from the fixed lists; seed `#RRGGBB`; contrast -1 to 1; pointer: one of the six fills, an outline white or black and not the fill's own tone, scale 1 to 2.5 |
 
 - Bounds are read before any image is decoded.
-- **Nothing in the file reaches the platform verbatim.** The overlay's five strings come from the launcher's shape list and Themes's pairing list, never from the file. That matters because `CHANGE_OVERLAY_PACKAGES` would let Themes overlay any resource of most apps (C, §3.6): Themes registers exactly one overlay, on `android`, with those five values.
+- **Nothing in the file reaches the platform verbatim.** The overlay's five strings come from the launcher's shape list and Themes's pairing list, never from the file. That matters because `CHANGE_OVERLAY_PACKAGES` would let Themes overlay any resource of most apps (C, §3.6): Themes registers one overlay per user (§4.9), on `android`, with those five values and no others.
 - **Not possible in a theme file:** an APK, an overlay, a script, a font binary, a path outside the archive.
 
 ### 7.1 Where each image came from
@@ -412,7 +422,7 @@ A theme file carries `card.png`, a picture of its desk, so the file looks like s
 | Themes, the journal, the Undo record, saved cards, images of saved themes | Themes, in its credential-protected storage | Themes | Themes |
 | Colour | SystemUI; the setting in SettingsProvider | Themes, Wallpaper & style | every process, as framework colours |
 | Wallpaper | `WallpaperManagerService` | Themes, Wallpaper & style | n/a |
-| Mask and fonts | `OverlayManagerService` (one overlay owned by Themes) | Themes | every process, as framework strings |
+| Mask and fonts | `OverlayManagerService` (one overlay per user, owned by Themes, §4.9) | Themes | every process, as framework strings |
 | Icon shape pick, style, pack, per-app icons, names | OpenBook Launcher | Themes and Wallpaper & style, through the provider | the launcher; SystemUI, Settings and the share sheet through `/icon` |
 | Light or dark, contrast, pointer, sound | system services and settings | Themes, Settings | the framework |
 
@@ -420,14 +430,17 @@ A theme file carries `card.png`, a picture of its desk, so the file looks like s
 
 | Permission | Kind | For |
 |---|---|---|
-| `CHANGE_OVERLAY_PACKAGES` | privileged | registering and enabling its one overlay on `android` |
+| `CHANGE_OVERLAY_PACKAGES` | privileged | registering and enabling its user's overlay on `android` |
 | `WRITE_SECURE_SETTINGS` | privileged | the theme setting, contrast, interface sounds |
 | `BIND_WALLPAPER` | privileged | the launcher's provider, as Wallpaper & style holds it |
 | `MODIFY_DAY_NIGHT_MODE` | privileged | light or dark |
 | `READ_WALLPAPER_INTERNAL` | privileged | copying the current wallpaper into the journal, and into a saved look |
 | `SET_WALLPAPER`, `SET_WALLPAPER_HINTS`, `WRITE_SETTINGS` | normal, preinstalled | wallpaper, pointer, default sounds |
+| `RECEIVE_BOOT_COMPLETED` | normal | the recovery receiver at boot (§4.3): `BOOT_COMPLETED` is sent only to holders (`UserController.java:1151`) |
 
-- The five privileged ones go in `privapp-permissions-dev.openbook.themes.xml` in `/system_ext/etc/permissions`. All were granted that way in the VM with the allow-list enforced (C). `READ_WALLPAPER_INTERNAL` was granted but its call was not made (H: ANAL-488).
+- The five privileged ones go in `privapp-permissions-dev.openbook.themes.xml` in `/system_ext/etc/permissions`.
+- **What the VM shows, and what it doesn't.** A stand-in with these five, plus `UPDATE_FONTS` and `QUERY_ALL_PACKAGES`, had every one granted through its allow-list with the allow-list enforced, and made every call of §3.6 (C). This exact set, without those two, is H: ANAL-488's `user` run confirms it. `READ_WALLPAPER_INTERNAL` was granted but its call was not made (H).
+- **Package visibility.** A system app is still filtered (`AppsFilterBase.java`, read), and Themes doesn't hold `QUERY_ALL_PACKAGES`. Its manifest declares `<queries>` for the launcher's provider authority (`com.android.launcher3.grid_control`) and for launchable apps (`MAIN`/`LAUNCHER`), whose names a desk shows. That this is enough is H: ANAL-488.
 - **Not requested:** `INTERACT_ACROSS_USERS`, `UPDATE_FONTS`, `QUERY_ALL_PACKAGES`, `SET_WALLPAPER_COMPONENT`, `DUMP`.
 - **No new SELinux rule.** Themes is an ordinary `priv_app`.
 
@@ -438,6 +451,7 @@ A theme file carries `card.png`, a picture of its desk, so the file looks like s
 | Provider paths for packs, per-app icons, `/icon` (with candidate rendering) and `/icons_version`; the icon version in the cache key | icon packs; icons outside the launcher; a desk's taskbar | ANAL-489 |
 | `/pinned_apps`, read-only | a desk's taskbar | ANAL-488 |
 | A preview request carries the shape and the icon style | a desk's layer 2 in saved cards | ANAL-488 |
+| `get_preview_bitmap` releases its renderer on success and on error, checked with a bounded run of repeated cards | saved cards | ANAL-488 |
 | One broadcast to Themes on a light/dark change and at start | day and night | ANAL-498 |
 | All Apps redraws when the shape changes | shape reaching All Apps | ANAL-487 |
 
@@ -452,32 +466,34 @@ Every run here was on `userdebug`. ANAL-488 repeats these with the real package 
 | What shape and fonts change on screen, and what needs a restart | root-shell overlays (S1); S5 repeated the overlay and the resolved values, and one screenshot, with the stand-in |
 | Each colour style's palette and timing | a root shell (S3); S5 repeated one preset and both wallpaper cases with the stand-in |
 | The launcher's preview: one live preview per window, the bitmap path, an edit not reaching the desktop | the stand-in app on `userdebug` (S5) |
-| The wallpaper copy for the journal, the sound settings, the recovery receiver, Undo, the day/night receiver | not run: H |
+| The production caller: the five privileged permissions without `UPDATE_FONTS` or `QUERY_ALL_PACKAGES`, `RECEIVE_BOOT_COMPLETED`, and package visibility through `<queries>` | a stand-in that held more (S5) |
+| One overlay per user, and one user's apply, Undo and recovery leaving another's mask and fonts alone | source only (§4.9) |
+| The wallpaper copy for the journal, the sound settings, the recovery receiver, Undo, the full apply coordinator and its readback, the day/night receiver | not run: H |
 
 S2a, S2b and S4 used root too, but they decide what the platform draws, not what Themes may call.
 
 ## 9. Users, and a fresh install
 
-- **A theme is per user.** The setting, the wallpaper, the launcher's choices and the overlay's enabled state are all per user, and Themes runs as the user who opened it. It holds no cross-user permission.
+- **A theme is per user.** The setting, the wallpaper and the launcher's choices are per user, and each user has an overlay of its own (§4.9). Themes runs as the user who opened it and holds no cross-user permission.
 - **What a second user's theme does not reach (H: ANAL-488 measures it):** SystemUI runs as the system user, so what SystemUI itself draws with the mask and the four font values (notification icons, window header names) follows the first user's theme. Colour is the exception: SystemUI applies each user's palette itself.
 - **A fresh install looks exactly as it does today:** Folio light, circles, Google Sans, OpenBook's pointer and sounds. Themes has written nothing: no setting (it reads `null`), no overlay, no launcher pick (C for today's image, §2). Themes shows that look as Folio, already current.
 - **The built-in themes** are Folio, Bloom, Strata and Tide, each light and dark, from `assets/wallpapers/` and the seeds in `assets/wallpapers/monet.json`.
 
 ## 10. Budgets
 
-| Budget | Value | From |
-|---|---|---|
-| An apply with no wallpaper change, every part read back | 1 s | 176 to 227 ms measured in the VM (§4.4) |
-| An apply with a wallpaper | 2 s | 309 to 530 ms with a 1920×1080 bitmap; a 2880×1800 image was not measured |
-| One part's readback before it counts as failed | 5 s | the slowest single readback seen, with the host swapping: 1.8 s (§3.1) |
-| Added boot time | none measurable: the mean of three boots within 0.3 s of the same image without a theme | 5,874 ms with the overlay, 5,945 ms without, to the end of the boot animation; single boots ranged 5,580 to 6,172 ms |
-| An icon lookup outside the launcher | 10 ms once bound; a surface waits 50 ms at most, then draws the app's own icon | provider calls took 1 to 5 ms, the first one 210 ms (§3.6); the limits are set here, not measured |
-| Opening the editor's live preview | 100 ms for the request | 26 to 59 ms measured (§3.7) |
-| A saved card | 300 ms each, made off the main thread, never while a person waits on Apply | 153 to 165 ms for the launcher's bitmap (§3.7); Themes's own drawing not measured |
-| Launcher memory while the editor is open | 20 MB over idle, returned on close | 14 to 17 MB measured (§3.7) |
-| The launcher's cold start with a 5,000-entry pack | 150 ms over the same build with no pack; the pack's index is parsed off the main thread and cached | set here, not measured: no pack code exists. ANAL-489 measures both |
+The targets are what the build has to meet. The baselines are what this VM measured, on a subset where the row says so; they are not the G14's.
 
-Budgets hold on the VM used here. The G14 has not been measured.
+| Budget | Target for the build | Baseline measured in the VM |
+|---|---|---|
+| An apply with no wallpaper change, every part read back | 1 s | 176 to 227 ms for colour, overlay and launcher shape only (§4.4) |
+| An apply with a wallpaper | 2 s | 309 to 530 ms for the same subset plus a 1920×1080 bitmap; a 2880×1800 image not measured |
+| One part's readback before it counts as failed | 5 s | slowest readback seen: 1.8 s, colour, with the host swapping (§3.1) |
+| Added boot time | none measurable | three boots each: 5,874 ms with the overlay, 5,945 ms without, to the end of the boot animation; single boots 5,580 to 6,172 ms |
+| An icon lookup outside the launcher | 10 ms once bound; a surface waits 50 ms at most, then draws the app's own icon | provider calls 1 to 5 ms, the first 210 ms (§3.6); the lookup path itself not built |
+| Opening the editor's live preview | 100 ms for the request | 26 to 59 ms (§3.7) |
+| A saved card | 300 ms each, off the main thread, never while a person waits on Apply; no renderer left behind | 153 to 165 ms for two launcher bitmaps (§3.7); repeated cards and Themes's own drawing not measured |
+| Launcher memory while the editor is open | 20 MB over idle, returned on close | +14 to 17 MB; 44 MB before, 48 to 55 MB after release (§3.7) |
+| The launcher's cold start with a 5,000-entry pack | 150 ms over the same build with no pack; the index parsed off the main thread and cached | not measured: no pack code exists |
 
 ## 11. Rules every issue keeps
 
@@ -499,23 +515,23 @@ Budgets hold on the VM used here. The G14 has not been measured.
 |---|---|---|---|
 | D1 | Colour goes through the platform's setting; Themes does not create colour overlays | C | `s3/s3-run2.txt`, `s5/s5-run3.txt` |
 | D2 | The seed is always written explicitly, also for wallpaper colour | C | `s5/s5-wallpaper-background.txt` |
-| D3 | Readback for colour is the resolved palette in the app's own context, never `Resources.getSystem()` and never the write returning | C | `s5/s5-run2.txt`, `s5/s5-run3.txt` |
-| D4 | Shape and fonts are one fabricated overlay on `android`; the static overlay stays as it is | C | `s1/s1-log.txt`, sheet S1, `s5/s5-run2.txt` |
+| D3 | Readback for colour is the resolved palette in the app's own context, never `Resources.getSystem()` and never the write returning | C for where to read it; comparing the full expected palette is H: ANAL-488 | `s5/s5-run2.txt`, `s5/s5-run3.txt` |
+| D4 | Shape and fonts are a fabricated overlay on `android`, one per user; the static overlay stays as it is | C for the rendering; one overlay per user is H: ANAL-488 (§4.9, from source) | `s1/s1-log.txt`, sheet S1, `s5/s5-run2.txt` |
 | D5 | Nothing restarts SystemUI or the launcher | C | `s1/s1-crash-check.txt` |
-| D6 | Themes sets the launcher's pick and the system mask together | C | `s1/s1-log.txt`, sheet S1 (bottom row) |
+| D6 | Themes sets the launcher's pick and the system mask together | C that they are separate and the pick wins on the taskbar | `s1/s1-log.txt`, sheet S1 (bottom row) |
 | D7 | Icons outside the launcher: a hook in `IconProvider` and three small ones; no overlays | C | `s2a/s2a-log.txt`, sheet S2a (the package installer and device-admin screens), `s2b/s2b-log.txt`, sheet S2b |
 | D8 | The launcher holds the icon choices and serves chosen icons to other processes | C for the reasons; the `/icon` path is H: ANAL-489 | `s5/s5-run2.txt` (provider timings), `s5/s5-run3.txt` (image overlays refused) |
-| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | C | `s2b/s2b-log.txt`; source |
+| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | C for the call site and today's empty `config_useActivityLogoForBiometricPrompt`; the bypass is H: ANAL-490, tested with that list not empty | `s2b/s2b-log.txt`; source |
 | D10 | Font pairings change the four framework values; `variable-*` text stays in Google Sans Flex; no `FontManager` | C | sheet S1, `s4/s4-log.txt`, sheet S4-S5 |
-| D11 | Themes is a privileged `/system_ext` app with the default key and five allow-listed permissions | C | `s5/s5-run2.txt`, `s5/s5-denials-and-crashes.txt` |
-| D12 | Apply order: journal, wallpaper, mode and contrast, colour, overlay, launcher, pointer and sound | C | `s5/s5-run3.txt`; §3.1 |
+| D11 | Themes is a privileged `/system_ext` app with the default key and the permissions of §8 | C that a privileged, non-platform-signed app makes the calls (it held six privileged grants and `QUERY_ALL_PACKAGES`); the §8 set, `<queries>` and `RECEIVE_BOOT_COMPLETED` are H: ANAL-488 | `s5/s5-run2.txt`, `s5/s5-denials-and-crashes.txt` |
+| D12 | Apply order: journal, wallpaper, mode and contrast, colour, overlay, launcher, pointer and sound | C for the subset timed (wallpaper, colour, overlay, launcher shape: 176 to 530 ms); the full coordinator and readback are H: ANAL-488 | `s5/s5-run3.txt`; §3.1 |
 | D13 | Recovery undoes an interrupted apply and leaves alone what someone else changed | H: ANAL-488 | `s5/s5-wallpaper-background.txt` shows a write from the background recolours when the seed is explicit |
 | D14 | No promise that the parts change at the same instant | C | `s5/s5-run3.txt` |
-| D15 | Budgets as in §10 | C where §10 says measured | `s5/s5-run3.txt`, `boot/boot-times.txt`, `s5/s5-preview.txt` |
-| D16 | Google's `ThemeManagerService` is off; when it turns on, only the colour part of the applier changes | C | `s3/theme-service-absent.txt`, `s3/aconfig-*.txt` |
+| D15 | Budgets as in §10 | C for the baselines; the targets are for ANAL-488, 489 and 490 to meet | `s5/s5-run3.txt`, `boot/boot-times.txt`, `s5/s5-preview.txt` |
+| D16 | Google's `ThemeManagerService` is off in our build; colour sits behind one interface in Themes | C that it is off; what a future engine needs is not known (below) | `s3/theme-service-absent.txt`, `s3/aconfig-*.txt` |
 | D17 | The gallery shows saved cards and only the editor has a live preview; the launcher draws a desk's layer 2, Themes the other four | C for the preview's limits; the taskbar's icon path is H: ANAL-488, ANAL-489 | `s5/s5-preview.txt`, sheet S5-previews |
 | D18 | Undo is valid only while the platform reads what its apply wrote; another apply, a change by hand or a day/night theme's switch ends it | H: ANAL-488 | n/a |
 | D19 | The launcher tells Themes of a light/dark switch; the receiver is enabled only while a day/night theme is applied | H: ANAL-498 | `s5/night-mode-settings.txt` shows the platform records no scheduled switch |
 | D20 | Colours before an apply, proposals and readback all use the platform's `monet` code; a card is drawn from the export's contents and an imported card is never the preview | H: ANAL-499, ANAL-492 | n/a |
 
-**When `ThemeManagerService` turns on.** `ThemeModule.java:59-70` swaps SystemUI's controller for the server's. Themes reaches colour through one small interface (write a seed, style and source; read the palette back). Today's implementation is the setting. A second one is written when a pin move turns the flag on, after reading what the service accepts. Nothing else in Themes knows which engine is live.
+**When `ThemeManagerService` turns on.** `ThemeModule.java:59-70` swaps SystemUI's controller for the server's. Themes reaches colour through one small interface (write a seed, style and source; read the palette back). Today's implementation is the setting. What the service accepts, and whether only that interface would change, isn't known: the pin move that turns the flag on reads the service and says what Themes needs.
