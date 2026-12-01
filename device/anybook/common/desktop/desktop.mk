@@ -32,6 +32,10 @@ PRODUCT_PACKAGES += \
     AnyBookDesktopLatinIMEOverlay \
     AnyBookDesktopPartnerCustomization
 
+# Wallpaper & style draws its Icons > Style options with Settings' icon, which has a monochrome layer for Minimal
+# (ThemePicker RRO, ANAL-487).
+PRODUCT_PACKAGES += AnyBookDesktopThemePickerOverlay
+
 # Launcher3 reads the wallpaper for Overview's desk tiles (ANAL-372): READ_WALLPAPER_INTERNAL, privileged.
 PRODUCT_PACKAGES += privapp_whitelist_com.android.launcher3.overview
 

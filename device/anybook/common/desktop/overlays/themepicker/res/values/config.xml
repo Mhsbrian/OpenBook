@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 The OpenBook Authors
+  SPDX-License-Identifier: Apache-2.0
+
+  Wallpaper & style draws its Home screen > Icons > Style options, and the Icons entry's own icon, with one sample
+  app's icon: camera_package (ThemePicker res_override/values/override.xml, com.android.camera2 in AOSP). For Minimal
+  it draws only that icon's monochrome layer (ShapeTileDrawable), and AOSP's Camera has none, so the Minimal option
+  showed as a black shape. Settings is in every OpenBook image and has a monochrome layer (ANAL-487).
+-->
+<resources>
+    <string name="camera_package" translatable="false">com.android.settings</string>
+</resources>

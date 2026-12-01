@@ -242,19 +242,27 @@ Corner radii already match. Googlebook ships its own wallpaper set (`DesktopWall
 - **Wallpaper dim:** a flat grey wallpaper (180) shows on screen as 171 with AOSP's 5 % default dim and 180 with ours.
 - **Colour hints:** `WallpaperColors.fromBitmap()` gives the dark-text hint to a grey of luminance 0.62 and to a white image with 8 % dark pixels; AOSP's defaults give neither the hint. A white image with 15 % dark pixels gets no hint either way. OpenBook's default wallpaper, Folio light, sits at a mean luminance of about 0.701, just above AOSP's 0.70 threshold; 55 leaves a wide margin.
 
-**The icon-shape picker (Wallpaper & style → Home screen → Icons → Shape).**
+**Wallpaper & style → Home screen → Icons: Style, Shape and Names** (ANAL-487). Googlebook's Help page lists exactly these three (support.google.com/googlebook/answer/18100780, read 2026-11-29). The Shape notes below are from 2026-10-17; the rest is from ANAL-487.
 - **How it works:**
   - It is Launcher3's `grid_control` provider, behind `com.android.launcher3.enable_launcher_icon_shapes`, which is on in cp2a. It offers Circle, Square, 4-sided cookie, 7-sided cookie and Arch.
   - The user's pick is stored in the Launcher pref `icon_shape_model`, and on the home screen it beats `config_icon_mask`.
   - With nothing picked, the picker marks the first option, Circle, as selected. With AOSP's default mask the picker said Circle while the launcher drew the rounded square; the circle mask removes that mismatch.
 - **Checked through the provider as the picker uses it:** picking Square turns the taskbar's icons square, so the user's choice still wins; clearing the pick brings the circles back; Settings and SystemUI keep the system mask whatever the pick, which is AOSP's design.
-- **Open (AOSP behaviour).** The taskbar's all-apps panel keeps drawing the system mask after a pick, even after Launcher restarts, with or without our mask. **HYPOTHESIS:** that panel's icons don't follow `ThemeManager`'s shape the way the taskbar's do. The cause hasn't been traced.
+- **All Apps now follows the pick (fixed, ANAL-487).** AOSP 17 applies the picked shape and style only to icon views that ask for a themed icon (`BubbleTextView.shouldUseTheme()`): the desktop, folders and the taskbar. The All Apps panel, its suggestions and search results never asked, so they kept the system mask and the apps' own colours. OpenBook Launcher adds them (`IconLook.inAllApps`).
+- **Style (Default, Minimal).**
+  - The picker shows Style only to a home activity that declares the meta-data `com.android.launcher3.themedicon.option`. OpenBook Launcher now declares it, naming the same provider as the grid.
+  - The picker draws its two Style options with one sample app's icon (`camera_package`, AOSP's Camera). That icon has no monochrome layer, so Minimal showed as a black shape. A ThemePicker overlay in `device/anybook/common/desktop` (`AnyBookDesktopThemePickerOverlay`) names Settings instead, which has one.
+  - **Minimal** draws every app in the wallpaper's colours. Apps without a monochrome layer get one generated (`force_monochrome_app_icons`, on). AOSP then gives each generated icon one of two tones, a light tile or a darker one, from the brightness of the app's own icon (`force_monochrome_app_icons_adapt_colors`), so a Minimal desktop mixes light and dark tiles by design.
+  - **Task icons** (Overview, Alt-Tab, and running apps on the taskbar) were made without style or shape. OpenBook Launcher makes them in the picked look and redraws them when the look changes. AOSP builds a task icon afresh, sometimes from a bitmap the app set itself (Contacts and Messaging do), and that landed on the other tone: the same app was light on the taskbar and dark in All Apps. While a style is on, a task now takes the launcher's own cached icon for its app.
+- **Names.** Turning names off is stored, but AOSP 17 hides desktop names only on a responsive grid, and OpenBook's desktop grid (`6_by_5`, scalable) isn't one. OpenBook Launcher applies it to the other grids too; cells keep their size and All Apps keeps its names. Separately, desktop names had become white on every wallpaper (AOSP's `c89c227a3e`); they take the home screen's text colour again, dark on a light wallpaper and light on a dark one.
+- **Checked in the VM** (C, Cuttlefish, 2026-12-01, OpenBook Launcher `497cf296`, evidence on ANAL-487): the picker shows Style, Shape and Names. Minimal, the 4-sided cookie, Square and Names off each show on the desktop, the taskbar, All Apps, Overview's chips and Alt-Tab. The taskbar's running lines, hover, press and focus ring draw correctly on Minimal icons. The choices survive a launcher restart and a reboot. The crash buffer stayed empty.
+- **Still the system mask:** Settings, SystemUI, the window header and notifications. Making them follow is the Themes work (ANAL-488, ANAL-490).
 
 **On the G14** (C, as of 2026-10-18, from logs and the laptop's own screen captures): `getprop` shows 55 and 12, and every taskbar icon is a circle. The dim can't be seen there: every OpenBook wallpaper carries a dark-theme or dark-text hint, so neither AOSP's 0.05 nor our 0 would dim it.
 
 **Gotcha found on the way (fixed):** Wallpaper & style crashed when a full wallpaper preview was opened from a desktop window. In AOSP's `WallpaperPreviewActivity`, the `onResult(result: Void)` callback is non-null in Kotlin, but the framework passes `null` on success. The fix is `Void?` (`aosp/patches/packages/apps/WallpaperPicker2`).
 
-**Not checked yet:** the lock screen, which is off by default on our desktop (`config_disableLockscreenByDefault`); on the G14, All Apps, Settings and the Shape picker on screen, and `cmd overlay lookup` (the live collector doesn't record overlay values).
+**Not checked yet:** the lock screen, which is off by default on our desktop (`config_disableLockscreenByDefault`); on the G14, All Apps, Settings and the Icons picker on screen, and `cmd overlay lookup` (the live collector doesn't record overlay values).
 
 ### 2.5 Pointer, sounds, boot animation, setup (C)
 

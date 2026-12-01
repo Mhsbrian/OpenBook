@@ -46,6 +46,15 @@ runtime_resource_overlay {
     overrides: ["QuickSearchBox"],
 }
 
+// Wallpaper & style (ThemePicker): the sample app its Icons > Style options are drawn with (ANAL-487).
+runtime_resource_overlay {
+    name: "AnyBookDesktopThemePickerOverlay",
+    manifest: "overlays/themepicker/AndroidManifest.xml",
+    resource_dirs: ["overlays/themepicker/res"],
+    product_specific: true,
+    sdk_version: "current",
+}
+
 // Launcher3 reads the wallpaper for Overview's desk tiles (ANAL-372).
 prebuilt_etc {
     name: "privapp_whitelist_com.android.launcher3.overview",
