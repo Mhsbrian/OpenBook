@@ -32,11 +32,15 @@ for the G14. Its image passed the release tests in virtual machines: the live st
 disk (13/13), and updating with rollback (33/33). On the G14 itself, a build with the same graphics driver, Mesa and
 kernel passed a smoke test. [Install it →](#install)
 
-| | |
-|---|---|
-| **Shown on the G14** | The Android desktop with SELinux enforcing. OpenBook Launcher's taskbar, All Apps, menus and Overview. Apps on the NVIDIA GPU through OpenBook NVK, with the GPU powered off when idle. ARM64 apps running translated. Wi-Fi, Bluetooth audio, touchpad, keyboard, lid sleep, speakers and battery. A whole-disk install to the internal drive, and A/B updates pushed over Wi-Fi that kept apps and data. |
-| **Shown in a VM only** | Most of the launcher's individual features, the first-run setup, installing alongside Windows, automatic rollback, the translation cache, WebAssembly in translated browsers, and Quire's setup wizard. |
-| **Not working yet** | The deepest sleep state (S0i3). A real switch between the Eco and Hybrid graphics modes. Heavy Vulkan stress on the RTX, which can still hit driver errors. The NVIDIA GPU driving the panel or HDMI. Quire's agents on a published image, which needs OpenBook's Linux image (not released yet). |
+- **Shown on the G14:** the Android desktop with SELinux enforcing. OpenBook Launcher's taskbar, All Apps, menus and
+  Overview. Apps on the NVIDIA GPU through OpenBook NVK, with the GPU powered off when idle. ARM64 apps running
+  translated. Wi-Fi, Bluetooth audio, touchpad, keyboard, lid sleep, speakers and battery. A whole-disk install to the
+  internal drive, and A/B updates pushed over Wi-Fi that kept apps and data.
+- **Shown in a VM only:** most of the launcher's individual features, the first-run setup, installing alongside
+  Windows, automatic rollback, the translation cache, WebAssembly in translated browsers, and Quire's setup wizard.
+- **Not working yet:** the deepest sleep state (S0i3). A real switch between the Eco and Hybrid graphics modes. Heavy
+  Vulkan stress on the RTX, which can still hit driver errors. The NVIDIA GPU driving the panel or HDMI. Quire's
+  agents on a published image, which needs OpenBook's Linux image (not released yet).
 
 The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Everything merged
 since 2026-11-09 has been tested in VMs only so far. **Next:** 0.1.0-preview.4 is being prepared. It will carry the
