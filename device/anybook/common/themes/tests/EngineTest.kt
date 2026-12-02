@@ -232,6 +232,7 @@ private fun plan() {
     defaultColour()
     wallpaperRewrite()
     writeAgain()
+    seedlessWallpaper()
     check("plan fields", Plan.fields("a=1;b=x=y") == mapOf("a" to "1", "b" to "x=y"))
 }
 
@@ -329,6 +330,32 @@ private fun writeAgain() {
     check("again: an unset setting Undo put back, replaced", w.due(25, STRATA_REWRITTEN) == WriteAgain.Why.REPLACED)
     check("again: an unset setting in place as SystemUI writes it",
         w.due(1025, "{$SRC:\"home_wallpaper\",$BOTH:\"1\",\"_applied_timestamp\":5}") == WriteAgain.Why.PALETTE)
+}
+
+/** ANAL-533: a seedless wallpaper colour that Undo puts back is written with the wallpaper's own seed. */
+private fun seedlessWallpaper() {
+    val vibrant = "{$SRC:\"home_wallpaper\",$STY:\"VIBRANT\"}"
+    check("seedless: SystemUI's rewrite, Undo's restore", Plan.isSeedlessWallpaper(vibrant) &&
+        Plan.isSeedlessWallpaper(STRATA_REWRITTEN))
+    check("seedless: unset, and a style alone", Plan.isSeedlessWallpaper("{}") &&
+        Plan.isSeedlessWallpaper("{$STY:\"SPRITZ\"}"))
+    check("seedless: not with a seed, a preset, the lock screen's, or a from-wallpaper spec",
+        !Plan.isSeedlessWallpaper(FOLIO_COLOUR) && !Plan.isSeedlessWallpaper("{$SRC:\"home_wallpaper\",$ACC:\"4B5BA8\"}") &&
+            !Plan.isSeedlessWallpaper("{$SRC:\"preset\",$STY:\"SPRITZ\"}") &&
+            !Plan.isSeedlessWallpaper("{$SRC:\"lock_wallpaper\",$STY:\"SPRITZ\"}") &&
+            !Plan.isSeedlessWallpaper(Plan.wallpaperColourSpec(ColourStyle.VIBRANT)))
+    val seeded = Plan.withWallpaperSeed(vibrant, 0xFFFBC9D3.toInt())
+    check("seedless: written with the wallpaper's seed, the style kept", seeded ==
+        Plan.colourSpec(0xFFFBC9D3.toInt(), ColourStyle.VIBRANT, fromWallpaper = true)) { seeded }
+    check("seedless: the same look as before", Plan.sameColour(Plan.canonicalColour(vibrant), seeded))
+    check("seedless: SystemUI's bookkeeping dropped", !Plan.withWallpaperSeed(STRATA_REWRITTEN, 0x112233)
+        .contains("color_both") && !Plan.withWallpaperSeed(STRATA_REWRITTEN, 0x112233).contains("_applied_timestamp"))
+    val unset = Plan.withWallpaperSeed("{}", 0xFF7580EA.toInt())
+    check("seedless: unset still reads as Folio's and as the default", Plan.sameColour("{}", unset) &&
+        Plan.isDefaultColour(unset) { 0xFF7580EA.toInt() }) { unset }
+    val other = Plan.withWallpaperSeed("{$STY:\"SPRITZ\",\"android.theme.customization.font\":\"com.example.font\"}", 0x112233)
+    check("seedless: other keys stay", other.contains("com.example.font") && other.contains("\"112233\"") &&
+        other.contains("SPRITZ")) { other }
 }
 
 private fun applyAndUndo() {

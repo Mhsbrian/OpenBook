@@ -277,8 +277,10 @@ class ColourPart(private val context: Context) : Part {
 
     override fun same(a: String, b: String) = Plan.sameColour(a, b)
 
+    /** A colour that follows the wallpaper, with or without a seed, is written again whenever the wallpaper is. */
     override fun dependsOn(spec: String) =
-        if (spec.startsWith(Plan.FROM_WALLPAPER)) setOf(PartId.WALLPAPER) else emptySet()
+        if (spec.startsWith(Plan.FROM_WALLPAPER) || Plan.isSeedlessWallpaper(spec)) setOf(PartId.WALLPAPER)
+        else emptySet()
 
     override fun satisfies(current: String, spec: String) =
         runCatching { same(current, resolve(spec)) }.getOrDefault(false)
@@ -342,8 +344,14 @@ class ColourPart(private val context: Context) : Part {
         Log.i(TAG, "colour trace: the palette is now ${Palette.describe(context, seeds, contrast)}")
     }
 
+    /**
+     * The value to write for [spec], with the wallpaper's seed written out when the spec follows the wallpaper: a
+     * `from-wallpaper:` spec, or a seedless value that Undo or a rollback puts back (ANAL-533: SystemUI colours a
+     * seedless one from wallpaper colours that lag while it defers the new wallpaper's).
+     */
     private fun resolve(spec: String, waitMs: Long = 0): String {
-        if (!spec.startsWith(Plan.FROM_WALLPAPER)) return spec
+        val seedless = Plan.isSeedlessWallpaper(spec)
+        if (!spec.startsWith(Plan.FROM_WALLPAPER) && !seedless) return spec
         // WallpaperManagerService computes a new wallpaper's colours after the set returns: wait for them.
         val deadline = android.os.SystemClock.uptimeMillis() + waitMs
         var seed = wallpaperSeed()
@@ -351,6 +359,8 @@ class ColourPart(private val context: Context) : Part {
             Thread.sleep(20)
             seed = wallpaperSeed()
         }
+        // A seedless value whose wallpaper has no colours yet is put back as it was.
+        if (seedless) return seed?.let { Plan.withWallpaperSeed(spec, it) } ?: spec
         return Plan.colourSpec(seed ?: error("the wallpaper has no colours yet"), Plan.styleOfSpec(spec),
             fromWallpaper = true)
     }

@@ -169,6 +169,33 @@ object Plan {
         return !sameColour(canonicalColour(setting), canonicalColour(written))
     }
 
+    /**
+     * Whether a colour value follows the home wallpaper without naming a seed: the home wallpaper as source, or none,
+     * and no seed. SystemUI's rewrite after a wallpaper change leaves the setting so, and Undo or a rollback can put it
+     * back. SystemUI then colours it from the wallpaper colours it last took, which lag while it defers a new
+     * wallpaper's (ANAL-533).
+     */
+    fun isSeedlessWallpaper(value: String): Boolean {
+        if (value.startsWith(FROM_WALLPAPER)) return false
+        val m = runCatching { Json.obj(canonicalColour(value)) }.getOrNull() ?: return false
+        return (m[KEY_SOURCE] ?: SOURCE_HOME) == SOURCE_HOME && !m.containsKey(KEY_PALETTE) && !m.containsKey(KEY_ACCENT)
+    }
+
+    /**
+     * A seedless wallpaper colour ([isSeedlessWallpaper]) with [seed], the wallpaper's own as WallpaperManager reports it
+     * now, written out: SystemUI recolours from an explicit seed at once, even while it defers the wallpaper's colours
+     * (§3.1), and a colour write always has the seed explicit (§4.1). The style and every other key stay; it still
+     * reads as the same look ([sameColour]) and, in Tonal spot, as the default ([isDefaultColour]).
+     */
+    fun withWallpaperSeed(value: String, seed: Int): String {
+        val m = LinkedHashMap<String, Any?>(Json.obj(canonicalColour(value)))
+        val hex = String.format("%06X", seed and 0xFFFFFF)
+        m[KEY_SOURCE] = SOURCE_HOME
+        m[KEY_PALETTE] = hex
+        m[KEY_ACCENT] = hex
+        return canonicalColour(Json.write(m))
+    }
+
     /** The seed a colour spec names, or null. */
     fun seedOfSpec(spec: String): Int? =
         (runCatching { Json.obj(spec) }.getOrNull()?.get(KEY_PALETTE) as? String)
