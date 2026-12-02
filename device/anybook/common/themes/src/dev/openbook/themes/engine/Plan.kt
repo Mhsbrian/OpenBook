@@ -153,6 +153,22 @@ object Plan {
         return seeds.all { it.equals(hex, ignoreCase = true) }
     }
 
+    /**
+     * Whether [setting] is SystemUI's own rewrite after a wallpaper change in place of [written], a colour value Themes
+     * just wrote (ANAL-533). SystemUI handles the change on its main thread (ThemeOverlayController.handleWallpaperColors):
+     * it reads the setting, and when the seed it read isn't one of the new wallpaper's, writes back what it read with
+     * the seed keys removed, the home wallpaper as source and `color_both` set. When it read before Themes's write and
+     * wrote after it, its value replaces Themes's. A value with a seed, a preset, the lock screen's colours, one without
+     * `color_both`, or one that reads as [written] isn't that rewrite.
+     */
+    fun isWallpaperRewrite(setting: String?, written: String): Boolean {
+        if (setting.isNullOrBlank()) return false
+        val m = runCatching { Json.obj(setting) }.getOrNull() ?: return false
+        if (!m.containsKey(KEY_BOTH) || m[KEY_SOURCE] != SOURCE_HOME) return false
+        if (m.containsKey(KEY_PALETTE) || m.containsKey(KEY_ACCENT)) return false
+        return !sameColour(canonicalColour(setting), canonicalColour(written))
+    }
+
     /** The seed a colour spec names, or null. */
     fun seedOfSpec(spec: String): Int? =
         (runCatching { Json.obj(spec) }.getOrNull()?.get(KEY_PALETTE) as? String)

@@ -29,6 +29,7 @@ import dev.openbook.themes.engine.Part
 import dev.openbook.themes.engine.PartId
 import dev.openbook.themes.engine.Plan
 import dev.openbook.themes.engine.PlanEnv
+import dev.openbook.themes.engine.WriteAgain
 import dev.openbook.themes.model.Json
 import java.io.File
 import java.io.FileInputStream
@@ -239,7 +240,8 @@ class ContrastPart(private val context: Context) : Part {
  * Value: the theme setting, canonical (Plan.canonicalColour). A `from-wallpaper:<style>` spec is resolved at write
  * time with the seed WallpaperManager reports for the wallpaper now set. Readback: the setting, and the framework's
  * colours resolved in Themes's own context matching the palette computed for that seed, style, contrast and both
- * light and dark, as SystemUI checks its own work (ThemeOverlayController.colorSchemeIsApplied).
+ * light and dark, as SystemUI checks its own work (ThemeOverlayController.colorSchemeIsApplied). When SystemUI's
+ * handling of a wallpaper change overtakes the write, the value is written again (engine/WriteAgain.kt, ANAL-533).
  */
 class ColourPart(private val context: Context) : Part {
     override val id = PartId.COLOUR
@@ -256,16 +258,20 @@ class ColourPart(private val context: Context) : Part {
             })
     }
 
-    private fun setting(): String? = Settings.Secure.getString(context.contentResolver, SETTING)
-
     /**
-     * The setting as the provider holds it now, past this process's settings cache, so the trace's reads (on their own
-     * thread) leave the cache the engine reads through untouched.
+     * The setting as the provider holds it now, past this process's settings cache (ANAL-533). SettingsProvider reads a
+     * value and its generation under two separate holds of its lock, so a read that straddles a write can leave the old
+     * value cached as current until the setting next changes, and the readback would never see Themes's write. The
+     * cached read is only the fallback when the call fails.
      */
-    private fun providerSetting(): String? = runCatching {
+    private fun setting(): String? =
+        runCatching { providerRead() }.getOrElse { Settings.Secure.getString(context.contentResolver, SETTING) }
+
+    private fun providerSetting(): String? = runCatching { providerRead() }.getOrNull()
+
+    private fun providerRead(): String? =
         context.contentResolver.call(Settings.Secure.CONTENT_URI, Settings.CALL_METHOD_GET_SECURE, SETTING, null)
             ?.getString(Settings.NameValueTable.VALUE)
-    }.getOrNull()
 
     override fun read() = Plan.canonicalColour(setting())
 
@@ -277,8 +283,20 @@ class ColourPart(private val context: Context) : Part {
     override fun satisfies(current: String, spec: String) =
         runCatching { same(current, resolve(spec)) }.getOrDefault(false)
 
+    /** The rule for writing the value last written again while its readback waits (ANAL-533). */
+    private var again: WriteAgain? = null
+
     override fun write(spec: String): String {
         val value = resolve(spec, waitMs = 4_000)
+        val over = put(value)
+        again = WriteAgain(value, android.os.SystemClock.uptimeMillis())
+        traceSeeds = listOfNotNull(Plan.seedOfSpec(value), Plan.seedOfSpec(Plan.canonicalColour(over)))
+        tracePalette = null
+        return value
+    }
+
+    /** Writes [value] with a new timestamp; returns the setting it replaced. */
+    private fun put(value: String): String? {
         val m = LinkedHashMap(Json.obj(value).mapValues { it.value })
         // A new timestamp makes the write a change even when the colours are the same, as Wallpaper & style does.
         m[Plan.KEY_TIMESTAMP] = System.currentTimeMillis()
@@ -287,14 +305,23 @@ class ColourPart(private val context: Context) : Part {
         Log.i(TAG, "colour trace: writing $text over $over")
         if (!Settings.Secure.putString(context.contentResolver, SETTING, text)) error("refused")
         Log.i(TAG, "colour trace: written")
-        traceSeeds = listOfNotNull(Plan.seedOfSpec(value), Plan.seedOfSpec(Plan.canonicalColour(over)))
-        tracePalette = null
-        return value
+        return over
     }
 
     override fun applied(value: String): Boolean {
         tracePalette()
-        if (!same(read(), value)) return false
+        val now = setting()
+        if (same(Plan.canonicalColour(now), value) && paletteIs(value)) return true
+        // SystemUI's handling of the wallpaper change overtook the write: its rewrite replaced the value, or it left
+        // another palette. A new write makes it evaluate the setting again (WriteAgain); the readback rule is unchanged.
+        again?.takeIf { it.written == value }?.due(android.os.SystemClock.uptimeMillis(), now)?.let { why ->
+            Log.i(TAG, "colour: writing again ($why, ${again?.count} of ${WriteAgain.MAX}); the setting is $now")
+            runCatching { put(value) }.onFailure { Log.w(TAG, "colour: writing again failed", it) }
+        }
+        return false
+    }
+
+    private fun paletteIs(value: String): Boolean {
         val seed = Plan.seedOfSpec(value) ?: wallpaperSeed() ?: return true
         val style = styleInt(Plan.styleOfSpec(value).platformName)
         val contrast = context.getSystemService(UiModeManager::class.java)?.contrast?.toDouble() ?: 0.0

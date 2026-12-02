@@ -19,6 +19,7 @@ import dev.openbook.themes.engine.PreviewSync
 import dev.openbook.themes.engine.Record
 import dev.openbook.themes.engine.RecordStore
 import dev.openbook.themes.engine.Recovered
+import dev.openbook.themes.engine.WriteAgain
 import dev.openbook.themes.model.BuiltIns
 import dev.openbook.themes.model.ColourStyle
 import dev.openbook.themes.model.IconStyle
@@ -229,6 +230,8 @@ private fun plan() {
     check("plan unset colour isn't vibrant", !Plan.sameColour("{}",
         Plan.colourSpec(0xFF4B5BA8.toInt(), ColourStyle.VIBRANT, fromWallpaper = true)))
     defaultColour()
+    wallpaperRewrite()
+    writeAgain()
     check("plan fields", Plan.fields("a=1;b=x=y") == mapOf("a" to "1", "b" to "x=y"))
 }
 
@@ -265,6 +268,67 @@ private fun defaultColour() {
         "\"android.theme.customization.font\":\"com.example.font\"}"))
     // canonicalColour reads a broken setting as unset, as the check before ANAL-532 did.
     check("default colour: broken reads as unset", default("not json"))
+}
+
+private const val SRC = "\"android.theme.customization.color_source\""
+private const val STY = "\"android.theme.customization.theme_style\""
+private const val PAL = "\"android.theme.customization.system_palette\""
+private const val ACC = "\"android.theme.customization.accent_color\""
+private const val BOTH = "\"android.theme.customization.color_both\""
+private val FOLIO_COLOUR = Plan.colourSpec(0xFF7580EA.toInt(), ColourStyle.TONAL_SPOT, fromWallpaper = true)
+
+/** The failed Undo after Strata (ANAL-532's QEMU run): Strata's setting written back by SystemUI without its seed. */
+private const val STRATA_REWRITTEN =
+    "{$SRC:\"home_wallpaper\",$STY:\"SPRITZ\",\"_applied_timestamp\":1796180863326,$BOTH:\"1\"}"
+
+/** ANAL-533: SystemUI's rewrite after a wallpaper change, in place of what Themes just wrote, and nothing else. */
+private fun wallpaperRewrite() {
+    check("rewrite: Strata's style replaced Folio's", Plan.isWallpaperRewrite(STRATA_REWRITTEN, FOLIO_COLOUR))
+    check("rewrite: over a preset", Plan.isWallpaperRewrite(STRATA_REWRITTEN,
+        Plan.colourSpec(0xFF7580EA.toInt(), ColourStyle.SPRITZ, fromWallpaper = false)))
+    check("rewrite: over an unset setting put back by Undo", Plan.isWallpaperRewrite(STRATA_REWRITTEN, "{}"))
+    check("rewrite: the same style reads as Themes's, so isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$STY:\"TONAL_SPOT\",$BOTH:\"1\",\"_applied_timestamp\":5}", FOLIO_COLOUR))
+    check("rewrite: of an unset setting, over an unset one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$BOTH:\"1\",\"_applied_timestamp\":5}", "{}"))
+    check("rewrite: what Themes wrote isn't one", !Plan.isWallpaperRewrite(
+        "{$ACC:\"7580EA\",$SRC:\"home_wallpaper\",$PAL:\"7580EA\",$STY:\"TONAL_SPOT\",\"_applied_timestamp\":5}",
+        FOLIO_COLOUR))
+    check("rewrite: a value with a seed (Wallpaper & style) isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$PAL:\"4B5BA8\",$ACC:\"4B5BA8\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: an accent alone is a seed", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$ACC:\"4B5BA8\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: without color_both isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$STY:\"SPRITZ\",\"_applied_timestamp\":5}", FOLIO_COLOUR))
+    check("rewrite: a preset isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"preset\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: the lock screen's colours aren't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"lock_wallpaper\",$STY:\"SPRITZ\",$BOTH:\"0\"}", FOLIO_COLOUR))
+    check("rewrite: unset or broken isn't one", !Plan.isWallpaperRewrite(null, FOLIO_COLOUR) &&
+        !Plan.isWallpaperRewrite("", FOLIO_COLOUR) && !Plan.isWallpaperRewrite("not json", FOLIO_COLOUR))
+}
+
+/** ANAL-533: when the colour part writes again while its readback misses. */
+private fun writeAgain() {
+    val ours = "{$ACC:\"7580EA\",$SRC:\"home_wallpaper\",$PAL:\"7580EA\",$STY:\"TONAL_SPOT\",\"_applied_timestamp\":7}"
+    var w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: replaced by SystemUI's rewrite, at once", w.due(1025, STRATA_REWRITTEN) == WriteAgain.Why.REPLACED)
+    check("again: then the palette, a second after the second write", w.due(1050, ours) == null &&
+        w.due(2024, ours) == null && w.due(2025, ours) == WriteAgain.Why.PALETTE)
+    check("again: at most twice", w.count == 2 && w.due(9000, ours) == null && w.due(9000, STRATA_REWRITTEN) == null)
+    w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: in place, the palette not yet, waits", w.due(1500, ours) == null && w.due(1999, ours) == null)
+    check("again: in place, another palette after a second", w.due(2000, ours) == WriteAgain.Why.PALETTE)
+    w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: SystemUI's rewrite in the same style is in place, so waits", w.due(1025,
+        "{$SRC:\"home_wallpaper\",$STY:\"TONAL_SPOT\",$BOTH:\"1\"}") == null)
+    val elsewhere = "{$SRC:\"home_wallpaper\",$PAL:\"4B5BA8\",$ACC:\"4B5BA8\",$STY:\"VIBRANT\",$BOTH:\"1\"}"
+    check("again: a colour set elsewhere is left", w.due(1025, elsewhere) == null && w.due(9000, elsewhere) == null &&
+        w.due(9000, "{$SRC:\"preset\",$PAL:\"112233\",$STY:\"SPRITZ\"}") == null && w.count == 0)
+    w = WriteAgain("{}", since = 0)
+    check("again: an unset setting Undo put back, replaced", w.due(25, STRATA_REWRITTEN) == WriteAgain.Why.REPLACED)
+    check("again: an unset setting in place as SystemUI writes it",
+        w.due(1025, "{$SRC:\"home_wallpaper\",$BOTH:\"1\",\"_applied_timestamp\":5}") == WriteAgain.Why.PALETTE)
 }
 
 private fun applyAndUndo() {
