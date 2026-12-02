@@ -1,34 +1,30 @@
 # Status
 
-As of 2026-12-01. This page changes at release time (`CONTRIBUTING.md`). Day-to-day progress, test results and
+As of 2026-12-02. This page changes at release time (`CONTRIBUTING.md`). Day-to-day progress, test results and
 decisions are on the issues. The history of this page is in Git.
 
 ## Latest release
 
-**OpenBook 0.1.0-preview.3** (published 2026-11-06): a `userdebug` developer preview for the ASUS ROG Zephyrus G14
+**OpenBook 0.1.0-preview.4** (published 2026-12-02): a `userdebug` developer preview for the ASUS ROG Zephyrus G14
 (2025, GA403WR), signed with AOSP's test keys. It is a public pre-release on GitHub with its image, signed checksums
-and complete GPL/LGPL source, and on [openbook.page](https://openbook.page).
+and complete GPL/LGPL source, and on [openbook.page](https://openbook.page) with its torrent.
 
-- **New in it:** apps on the RTX through OpenBook NVK, with an on/off switch and a GPU choice for each app, and
-  OpenBook Launcher.
-- **Checked on its image in VMs:** the live stick (40/40), install to disk (13/13), and update with rollback (33/33).
-- **On the G14:** a smoke test passed on a build whose NVK, Mesa and kernel are byte-identical to preview.3's. The
-  complete preview.3 image hasn't booted on the G14.
+- **New in it** ([`CHANGELOG.md`](../CHANGELOG.md)):
+  - the theme engine's first stage: OpenBook Themes (pick, edit, apply and undo a whole look), icon packs, and Style,
+    Shape and Names in Wallpaper & style;
+  - Quire setup, the wizard that installs and signs in agents;
+  - Digitalis's translation cache (off by default), lower translator overhead and the WebAssembly fix;
+  - OpenBook NVK 26.2.5-openbook.4.
+- **Checked on its image in VMs:**
+  - the live stick (40/40) and install to disk (13/13);
+  - updating from preview.3 with rollback (33/33), with an update package that carries the image's own partitions;
+  - Themes and an icon pack on that updated system.
+- **Not tested on the G14:** adb on the laptop hasn't been reachable since 2026-11-09. The owner approved this exception
+  for this release only. Its kernel and modules, Radeon driver and NVIDIA firmware are byte-identical to preview.3's,
+  which a build with the same parts showed on the G14.
 
-### The next release: 0.1.0-preview.4 (candidate)
-
-**0.1.0-preview.4 is a candidate, not a release yet.** It is being built and tested from `main`, and is published
-only after its release tests and the owner's approval. It carries what `main` has gained since preview.3
-([`CHANGELOG.md`](../CHANGELOG.md)):
-
-- the theme engine's first stage: OpenBook Themes (pick, edit, apply and undo a whole look), icon packs, and Style,
-  Shape and Names in Wallpaper & style;
-- Quire setup, the wizard that installs and signs in agents;
-- Digitalis's translation cache (off by default), lower translator overhead and the WebAssembly fix;
-- OpenBook NVK 26.2.5-openbook.4.
-
-Themes and icon packs were checked in VMs only. adb on the G14 hasn't been reachable since 2026-11-09. Publishing
-preview.4 without a smoke test on the G14 would be an exception the owner approves explicitly, for this release only.
+**The release before it:** 0.1.0-preview.3 (published 2026-11-06), which brought apps on the RTX through OpenBook NVK and
+OpenBook Launcher.
 
 ## On the G14 today
 
@@ -62,6 +58,7 @@ and `docs/COMPAT-MATRIX.md` the ARM app matrix.
 - On the Radeon, one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU hang resets
   the whole GPU and restarts the UI.
 - No release includes OpenBook's Linux environment image yet, so Quire's agents need it installed from a build host.
+- After an update from preview.3, Themes says your desk isn't one of your themes until a theme is applied (seen in a VM).
 - Previews are `userdebug` builds with test keys. Release keys and a `user` build come with the public beta (M2).
 
 ## Milestones

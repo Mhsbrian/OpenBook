@@ -7,7 +7,7 @@
 
 <br>
 
-[![Latest release: 0.1.0-preview.3](https://img.shields.io/badge/release-0.1.0--preview.3-8A5CF0?style=flat-square)](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3) [![Developer preview](https://img.shields.io/badge/status-developer_preview-F2A93B?style=flat-square)](#where-it-stands) [![Android 17 desktop](https://img.shields.io/badge/Android_17-desktop-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/aosp-desktop.md) [![Kernel: GKI 6.18](https://img.shields.io/badge/kernel-GKI_6.18-4355B9?style=flat-square&logo=linux&logoColor=white)](docs/kernel.md) [![Radeon: Mesa RADV](https://img.shields.io/badge/Radeon-Mesa_RADV-ED1C24?style=flat-square&logo=amd&logoColor=white)](docs/graphics-amd.md) [![NVIDIA: open driver and NVK](https://img.shields.io/badge/NVIDIA-open_driver_·_NVK-76B900?style=flat-square&logo=nvidia&logoColor=white)](docs/nvk-openbook.md) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1B1B21?style=flat-square)](LICENSE)
+[![Latest release: 0.1.0-preview.4](https://img.shields.io/badge/release-0.1.0--preview.4-8A5CF0?style=flat-square)](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.4) [![Developer preview](https://img.shields.io/badge/status-developer_preview-F2A93B?style=flat-square)](#where-it-stands) [![Android 17 desktop](https://img.shields.io/badge/Android_17-desktop-3DDC84?style=flat-square&logo=android&logoColor=white)](docs/aosp-desktop.md) [![Kernel: GKI 6.18](https://img.shields.io/badge/kernel-GKI_6.18-4355B9?style=flat-square&logo=linux&logoColor=white)](docs/kernel.md) [![Radeon: Mesa RADV](https://img.shields.io/badge/Radeon-Mesa_RADV-ED1C24?style=flat-square&logo=amd&logoColor=white)](docs/graphics-amd.md) [![NVIDIA: open driver and NVK](https://img.shields.io/badge/NVIDIA-open_driver_·_NVK-76B900?style=flat-square&logo=nvidia&logoColor=white)](docs/nvk-openbook.md) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1B1B21?style=flat-square)](LICENSE)
 
 **[Where it stands](#where-it-stands)** · **[Features](#features)** · **[Hardware](#hardware)** · **[Quire](#quire)** · **[Install](#install)** · **[Build](#build-it)** · **[Docs](#documentation)**
 
@@ -27,10 +27,12 @@ apps or images inside. The first target is the ASUS ROG Zephyrus G14 (2025), wit
 > **OpenBook is a developer preview.** Releases are `userdebug` builds signed with AOSP's public test keys. Install
 > one only on a laptop that holds nothing you need.
 
-**Latest release: [0.1.0-preview.3](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3)** (2026-11-06),
-for the G14. Its image passed the release tests in virtual machines: the live stick (40/40 checks), installing to a
-disk (13/13), and updating with rollback (33/33). On the G14 itself, a build with the same graphics driver, Mesa and
-kernel passed a smoke test. [Install it →](#install)
+**Latest release: [0.1.0-preview.4](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.4)** (2026-12-02),
+for the G14, with the theme engine's first stage. Its image passed the release tests in virtual machines: the live
+stick (40/40 checks), installing to a disk (13/13), updating from preview.3 with rollback (33/33), and a smoke test of
+Themes and an icon pack. It had no test on the G14 itself, an exception the owner approved for this release: its
+kernel, Radeon driver and NVIDIA firmware are byte-identical to preview.3's, which a build with the same parts showed
+on the G14. [Install it →](#install)
 
 - **Shown on the G14:** the Android desktop with SELinux enforcing. OpenBook Launcher's taskbar, All Apps, menus and
   Overview. Apps on the NVIDIA GPU through OpenBook NVK, with the GPU powered off when idle. ARM64 apps running
@@ -44,9 +46,7 @@ kernel passed a smoke test. [Install it →](#install)
   agents on a published image, which needs OpenBook's Linux image (not released yet).
 
 The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Nothing merged
-after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14). **Next:**
-0.1.0-preview.4 is being prepared. It is a candidate, not a release yet, and will carry the work marked *on `main`*
-below, the theme engine's first stage among it.
+after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/desktop-dark.jpg">
@@ -62,8 +62,9 @@ after the other, with OpenBook's Folio wallpaper in each.</sub>
 
 Each feature carries its state and where it was shown to work.
 
-- **Released:** in the published releases since 0.1.0-preview.2. *(preview.3)* marks what first shipped in preview.3.
-- **On `main`:** merged since preview.3, in no release yet.
+- **Released:** in the published releases since 0.1.0-preview.2. *(preview.3)* and *(preview.4)* mark what first shipped
+  in those releases.
+- **On `main`:** merged since preview.4, in no release yet.
 - **In progress** and **Planned:** not built, or not finished. Nothing here is described as working until it is.
 - **Shown on:** the G14, a VM, or not yet. A VM result is not a hardware result.
 
@@ -77,7 +78,7 @@ Each feature carries its state and where it was shown to work.
 | **OpenBook Launcher**, a fork of AOSP's Launcher3: a glass taskbar with each app's state, All Apps as a centred glass panel, one glass menu, and Overview for desks | Released *(preview.3)* | G14 (each part opens and draws); details in a VM |
 | Click a taskbar icon to minimize, middle-click for a new window, Meta+1 to Meta+9, drag a pin off to remove it, type on the desktop to search | Released *(preview.3)* | VM |
 | New apps stay off the desktop (a setting turns this back on) | Released *(preview.3)* | VM |
-| A four-finger swipe moves between desks; the two-finger swipe up for All Apps follows the fingers | On `main` | G14, as a test build |
+| A four-finger swipe moves between desks; the two-finger swipe up for All Apps follows the fingers | Released *(preview.4)* | G14, as a test build |
 
 ### Look and sound
 
@@ -89,9 +90,9 @@ Each feature carries its state and where it was shown to work.
 | OpenBook's wallpapers (Folio, Bloom, Strata and Tide, each light and dark) and boot animation | Released | G14 |
 | OpenBook's ringtone, notification, alarm and UI sounds, and quiet-by-default touch sounds | Released | G14 (set as defaults); VM |
 | OpenBook's pointer: 20 shapes that keep Android's colour and size settings | Released | VM |
-| Wallpaper & style › Icons: Style (Default or Minimal), Shape and Names, as on Googlebook, on every launcher surface | On `main` | VM |
-| **OpenBook Themes:** pick, edit and apply a whole look (wallpaper, light or dark, colour, contrast, app icons, pointer, sounds) from four built-in themes, with a live launcher preview and Undo. An apply cut short is finished or rolled back at the next start ([design](docs/themes-design.md)) | On `main` | VM: `userdebug` and `user` builds |
-| Icon packs you install, and any one app's icon, on the taskbar, All Apps, the desktop, Overview and Alt-Tab. OpenBook ships no packs | On `main` | VM |
+| Wallpaper & style › Icons: Style (Default or Minimal), Shape and Names, as on Googlebook, on every launcher surface | Released *(preview.4)* | VM |
+| **OpenBook Themes:** pick, edit and apply a whole look (wallpaper, light or dark, colour, contrast, app icons, pointer, sounds) from four built-in themes, with a live launcher preview and Undo. An apply cut short is finished or rolled back at the next start ([design](docs/themes-design.md)) | Released *(preview.4)* | VM: `userdebug` and `user` builds |
+| Icon packs you install, and any one app's icon, on the taskbar, All Apps, the desktop, Overview and Alt-Tab. OpenBook ships no packs | Released *(preview.4)* | VM |
 | Themed icons outside the launcher, font pairings, theme files, day-and-night themes and a theme from any picture ([design](docs/theme-engine.md)) | Planned | not yet |
 
 ### Setup
@@ -112,7 +113,7 @@ Each feature carries its state and where it was shown to work.
 | The RTX stays off through sleep | Released | G14, on the sibling image only |
 | **Apps on the RTX:** OpenBook NVK, a Vulkan driver on NVIDIA's open driver, with OpenGL ES through ANGLE | Released *(preview.3)* | G14: glmark2 `build` at 2,562 fps and a Vulkan n-body demo at 351.6 fps |
 | "NVIDIA GPU for apps" on or off, and a GPU choice for each app, in OpenBook Graphics | Released *(preview.3)* | G14, on a build before preview.3 |
-| NVK fixes: no more 630 ms frees under contention, safer test teardown | On `main` | G14, as a test copy |
+| NVK fixes: no more 630 ms frees under contention, safer test teardown | Released *(preview.4)* | G14, as a test copy |
 | The RTX stays stable under heavy multi-context Vulkan stress | In progress | fails on the G14 |
 | Apps on the RTX start as fast as on the Radeon (today about 2.6 s against 0.16 s, while the GPU wakes) | Planned | not yet |
 | Switching between the Eco and Hybrid graphics modes. The switcher ships with firmware writes off | In progress | VM, against a simulated firmware |
@@ -127,13 +128,13 @@ hang resets the whole GPU and restarts the UI.
 |---|---|---|
 | ARM64 Android apps run through **Digitalis**, an open translator built from source | Released | G14: six apps on preview.3's build. VM: 14 of 16 ARM-only test apps (2026-10-17) |
 | Speed on the G14: about 0.37× native on CoreMark; Lichess starts 3.4× slower; a GPU-bound game runs at 0.95× | Released *(preview.3)* | G14 |
-| ARM64 Chromium runs without stalling other apps' launches. It is slow, and WebAssembly crashes it | Released | G14 |
-| WebAssembly in translated browsers | On `main` | VM |
-| Lower translator overhead: faster byte shuffles, cheaper JIT memory mapping, fewer wasted optimizer runs | On `main` | G14, as test builds. App start-up didn't get faster |
-| A per-app translation cache that keeps translated code between launches. Off by default | On `main` | VM only. No gain measured on a device |
+| ARM64 Chromium runs without stalling other apps' launches. It is slow. On the G14, before preview.4, WebAssembly crashed it (the fix is in the next row) | Released | G14 |
+| WebAssembly in translated browsers | Released *(preview.4)* | VM |
+| Lower translator overhead: faster byte shuffles, cheaper JIT memory mapping, fewer wasted optimizer runs | Released *(preview.4)* | G14, as test builds. App start-up didn't get faster |
+| A per-app translation cache that keeps translated code between launches. Off by default | Released *(preview.4)* | VM only. No gain measured on a device |
 | 32-bit ARM (armeabi-v7a) apps | Not supported: Digitalis translates arm64 only | — |
 
-Developer tools on `main`: a host script that finds installed apps with an x86_64 build available on F-Droid, an
+Developer tools in this repository (not in the image): a host script that finds installed apps with an x86_64 build available on F-Droid, an
 updater that keeps Chromium on its x86_64 snapshot builds, and app-performance tooling over adb
 ([`docs/native-apps.md`](docs/native-apps.md), [`docs/app-performance.md`](docs/app-performance.md)).
 
@@ -158,8 +159,8 @@ Quire is OpenBook's agent layer: the AI coding agents you already use, built int
 | The agent uses an app on a separate display that the note mirrors live, with Pause, Take over and Stop | Released | G14, on a test build |
 | It asks before anything destructive, and every changed setting has an Undo | Released | VM |
 | Private by default: nothing goes to an agent until you connect one, and secure windows stay dark | Released | VM; the consent dialog on the G14 |
-| Setup wizard: readies the Linux environment, installs the agents you pick (opencode's free model needs no account), signs them in and tries one | On `main` | VM. On the G14 it couldn't reach the Linux environment, which ran Google's image |
-| The wizard spots a Linux environment without Quire's helper and shows the fix; it explains a pasted sign-in code that did nothing | On `main` | VM |
+| Setup wizard: readies the Linux environment, installs the agents you pick (opencode's free model needs no account), signs them in and tries one | Released *(preview.4)* | VM. On the G14 it couldn't reach the Linux environment, which ran Google's image |
+| The wizard spots a Linux environment without Quire's helper and shows the fix; it explains a pasted sign-in code that did nothing | Released *(preview.4)* | VM |
 | Voice: hold to talk, with on-device speech to text | Planned | not yet |
 | Use your agents from a second computer ([design](docs/quire-pairing.md)) | Planned | not yet |
 
@@ -174,19 +175,19 @@ Quire is OpenBook's agent layer: the AI coding agents you already use, built int
 |---|---|---|
 | Android's Linux environment: the Terminal app's Debian VM, on AVF over plain KVM. Off by default, in Developer options; it needs virtualization (SVM) on in the firmware | Released | G14 |
 | OpenBook's own Linux image with `quired`, so Quire's agents work out of the box | Planned | VM; on the G14 from a build host |
-| `quired` updates itself inside the Linux environment and keeps its files | On `main` | VM |
+| `quired` updates itself inside the Linux environment and keeps its files | Released *(preview.4)* | VM |
 
 ### Install and updates
 
 | Feature | State | Shown on |
 |---|---|---|
-| A live session from a USB stick that leaves the laptop untouched | Released | VM: preview.3's stick, 40/40 checks. G14: development sticks |
+| A live session from a USB stick that leaves the laptop untouched | Released | VM: preview.4's stick, 40/40 checks. G14: development sticks |
 | An install wizard that won't erase a disk until you type its name, and refuses to start on a low battery | Released | G14, from a development stick; VM |
 | Install on a whole disk | Released | G14 (2026-10-18) |
 | Install alongside Windows. The public beta's stick will offer only a whole-disk install and the live session | Released | VM |
 | Survives a power cut at any of six points during the install, and adds its own firmware boot entry | Released | VM |
 | A/B updates into the spare slot that keep apps, settings and files | Released | G14: four updates, pushed over Wi-Fi from a build host |
-| A slot that fails to boot three times rolls back by itself, and an interrupted update resumes | Released | VM: preview.3, 33/33 checks |
+| A slot that fails to boot three times rolls back by itself, and an interrupted update resumes | Released | VM: preview.4 updated from preview.3, 33/33 checks |
 | adb asks before it lets a computer in | Released | VM |
 
 Updates are pushed from a build host over adb today ([`docs/adb-debug.md`](docs/adb-debug.md)). There is no update
@@ -283,7 +284,7 @@ design: [`docs/quire-design.md`](docs/quire-design.md). Setup: [`docs/quire-setu
 > stick's loader isn't signed for it yet.
 
 1. Download the image, `SHA256SUMS` and `SHA256SUMS.sig` from the
-   [latest release](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.3), or through
+   [latest release](https://github.com/Mhsbrian/OpenBook/releases/tag/v0.1.0-preview.4), or through
    [openbook.page](https://openbook.page).
 2. Check them against OpenBook's release key (`keys/allowed_signers` in this repository):
    ```bash
