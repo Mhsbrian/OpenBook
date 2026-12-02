@@ -5,7 +5,10 @@ launcher and SystemUI crashed during theme applies, and the step's own log clear
 - the reader, on a made-up crash buffer: two Java crashes whose lines interleave, a crash in the system process and a
   native one;
 - the step's verdict, on a device that isn't one: a crash before the step doesn't count, one during it names its
-  operation, and one after the last operation's reading counts too."""
+  operation, and one after the last operation's reading counts too;
+- the run's own verdict, which the `denials` step gives (ANAL-491): any process that crashed while the steps ran
+  fails it, SystemUI and the system process included, also when a reboot has emptied the buffer since, and a crash
+  that stays in the buffer is counted once."""
 import contextlib
 import importlib.util
 import io
@@ -101,6 +104,55 @@ VERDICTS = [
      f"after the last operation {LAUNCHER}", 1),
 ]
 
+SYSTEMUI_CRASH = """01-02 03:08:00.000   951   951 E AndroidRuntime: FATAL EXCEPTION: main
+01-02 03:08:00.000   951   951 E AndroidRuntime: Process: com.android.systemui, PID: 951
+01-02 03:08:00.000   951   951 E AndroidRuntime: java.lang.IllegalStateException: made up
+"""
+SYSTEMUI = "com.android.systemui (main): java.lang.IllegalStateException"
+
+
+class BufferOnly:
+    """A device that is only its crash buffer: `text` is what `logcat -b crash` would print now."""
+    serial = "none"
+    text = ""
+
+    def crash_buffer(self):
+        return "--------- beginning of crash\n" + self.text
+
+
+def run_verdict(readings, reboots=()):
+    """The run's crash check after `readings`, a list of (step, what the crash buffer holds when the step ends). A
+    step in `reboots` ends with a reboot: the device calls its hook first, as Device.reboot does, and the buffer is
+    empty afterwards. Returns the check's line and the crashes it listed."""
+    with tempfile.TemporaryDirectory() as d:
+        dev = BufferOnly()
+        run = vmcheck.Run(dev, Path(d))
+        with contextlib.redirect_stdout(io.StringIO()):
+            for step, text in readings:
+                run.step, dev.text = step, text
+                if step in reboots:
+                    dev.before_reboot()
+                    dev.text = ""
+                run.collect_crashes()  # main() does this after every step
+            run.step = "denials"
+            listed = run.crash_check()
+        return run.lines[-1], listed
+
+
+# name, readings, steps that reboot, verdict, what the line has to say, how many crashes it lists
+RUNS = [
+    ("no crash", [("builtins", ""), ("undo", "")], (), "PASS", "", 0),
+    # The gap: the step looked for Themes and the launcher by name, and SystemUI wasn't either.
+    ("a SystemUI crash", [("builtins", SYSTEMUI_CRASH), ("undo", SYSTEMUI_CRASH)], (), "FAIL",
+     f"1: in builtins: {SYSTEMUI}", 1),
+    ("a crash in the system process and a native one", [("builtins", ""), ("users", BUFFER)], (), "FAIL",
+     "in users: system_server (android.ui): java.lang.NullPointerException; in users: example.app (native): SIGSEGV", 4),
+    ("a crash before a reboot, gone from the buffer since", [("persist", ONE_CRASH), ("elsewhere", "")], ("persist",),
+     "FAIL", f"1: in persist: {LAUNCHER}", 1),
+    ("a crash that stays in the buffer", [("builtins", ONE_CRASH), ("undo", ONE_CRASH), ("users", ONE_CRASH)], (),
+     "FAIL", f"1: in builtins: {LAUNCHER}", 1),
+]
+
 checks = []
 got = [(c["process"], c["thread"], c["exception"], c["cause"]) for c in vmcheck.parse_crashes(BUFFER)]
 for i, want in enumerate(EXPECTED):
@@ -113,6 +165,14 @@ for name, crashed, verdict, detail, saved in VERDICTS:
     ok = line.startswith(verdict + " ") and detail in line and in_buffer == saved
     checks.append((f"the repeat step with {name}", ok, f"{line!r}, {in_buffer} crash(es) saved; expected {verdict} "
                    f"with {detail!r} and {saved} saved"))
+# The SystemUI case is the gap only if the check it replaces would have passed it.
+checks.append(("the SystemUI crash names neither Themes nor the launcher",
+               vmcheck.PKG not in SYSTEMUI_CRASH and "com.android.launcher3" not in SYSTEMUI_CRASH, SYSTEMUI_CRASH))
+for name, readings, reboots, verdict, detail, count in RUNS:
+    line, listed = run_verdict(readings, reboots)
+    ok = line.startswith(verdict + " denials: no process crashed during the run") and detail in line and len(listed) == count
+    checks.append((f"the run with {name}", ok, f"{line!r}, {len(listed)} listed; expected {verdict} with {detail!r} "
+                   f"and {count} listed"))
 failed = [c for c in checks if not c[1]]
 for name, _, detail in failed:
     print(f"FAIL {name}: {detail}")
