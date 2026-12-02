@@ -578,13 +578,20 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
   - *a lost update:* SystemUI reads the setting before Themes's write and writes its rewrite (seed dropped, the old
     style kept) 0 to 8 ms after it, replacing Themes's value;
   - *a mixed palette:* Themes's value is in place, but SystemUI applies Themes's seed with the style it read from its own
-    rewrite, which then stays.
+    rewrite, which then stays;
+  - *deferred colours:* SystemUI defers a new wallpaper's colours until the screen turns off when the wallpaper was set
+    from the background, and also when its own wallpaper-changed broadcast loses a race with the colours callback. A
+    colour with no seed, as Undo or a rollback can put back, is then coloured from the old wallpaper's.
 
-  Either way the colour never read back within 5 s, and the apply or Undo rolled back. Both end when SystemUI evaluates
-  the setting again, which a new write makes it do. So while the readback misses, the colour part writes its value
-  again: at once when SystemUI's rewrite replaced it (`Plan.isWallpaperRewrite`), or when its value is in place and the
-  palette is still another one a second after the last write (`engine/WriteAgain.kt`). At most twice per write; a
-  value set elsewhere is left alone.
+  Each way the colour never read back within 5 s, and the apply or Undo rolled back. The first two end when SystemUI
+  evaluates the setting again, which a new write makes it do. So while the readback misses, the colour part writes its
+  value again: at once when SystemUI's rewrite replaced it (`Plan.isWallpaperRewrite`), or when its value is in place
+  and the palette is still another one a second after the last write (`engine/WriteAgain.kt`). At most twice per
+  write; a value set elsewhere is left alone. A new write doesn't help the third, so a colour that follows the
+  wallpaper without a seed is written with the seed of the wallpaper now set (`Plan.withWallpaperSeed`), as every
+  colour write is (§4.1), and is written again whenever the wallpaper is. SystemUI recolours from an explicit seed at
+  once even while it defers (§3.1). SystemUI deferred in 82 of the operations below; every write with a seed completed,
+  and the one without failed.
 - **The colour part reads the setting from the provider, not the process's settings cache** (ANAL-533).
   SettingsProvider reads a value and its generation under two separate holds of its lock, so a read on another thread
   that straddles a write can leave the old value cached as current until the setting next changes (C: a trace observer
@@ -623,7 +630,8 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
 |---|---|
 | Each built-in theme applied from a fresh `/data`, every part read back | pass; 253 to 671 ms warm, about 1.8 s on a cold first start; the plan 4 to 9 ms |
 | Undo after each built-in theme, part by part | pass |
-| Apply and Undo of each built-in, 25 rounds, `main`'s colour part and the fix side by side in QEMU, three times (ANAL-533) | `main`'s: 6 colour timeouts in 809 (2 in 232 and 4 in 283 on a loaded host, none in 294 on a quiet one). The fix: none in 567; the colour was written again 7 times for SystemUI's handling (4 lost updates, 3 mixed palettes) and each of those completed, in 1.2 to 2.05 s |
+| Apply and Undo of each built-in, 25 rounds, `main`'s colour part and the fix side by side in QEMU, three times (ANAL-533) | `main`'s: 6 colour timeouts in 807 operations that started (2 and 4 on a loaded host, none on a quiet one; 6 more that the first trace caused aren't counted). The fix: none in 573; the colour was written again 7 times for SystemUI's handling (4 lost updates, 3 mixed palettes) and each of those completed, in 0.9 to 2.05 s |
+| Undo of a seedless Vibrant colour with Themes in the background (a debug pause before the wallpaper part), five tries each (ANAL-533) | before the seed was written out: SystemUI deferred in all 5 and all 5 failed; after: all 5 completed, the 3 that SystemUI deferred with the colour read back 115 to 118 ms after the wallpaper |
 | A part made to fail after wallpaper, colour and overlay had applied | rolled back, read back part by part |
 | Killed in the middle of an apply, started again; rebooted in the middle of an apply | the whole previous look; the boot receiver recovered at `BOOT_COMPLETED` |
 | Killed inside the launcher part (after its shape) and inside the pointer part (after its fill, then the size changed in Settings) | the written fields put back, the size set in Settings kept |
