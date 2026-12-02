@@ -908,8 +908,8 @@ class Run:
         `colour trace` lines and SystemUI's wallpaper lines) goes to OUT/repeat/trace.txt, one record per operation to
         ops.jsonl, and a colour timeout adds the setting's last writer from `dumpsys settings`.
 
-        ANAL-534: every apply and Undo also changes the overlays on `android` two or three times within a fraction of
-        a second, and each change swaps the resources of every process. A process that builds views on a second thread
+        ANAL-534: every apply and Undo also changes the overlays on `android` several times within a fraction of a
+        second, and each change swaps the resources of every process. A process that builds views on a second thread
         meanwhile could crash (the launcher, SystemUI); a launcher that dies fails the launcher part. Each operation's
         record lists the processes that crashed since the one before it, read from the crash buffer, which is also
         saved to OUT/repeat/crash.txt."""

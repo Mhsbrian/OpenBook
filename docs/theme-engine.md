@@ -73,6 +73,8 @@ One fabricated overlay on `android` carried a square `config_icon_mask` and AOSP
 | Launcher with a shape picked | the pick wins on the taskbar whatever the system mask is; clearing the pick follows the mask again | n/a |
 
 - Switching the overlay off brought the circle and Google Sans back, live. The crash buffer stayed empty (C).
+- **Overlay changes that follow each other within a fraction of a second did crash the launcher and SystemUI,** as
+  every apply makes them, until ANAL-534's framework patch (§13). One change at a time, as measured here, did not.
 - **The static overlay does not have to change** (C). It stays the default.
 - **Killing SystemUI closes every open window:** all freeform tasks were removed when it died (C). Nothing in the theme engine restarts SystemUI or the launcher.
 - **Rows already in the shade** when the mask changes were not observed.
@@ -175,6 +177,9 @@ Apply runs from Themes's own screen.
 - **Colour is written again when SystemUI's handling of the wallpaper change overtakes it** (ANAL-533, §13): at once when
   SystemUI's rewrite replaced Themes's value, or when the value is in place and the palette is still another one a second
   after the last write; at most twice. The 5 s don't change.
+- **The launcher part fails when the launcher's process dies during it** (ANAL-534, §13). The provider call then
+  changes no row (`shape refused`, `style refused`), or the launcher takes the choice and dies before it has saved it,
+  and it never reads back.
 - **A failed part rolls back** the parts already applied, in reverse order, from the journal's snapshot, each read back the same way. The journal closes when the look is the snapshot again.
 - **If a rollback step fails too,** the journal stays open and Themes says which part could not be restored. It shows the look as it is, as an unsaved look, and does not retry on its own.
 - **Themes never restarts SystemUI or the launcher** (§3.2).
@@ -596,6 +601,36 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
   SettingsProvider reads a value and its generation under two separate holds of its lock, so a read on another thread
   that straddles a write can leave the old value cached as current until the setting next changes (C: a trace observer
   reading on its own thread caused exactly that; the shipped engine reads on one thread).
+- **An apply could crash the launcher or SystemUI, and a launcher that died failed the launcher part** (ANAL-534).
+  - *What an apply does to every process.* It changes the overlays on `android` several times in a row: SystemUI's
+    three colour overlays, once or more, then Themes's own. Each change gives every process new resources: the
+    launcher took one to four such updates per apply or Undo, two most often, a median of 0.1 s apart (C: its log over
+    298 operations). A fabricated overlay that is registered again moves to the end of the overlay list, so Themes's
+    overlay, which holds the font family names, moves by three places each time (C: `cmd overlay list` during a run).
+  - *The platform's swap has a gap.* `Resources.setImpl` publishes the new `AssetManager` and then rebases the
+    themes, one after another, and `Resources.newTheme` registers a theme after it has read the implementation. A
+    thread that styles a view in between gets a `TypedArray` that the theme filled from the old `AssetManager` and
+    that reads its strings from the new one (`TypedArray.obtain`). An asset cookie is an index into one
+    `AssetManager`'s APKs, so the same cookie names another overlay's string pool in the other (read: the pinned
+    source; AOSP `main` is the same as of 2026-12-02).
+  - *Who has a second thread.* The launcher's taskbar has a UI thread of its own. A window applies a configuration
+    change, and the pending asset paths with it, on its own thread (read: `ActivityThread`'s `ConfigChangedCallback`,
+    `ResourcesManager.applyConfigurationToResources`), so either of the launcher's two UI threads can swap the
+    resources while the other builds views: it died eight times on its main thread and once on the taskbar's.
+    SystemUI inflates layouts on background threads and died once. Each time it was `IndexOutOfBoundsException` in
+    `StringBlock.nativeGetString` under `TypedArray.getFont`: the font family of a `TextView` being built (C: QEMU,
+    the whole log streamed to the host).
+  - *What Themes saw.* A launcher that dies during its part answers the provider call with no row, or loses the
+    choice with its process. Themes rolled back each time. The launcher's provider returns one row for every shape
+    write, and Themes's part was right to fail.
+  - *The fix is in the platform:* a themed `TypedArray` reads its strings from the theme's `AssetManager`, the one
+    that filled it (`aosp/patches/frameworks/base/0012`). Outside a swap the two are the same object.
+  - *Not covered, and not seen:* a `TypedArray`'s file-based values (drawables, colour lists) still load through the
+    `Resources`' current implementation. That matters only for an overlay APK with files that is listed after the
+    fabricated overlays, when their number changes. The launcher's static overlay is one, with one layout, which is
+    loaded by its id.
+- **The repeat check reads the crash buffer after every operation** (ANAL-534). Its `logcat -c` emptied that buffer
+  too, so a crash check that ran after it found nothing: ANAL-533's "no crash" was such a check.
 - **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
   Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
   back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's
@@ -631,6 +666,7 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
 | Each built-in theme applied from a fresh `/data`, every part read back | pass; 253 to 671 ms warm, about 1.8 s on a cold first start; the plan 4 to 9 ms |
 | Undo after each built-in theme, part by part | pass |
 | Apply and Undo of each built-in, 25 rounds, `main`'s colour part and the fix side by side in QEMU, three times (ANAL-533) | `main`'s: 6 colour timeouts in 807 operations that started (2 and 4 on a loaded host, none on a quiet one; 6 more that the first trace caused aren't counted). The fix: none in 573; the colour was written again 7 times for SystemUI's handling (4 lost updates, 3 mixed palettes) and each of those completed, in 0.9 to 2.05 s |
+| Apply and Undo of each built-in, 25 rounds a VM, in QEMU on 0.1.0-preview.4's framework and on the patched one, with the same Themes, launcher and SystemUI files (ANAL-534) | preview.4's: 10 crashes in 1,188 operations that started (the launcher 9, SystemUI 1); 4 operations failed at the launcher part and 3 didn't start, each next to a launcher crash. Patched: no crash in 900, and every operation started and completed. One of the unpatched VMs ran beside the three patched ones and had 2 of the crashes |
 | Undo of a seedless Vibrant colour with Themes in the background (a debug pause before the wallpaper part), five tries each (ANAL-533) | before the seed was written out: SystemUI deferred in all 5 and all 5 failed; after: all 5 completed, the 3 that SystemUI deferred with the colour read back 115 to 118 ms after the wallpaper |
 | A part made to fail after wallpaper, colour and overlay had applied | rolled back, read back part by part |
 | Killed in the middle of an apply, started again; rebooted in the middle of an apply | the whole previous look; the boot receiver recovered at `BOOT_COMPLETED` |
