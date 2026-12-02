@@ -128,7 +128,7 @@ hang resets the whole GPU and restarts the UI.
 |---|---|---|
 | ARM64 Android apps run through **Digitalis**, an open translator built from source | Released | G14: six apps on preview.3's build. VM: 14 of 16 ARM-only test apps (2026-10-17) |
 | Speed on the G14: about 0.37× native on CoreMark; Lichess starts 3.4× slower; a GPU-bound game runs at 0.95× | Released *(preview.3)* | G14 |
-| ARM64 Chromium runs without stalling other apps' launches. It is slow, and WebAssembly crashes it | Released | G14 |
+| ARM64 Chromium runs without stalling other apps' launches. It is slow. On the G14, before preview.4, WebAssembly crashed it (the fix is in the next row) | Released | G14 |
 | WebAssembly in translated browsers | Released *(preview.4)* | VM |
 | Lower translator overhead: faster byte shuffles, cheaper JIT memory mapping, fewer wasted optimizer runs | Released *(preview.4)* | G14, as test builds. App start-up didn't get faster |
 | A per-app translation cache that keeps translated code between launches. Off by default | Released *(preview.4)* | VM only. No gain measured on a device |
