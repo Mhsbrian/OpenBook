@@ -29,6 +29,7 @@ import dev.openbook.themes.engine.Part
 import dev.openbook.themes.engine.PartId
 import dev.openbook.themes.engine.Plan
 import dev.openbook.themes.engine.PlanEnv
+import dev.openbook.themes.engine.WriteAgain
 import dev.openbook.themes.model.Json
 import java.io.File
 import java.io.FileInputStream
@@ -110,7 +111,10 @@ class WallpaperPart(private val context: Context, private val wallpapers: Wallpa
         // wallpaper's, so wait for the platform's own colours-changed callback for the home screen.
         val arrived = java.util.concurrent.CountDownLatch(1)
         val listener = WallpaperManager.OnColorsChangedListener { _, which ->
-            if (which and WallpaperManager.FLAG_SYSTEM != 0) arrived.countDown()
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+                Log.i(TAG, "colour trace: the new wallpaper's colours arrived (which=$which)")
+                arrived.countDown()
+            }
         }
         wm.addOnColorsChangedListener(listener, callbacks)
         try {
@@ -236,41 +240,118 @@ class ContrastPart(private val context: Context) : Part {
  * Value: the theme setting, canonical (Plan.canonicalColour). A `from-wallpaper:<style>` spec is resolved at write
  * time with the seed WallpaperManager reports for the wallpaper now set. Readback: the setting, and the framework's
  * colours resolved in Themes's own context matching the palette computed for that seed, style, contrast and both
- * light and dark, as SystemUI checks its own work (ThemeOverlayController.colorSchemeIsApplied).
+ * light and dark, as SystemUI checks its own work (ThemeOverlayController.colorSchemeIsApplied). When SystemUI's
+ * handling of a wallpaper change overtakes the write, the value is written again (engine/WriteAgain.kt, ANAL-533).
  */
 class ColourPart(private val context: Context) : Part {
     override val id = PartId.COLOUR
 
-    override fun read() =
-        Plan.canonicalColour(Settings.Secure.getString(context.contentResolver, SETTING))
+    init {
+        // Every change to the setting, whoever makes it, so a colour that doesn't read back can be traced to the
+        // write that replaced Themes's (ANAL-533: SystemUI's own rewrite after a wallpaper change).
+        val thread = android.os.HandlerThread("themes-colour-trace").apply { start() }
+        context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(SETTING), false,
+            object : android.database.ContentObserver(android.os.Handler(thread.looper)) {
+                override fun onChange(selfChange: Boolean) {
+                    Log.i(TAG, "colour trace: the setting is now ${providerSetting()}")
+                }
+            })
+    }
+
+    /**
+     * The setting as the provider holds it now, past this process's settings cache (ANAL-533). SettingsProvider reads a
+     * value and its generation under two separate holds of its lock, so a read that straddles a write can leave the old
+     * value cached as current until the setting next changes, and the readback would never see Themes's write. The
+     * cached read is only the fallback when the call fails.
+     */
+    private fun setting(): String? =
+        runCatching { providerRead() }.getOrElse { Settings.Secure.getString(context.contentResolver, SETTING) }
+
+    private fun providerSetting(): String? = runCatching { providerRead() }.getOrNull()
+
+    private fun providerRead(): String? =
+        context.contentResolver.call(Settings.Secure.CONTENT_URI, Settings.CALL_METHOD_GET_SECURE, SETTING, null)
+            ?.getString(Settings.NameValueTable.VALUE)
+
+    override fun read() = Plan.canonicalColour(setting())
 
     override fun same(a: String, b: String) = Plan.sameColour(a, b)
 
+    /** A colour that follows the wallpaper, with or without a seed, is written again whenever the wallpaper is. */
     override fun dependsOn(spec: String) =
-        if (spec.startsWith(Plan.FROM_WALLPAPER)) setOf(PartId.WALLPAPER) else emptySet()
+        if (spec.startsWith(Plan.FROM_WALLPAPER) || Plan.isSeedlessWallpaper(spec)) setOf(PartId.WALLPAPER)
+        else emptySet()
 
     override fun satisfies(current: String, spec: String) =
         runCatching { same(current, resolve(spec)) }.getOrDefault(false)
 
+    /** The rule for writing the value last written again while its readback waits (ANAL-533). */
+    private var again: WriteAgain? = null
+
     override fun write(spec: String): String {
         val value = resolve(spec, waitMs = 4_000)
-        val m = LinkedHashMap(Json.obj(value).mapValues { it.value })
-        // A new timestamp makes the write a change even when the colours are the same, as Wallpaper & style does.
-        m[Plan.KEY_TIMESTAMP] = System.currentTimeMillis()
-        if (!Settings.Secure.putString(context.contentResolver, SETTING, Json.write(m))) error("refused")
+        val over = put(value)
+        again = WriteAgain(value, android.os.SystemClock.uptimeMillis())
+        traceSeeds = listOfNotNull(Plan.seedOfSpec(value), Plan.seedOfSpec(Plan.canonicalColour(over)))
+        tracePalette = null
         return value
     }
 
+    /** Writes [value] with a new timestamp; returns the setting it replaced. */
+    private fun put(value: String): String? {
+        val m = LinkedHashMap(Json.obj(value).mapValues { it.value })
+        // A new timestamp makes the write a change even when the colours are the same, as Wallpaper & style does.
+        m[Plan.KEY_TIMESTAMP] = System.currentTimeMillis()
+        val text = Json.write(m)
+        val over = providerSetting()
+        Log.i(TAG, "colour trace: writing $text over $over")
+        if (!Settings.Secure.putString(context.contentResolver, SETTING, text)) error("refused")
+        Log.i(TAG, "colour trace: written")
+        return over
+    }
+
     override fun applied(value: String): Boolean {
-        if (!same(read(), value)) return false
+        tracePalette()
+        val now = setting()
+        if (same(Plan.canonicalColour(now), value) && paletteIs(value)) return true
+        // SystemUI's handling of the wallpaper change overtook the write: its rewrite replaced the value, or it left
+        // another palette. A new write makes it evaluate the setting again (WriteAgain); the readback rule is unchanged.
+        again?.takeIf { it.written == value }?.due(android.os.SystemClock.uptimeMillis(), now)?.let { why ->
+            Log.i(TAG, "colour: writing again ($why, ${again?.count} of ${WriteAgain.MAX}); the setting is $now")
+            runCatching { put(value) }.onFailure { Log.w(TAG, "colour: writing again failed", it) }
+        }
+        return false
+    }
+
+    private fun paletteIs(value: String): Boolean {
         val seed = Plan.seedOfSpec(value) ?: wallpaperSeed() ?: return true
         val style = styleInt(Plan.styleOfSpec(value).platformName)
         val contrast = context.getSystemService(UiModeManager::class.java)?.contrast?.toDouble() ?: 0.0
         return Palette.applied(context, seed, style, contrast)
     }
 
+    // The palette Themes's own resources show, logged each time it changes while a readback waits, as the seed and
+    // style it was made from: SystemUI's DEBUG logging is compiled out, so this is how its applies are traced (ANAL-533).
+    private var traceSeeds: List<Int> = emptyList()
+    private var tracePalette: List<Int>? = null
+
+    private fun tracePalette() {
+        val now = Palette.tones(context)
+        if (now == tracePalette) return
+        tracePalette = now
+        val seeds = (traceSeeds + listOfNotNull(wallpaperSeed())).distinct()
+        val contrast = context.getSystemService(UiModeManager::class.java)?.contrast?.toDouble() ?: 0.0
+        Log.i(TAG, "colour trace: the palette is now ${Palette.describe(context, seeds, contrast)}")
+    }
+
+    /**
+     * The value to write for [spec], with the wallpaper's seed written out when the spec follows the wallpaper: a
+     * `from-wallpaper:` spec, or a seedless value that Undo or a rollback puts back (ANAL-533: SystemUI colours a
+     * seedless one from wallpaper colours that lag while it defers the new wallpaper's).
+     */
     private fun resolve(spec: String, waitMs: Long = 0): String {
-        if (!spec.startsWith(Plan.FROM_WALLPAPER)) return spec
+        val seedless = Plan.isSeedlessWallpaper(spec)
+        if (!spec.startsWith(Plan.FROM_WALLPAPER) && !seedless) return spec
         // WallpaperManagerService computes a new wallpaper's colours after the set returns: wait for them.
         val deadline = android.os.SystemClock.uptimeMillis() + waitMs
         var seed = wallpaperSeed()
@@ -278,6 +359,8 @@ class ColourPart(private val context: Context) : Part {
             Thread.sleep(20)
             seed = wallpaperSeed()
         }
+        // A seedless value whose wallpaper has no colours yet is put back as it was.
+        if (seedless) return seed?.let { Plan.withWallpaperSeed(spec, it) } ?: spec
         return Plan.colourSpec(seed ?: error("the wallpaper has no colours yet"), Plan.styleOfSpec(spec),
             fromWallpaper = true)
     }
@@ -298,6 +381,26 @@ private fun wallpaperSeed(context: Context): Int? =
         ?.let { ColorScheme.getSeedColors(it).firstOrNull() }
 
 object Palette {
+    /** The five tones the readback compares first, as Themes's resources show them now. */
+    fun tones(context: Context): List<Int> = listOf(android.R.color.system_accent1_500,
+        android.R.color.system_accent2_500, android.R.color.system_accent3_500, android.R.color.system_neutral1_500,
+        android.R.color.system_neutral2_500).map { context.resources.getColor(it, null) }
+
+    /** Trace only: which of [seeds] and which style the palette now shown was made from, or its first tone. */
+    fun describe(context: Context, seeds: List<Int>, contrast: Double): String {
+        val now = tones(context)
+        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        for (seed in seeds) for (style in dev.openbook.themes.model.ColourStyle.entries) {
+            val s = ColorScheme(seed, night, ColourPart.styleInt(style.platformName), contrast)
+            if (listOf(s.accent1.s500, s.accent2.s500, s.accent3.s500, s.neutral1.s500, s.neutral2.s500) == now) {
+                return "seed=%06X style=%s".format(seed and 0xFFFFFF, style.platformName)
+            }
+        }
+        return "unknown (accent1_500=%06X; seeds tried %s)".format(now[0] and 0xFFFFFF,
+            seeds.joinToString(",") { "%06X".format(it and 0xFFFFFF) })
+    }
+
     /** SystemUI's own check of its work, with Themes's context: the five palettes and three roles. */
     fun applied(context: Context, seed: Int, style: Int, contrast: Double): Boolean {
         val res = context.resources

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenBook Themes's VM checks (ANAL-488, docs/theme-engine.md): drive Themes over adb and read every part back.
 
-usage: themes-vm-check.py SERIAL OUT [--only STEP,...] [--user N]
+usage: themes-vm-check.py SERIAL OUT [--only STEP,...] [--user N] [--rounds N]
 
 Themes is driven the way a person drives it, from the keyboard: an intent names a theme (`theme_id`, as Wallpaper &
 style's chip does), the editor opens with Apply focused, Enter applies; after an apply the bar's Undo has focus, Enter
@@ -17,6 +17,9 @@ with Themes's permission). Writes OUT/<step>/*.txt and *.png and OUT/summary.txt
 Steps: baseline, builtins, undo, rollback, kill, reboot, persist, elsewhere, undo-ends, preview, palettes, recording,
 cards, users, denials. `palettes` writes OUT/palettes/device-palettes.json and scores it with themes-contrast.py
 --device; `users` creates, uses and removes a second user; `cards` clears Themes's data (pm clear) between rounds.
+Not in the default list: `repeat`, which applies and undoes each built-in theme for --rounds rounds and counts colour
+timeouts, and `deferred`, which undoes a seedless colour with SystemUI deferring the wallpaper's colours, --rounds
+times (ANAL-533).
 """
 import argparse
 import json
@@ -189,9 +192,10 @@ def parts(result):
 
 
 class Run:
-    def __init__(self, dev, out):
+    def __init__(self, dev, out, rounds=5):
         self.dev = dev
         self.out = out
+        self.rounds = rounds
         self.lines = []
         self.failed = 0
 
@@ -814,6 +818,162 @@ class Run:
         time.sleep(5)
         subprocess.run(["adb", "connect", self.dev.serial], capture_output=True, timeout=60)
 
+    def colour_log(self):
+        """The colour trace since the last call (Themes's `colour` lines, its results, SystemUI's ThemeOverlayController
+        lines); clears the log."""
+        lc = subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-d", "-v", "threadtime", "-s", "ThemesParts:I",
+                             "Themes:I", "ThemeOverlayController:*"], capture_output=True, text=True,
+                            timeout=60).stdout
+        subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-c"], timeout=30)
+        return [l for l in lc.splitlines() if "colour" in l or "RESULT apply" in l or "RESULT undo" in l or
+                "ThemeOverlayController" in l]
+
+    def deferred(self):
+        """ANAL-533: Undo puts back a colour that follows the wallpaper without a seed while SystemUI defers the restored
+        wallpaper's colours. SystemUI defers a wallpaper set by an app not in the foreground and, when its broadcast loses
+        a race with the colours callback, sometimes one set in the foreground (r2-before #199). Here Themes goes to the
+        background during a debug-only pause before the wallpaper part, so SystemUI defers every time. The colour must
+        read back within 5 s, with the restored wallpaper's seed written out in the style put back. --rounds tries."""
+        d = self.step_dir("deferred")
+        if not self.dev.debuggable():
+            self.note("deferred: skipped, it needs the debug-only pause (user build)")
+            return
+        u = f"--user {self.dev.user}"
+        seedless = '{"android.theme.customization.color_source":"home_wallpaper",' \
+                   '"android.theme.customization.theme_style":"VIBRANT"}'
+        tries, trace = [], []
+        for i in range(1, self.rounds + 1):
+            self.dev.apply("bloom")  # so Tide's apply, and its Undo, change the wallpaper
+            # The colour as SystemUI's rewrite after a wallpaper change leaves it: the wallpaper's, Vibrant, no seed.
+            self.dev.sh(f"settings {u} put secure theme_customization_overlay_packages '{seedless}'")
+            time.sleep(2)
+            a = self.dev.apply("tide")
+            self.colour_log()
+            rec = {"try": i, "apply": (a or "")[:160]}
+            if not a or not a.startswith("apply OK"):
+                rec["skipped"] = "the apply before the Undo didn't complete"
+                tries.append(rec)
+                continue
+            self.dev.sh("setprop debug.openbook.themes.pause_before wallpaper; setprop debug.openbook.themes.pause_ms 3000")
+            time.sleep(1)  # the bar's Undo takes focus when it arrives
+            self.dev.sh("input keyevent KEYCODE_ENTER")
+            time.sleep(1)
+            self.dev.sh("input keyevent KEYCODE_HOME")  # Themes is in the background when the pause ends
+            r = self.dev.wait_result("undo ", 30)
+            self.dev.sh("setprop debug.openbook.themes.pause_before ''; setprop debug.openbook.themes.pause_ms 0")
+            lines = self.colour_log()
+            setting = self.dev.sh(f"settings {u} get secure theme_customization_overlay_packages")
+            pals = [l.split("the palette is now ", 1)[1] for l in lines if "the palette is now" in l]
+            rec.update({
+                "undo": (r or "")[:240],
+                "ok": bool(r) and r.startswith("undo OK"),
+                "background": any("Wallpaper changed from background app" in l for l in lines),
+                "deferred": any("processing deferred until screen off" in l for l in lines),
+                "written": [l.split("writing ", 1)[1].split(" over ")[0] for l in lines if "colour trace: writing " in l],
+                "setting": setting,
+                "palette": pals[-1] if pals else "",
+                "seed_explicit": "system_palette" in setting and '"VIBRANT"' in setting,
+                "colour_ms": int(m.group(1)) if r and (m := re.search(r"colour@(\d+)", r)) else None,
+            })
+            tries.append(rec)
+            trace.append(f"== try {i}: {(r or 'no RESULT undo')[:160]}")
+            trace.extend(lines)
+            self.dev.home()
+        self.save(d, "tries.jsonl", "".join(json.dumps(t) + "\n" for t in tries))
+        self.save(d, "trace.txt", "\n".join(trace) + "\n")
+        ran = [t for t in tries if "skipped" not in t]
+        hit = [t for t in ran if t["deferred"]]
+        self.note(f"deferred: {len(ran)} Undos of a seedless Vibrant colour from the background; SystemUI deferred the "
+                  f"restored wallpaper's colours in {len(hit)}; colour read back at "
+                  f"{[t['colour_ms'] for t in hit]} ms")
+        self.check("deferred: SystemUI deferred the restored wallpaper's colours in at least one try", bool(hit),
+                   f"{len(hit)} of {len(ran)}; a try it didn't defer in doesn't exercise the case")
+        bad = [t for t in hit if not t["ok"]]
+        self.check("deferred: each Undo SystemUI deferred for completed, its colour read back within 5 s",
+                   bool(hit) and not bad, "; ".join(f"try {t['try']}: {t['undo'][:120]}" for t in bad))
+        done = [t for t in hit if t["ok"]]
+        self.check("deferred: each of those put the colour back with the restored wallpaper's seed written out, "
+                   "in Vibrant", bool(done) and all(t["seed_explicit"] for t in done),
+                   "; ".join(f"try {t['try']}: {t['setting'][:120]}" for t in done if not t["seed_explicit"]))
+
+    def repeat(self):
+        """ANAL-533: apply each built-in theme and Undo it, round after round, and count colour timeouts. Every apply and
+        Undo changes the wallpaper, and SystemUI rewrites the theme setting after a wallpaper change on its own thread;
+        when its rewrite lands after Themes's colour write it replaces it. Each operation's colour trace (Themes's
+        `colour trace` lines and SystemUI's wallpaper lines) goes to OUT/repeat/trace.txt, one record per operation to
+        ops.jsonl, and a colour timeout adds the setting's last writer from `dumpsys settings`."""
+        d = self.step_dir("repeat")
+        ops, trace = [], []
+        desk = None
+
+        capture = self.colour_log
+
+        def run(kind, theme):
+            nonlocal desk
+            r = self.dev.apply(theme) if kind == "apply" else self.dev.undo()
+            lines = capture()
+            ok = bool(r) and r.startswith(f"{kind} OK")
+            writes = [l.split(" over ", 1)[-1] for l in lines if "colour trace: writing" in l]
+            palettes = [l.split("the palette is now ", 1)[-1] for l in lines if "the palette is now" in l]
+            rec = {"n": len(ops) + 1, "round": rnd, "op": kind, "theme": theme, "ok": ok, "result": (r or "")[:240],
+                   "colour_timeout": bool(r) and "part=colour" in r and "not read back" in r,
+                   # SystemUI's rewrite landed before Themes's write: the order that never failed.
+                   "written_over_rewrite": bool(writes) and is_rewrite(writes[0]),
+                   "written_again": [l.split("writing again (", 1)[1].split(",")[0] for l in lines
+                                     if "colour: writing again (" in l],
+                   "palettes": palettes}
+            if r is None or "NOT-STARTED" in r:
+                # Nothing was applied. A lock screen in front of Themes is the usual reason; say so.
+                rec["not_started"] = True
+                rec["keyguard"] = "isKeyguardShowing=true" in self.dev.sh("dumpsys window | grep -m1 isKeyguardShowing")
+            if rec["colour_timeout"] or rec["written_again"]:
+                rec["cause"] = colour_cause(lines)
+            if rec["colour_timeout"]:
+                rec["last_writer"] = self.dev.sh("dumpsys settings | grep -E "
+                                                 "'name:theme_customization_overlay_packages' || true")
+            ops.append(rec)
+            trace.append(f"== {rec['n']} round {rnd} {kind} {theme}: {(r or 'no RESULT')[:160]}")
+            trace.extend(lines)
+            if ok:
+                back = r.split()[2] if kind == "undo" else theme
+                desk = back if back in BUILTINS else None
+            elif kind == "apply" and not r:
+                self.dev.home()
+            return ok
+
+        for rnd in range(1, self.rounds + 1):
+            for t in BUILTINS:
+                if desk == t or desk is None:
+                    # Applying the theme on the desk writes nothing and leaves no Undo: put another one there first.
+                    run("apply", BUILTINS[(BUILTINS.index(t) + 1) % len(BUILTINS)])
+                if run("apply", t):
+                    run("undo", t)
+                self.dev.home()
+        self.save(d, "ops.jsonl", "".join(json.dumps(o) + "\n" for o in ops))
+        self.save(d, "trace.txt", "\n".join(trace) + "\n")
+        timeouts = [o for o in ops if o["colour_timeout"]]
+        again = [w for o in ops for w in o["written_again"]]
+        before = [o for o in ops if o["written_over_rewrite"]]
+        unstarted = [o for o in ops if o.get("not_started")]
+        failed = [o for o in ops if not o["ok"] and not o.get("not_started")]
+        n = len(ops) - len(unstarted)
+        def causes(rows):
+            out = {}
+            for o in rows:
+                out[o["cause"]] = out.get(o["cause"], 0) + 1
+            return out
+        self.note(f"repeat: {self.rounds} rounds, {n} applies and Undos; colour timeouts {len(timeouts)} "
+                  f"{causes(timeouts)}; SystemUI's rewrite landed before Themes's write in {len(before)}; colour "
+                  f"written again {len(again)} times (REPLACED {again.count('REPLACED')}, PALETTE "
+                  f"{again.count('PALETTE')}) {causes([o for o in ops if o['written_again']])}")
+        self.check(f"repeat: no colour timeout in {n} applies and Undos", not timeouts,
+                   "; ".join(f"#{o['n']} {o['op']} {o['theme']}" for o in timeouts))
+        self.check(f"repeat: every apply and Undo that started completed", not failed,
+                   "; ".join(f"#{o['n']} {o['op']} {o['theme']}: {o['result'][:100]}" for o in failed))
+        self.check(f"repeat: every apply and Undo started", not unstarted,
+                   f"{len(unstarted)} didn't ({sum(o['keyguard'] for o in unstarted)} with the lock screen showing): "
+                   + ", ".join(f"#{o['n']}" for o in unstarted[:20]))
+
     def denials(self):
         d = self.step_dir("denials")
         dm = self.dev.sh("dmesg 2>/dev/null | grep -i 'avc: *denied' || true")
@@ -877,6 +1037,53 @@ def default_colour(setting):
             and m.get("android.theme.customization.theme_style", "TONAL_SPOT") == "TONAL_SPOT")
 
 
+def colour_cause(lines):
+    """What happened to Themes's first colour write in one operation's trace (ANAL-533). Only the first attempt counts:
+    from that write to the next write (Themes writing again, or the rollback's) or the result.
+    lost-update       the setting turned into a SystemUI rewrite that wasn't there before the write: SystemUI read
+                      before Themes's write and wrote after it;
+    stale-read        after its write Themes read back exactly the value the write replaced (a stale settings cache);
+    deferred-colours  a seedless colour written while SystemUI deferred the new wallpaper's colours: the palette keeps
+                      the old wallpaper's seed;
+    mixed-palette     Themes's value in place, and the palette the attempt ended with is its seed in another style."""
+    writes = [i for i, l in enumerate(lines) if "colour trace: writing " in l]
+    if not writes:
+        return "no colour write"
+    first = writes[0]
+    ours, over = lines[first].split("colour trace: writing ", 1)[1].split(" over ", 1)
+    end = next((i for i in range(first + 1, len(lines)) if "colour: writing again" in lines[i] or
+                "colour trace: writing " in lines[i] or "RESULT " in lines[i]), len(lines))
+    window = lines[first + 1:end]
+    for l in window:
+        if "the setting is now" in l:
+            seen = l.split("the setting is now ", 1)[1].strip()
+            if is_rewrite(seen):
+                return "stale-read" if seen == over.strip() else "lost-update"
+    seed = re.search(r'system_palette":"(\w+)"', ours)
+    style = re.search(r'theme_style":"(\w+)"', ours)
+    deferred = any("processing deferred until screen off" in l for l in lines[:end])
+    if deferred and not seed:
+        return "deferred-colours"
+    pals = [l.split("the palette is now ", 1)[1] for l in window if "the palette is now" in l]
+    last = pals[-1] if pals else ""
+    if seed and style and f"seed={seed[1]}" in last and f"style={style[1]}" not in last:
+        return "mixed-palette"
+    return "other"
+
+
+def is_rewrite(setting):
+    """The shape of SystemUI's rewrite of the theme setting after a wallpaper change (Plan.isWallpaperRewrite without
+    the comparison): the home wallpaper as source, no seed, `color_both` set."""
+    try:
+        m = json.loads(setting.strip())
+    except Exception:
+        return False
+    return (isinstance(m, dict) and "android.theme.customization.color_both" in m
+            and m.get("android.theme.customization.color_source") == "home_wallpaper"
+            and "android.theme.customization.system_palette" not in m
+            and "android.theme.customization.accent_color" not in m)
+
+
 def canon(s):
     try:
         m = json.loads(s)
@@ -893,11 +1100,12 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--only", default=",".join(STEPS))
     ap.add_argument("--user", type=int, default=0)
+    ap.add_argument("--rounds", type=int, default=5, help="rounds of the repeat step")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     dev = Device(a.serial, a.user)
-    run = Run(dev, out)
+    run = Run(dev, out, a.rounds)
     build = dev.sh("getprop ro.build.fingerprint")
     run.note(f"build {build}; debuggable={dev.debuggable()}; selinux={dev.sh('getenforce')}; user={a.user}")
     dev.logcat_clear()

@@ -19,6 +19,7 @@ import dev.openbook.themes.engine.PreviewSync
 import dev.openbook.themes.engine.Record
 import dev.openbook.themes.engine.RecordStore
 import dev.openbook.themes.engine.Recovered
+import dev.openbook.themes.engine.WriteAgain
 import dev.openbook.themes.model.BuiltIns
 import dev.openbook.themes.model.ColourStyle
 import dev.openbook.themes.model.IconStyle
@@ -229,6 +230,9 @@ private fun plan() {
     check("plan unset colour isn't vibrant", !Plan.sameColour("{}",
         Plan.colourSpec(0xFF4B5BA8.toInt(), ColourStyle.VIBRANT, fromWallpaper = true)))
     defaultColour()
+    wallpaperRewrite()
+    writeAgain()
+    seedlessWallpaper()
     check("plan fields", Plan.fields("a=1;b=x=y") == mapOf("a" to "1", "b" to "x=y"))
 }
 
@@ -265,6 +269,93 @@ private fun defaultColour() {
         "\"android.theme.customization.font\":\"com.example.font\"}"))
     // canonicalColour reads a broken setting as unset, as the check before ANAL-532 did.
     check("default colour: broken reads as unset", default("not json"))
+}
+
+private const val SRC = "\"android.theme.customization.color_source\""
+private const val STY = "\"android.theme.customization.theme_style\""
+private const val PAL = "\"android.theme.customization.system_palette\""
+private const val ACC = "\"android.theme.customization.accent_color\""
+private const val BOTH = "\"android.theme.customization.color_both\""
+private val FOLIO_COLOUR = Plan.colourSpec(0xFF7580EA.toInt(), ColourStyle.TONAL_SPOT, fromWallpaper = true)
+
+/** The failed Undo after Strata (ANAL-532's QEMU run): Strata's setting written back by SystemUI without its seed. */
+private const val STRATA_REWRITTEN =
+    "{$SRC:\"home_wallpaper\",$STY:\"SPRITZ\",\"_applied_timestamp\":1796180863326,$BOTH:\"1\"}"
+
+/** ANAL-533: SystemUI's rewrite after a wallpaper change, in place of what Themes just wrote, and nothing else. */
+private fun wallpaperRewrite() {
+    check("rewrite: Strata's style replaced Folio's", Plan.isWallpaperRewrite(STRATA_REWRITTEN, FOLIO_COLOUR))
+    check("rewrite: over a preset", Plan.isWallpaperRewrite(STRATA_REWRITTEN,
+        Plan.colourSpec(0xFF7580EA.toInt(), ColourStyle.SPRITZ, fromWallpaper = false)))
+    check("rewrite: over an unset setting put back by Undo", Plan.isWallpaperRewrite(STRATA_REWRITTEN, "{}"))
+    check("rewrite: the same style reads as Themes's, so isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$STY:\"TONAL_SPOT\",$BOTH:\"1\",\"_applied_timestamp\":5}", FOLIO_COLOUR))
+    check("rewrite: of an unset setting, over an unset one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$BOTH:\"1\",\"_applied_timestamp\":5}", "{}"))
+    check("rewrite: what Themes wrote isn't one", !Plan.isWallpaperRewrite(
+        "{$ACC:\"7580EA\",$SRC:\"home_wallpaper\",$PAL:\"7580EA\",$STY:\"TONAL_SPOT\",\"_applied_timestamp\":5}",
+        FOLIO_COLOUR))
+    check("rewrite: a value with a seed (Wallpaper & style) isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$PAL:\"4B5BA8\",$ACC:\"4B5BA8\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: an accent alone is a seed", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$ACC:\"4B5BA8\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: without color_both isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"home_wallpaper\",$STY:\"SPRITZ\",\"_applied_timestamp\":5}", FOLIO_COLOUR))
+    check("rewrite: a preset isn't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"preset\",$STY:\"SPRITZ\",$BOTH:\"1\"}", FOLIO_COLOUR))
+    check("rewrite: the lock screen's colours aren't one", !Plan.isWallpaperRewrite(
+        "{$SRC:\"lock_wallpaper\",$STY:\"SPRITZ\",$BOTH:\"0\"}", FOLIO_COLOUR))
+    check("rewrite: unset or broken isn't one", !Plan.isWallpaperRewrite(null, FOLIO_COLOUR) &&
+        !Plan.isWallpaperRewrite("", FOLIO_COLOUR) && !Plan.isWallpaperRewrite("not json", FOLIO_COLOUR))
+}
+
+/** ANAL-533: when the colour part writes again while its readback misses. */
+private fun writeAgain() {
+    val ours = "{$ACC:\"7580EA\",$SRC:\"home_wallpaper\",$PAL:\"7580EA\",$STY:\"TONAL_SPOT\",\"_applied_timestamp\":7}"
+    var w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: replaced by SystemUI's rewrite, at once", w.due(1025, STRATA_REWRITTEN) == WriteAgain.Why.REPLACED)
+    check("again: then the palette, a second after the second write", w.due(1050, ours) == null &&
+        w.due(2024, ours) == null && w.due(2025, ours) == WriteAgain.Why.PALETTE)
+    check("again: at most twice", w.count == 2 && w.due(9000, ours) == null && w.due(9000, STRATA_REWRITTEN) == null)
+    w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: in place, the palette not yet, waits", w.due(1500, ours) == null && w.due(1999, ours) == null)
+    check("again: in place, another palette after a second", w.due(2000, ours) == WriteAgain.Why.PALETTE)
+    w = WriteAgain(FOLIO_COLOUR, since = 1000)
+    check("again: SystemUI's rewrite in the same style is in place, so waits", w.due(1025,
+        "{$SRC:\"home_wallpaper\",$STY:\"TONAL_SPOT\",$BOTH:\"1\"}") == null)
+    val elsewhere = "{$SRC:\"home_wallpaper\",$PAL:\"4B5BA8\",$ACC:\"4B5BA8\",$STY:\"VIBRANT\",$BOTH:\"1\"}"
+    check("again: a colour set elsewhere is left", w.due(1025, elsewhere) == null && w.due(9000, elsewhere) == null &&
+        w.due(9000, "{$SRC:\"preset\",$PAL:\"112233\",$STY:\"SPRITZ\"}") == null && w.count == 0)
+    w = WriteAgain("{}", since = 0)
+    check("again: an unset setting Undo put back, replaced", w.due(25, STRATA_REWRITTEN) == WriteAgain.Why.REPLACED)
+    check("again: an unset setting in place as SystemUI writes it",
+        w.due(1025, "{$SRC:\"home_wallpaper\",$BOTH:\"1\",\"_applied_timestamp\":5}") == WriteAgain.Why.PALETTE)
+}
+
+/** ANAL-533: a seedless wallpaper colour that Undo puts back is written with the wallpaper's own seed. */
+private fun seedlessWallpaper() {
+    val vibrant = "{$SRC:\"home_wallpaper\",$STY:\"VIBRANT\"}"
+    check("seedless: SystemUI's rewrite, Undo's restore", Plan.isSeedlessWallpaper(vibrant) &&
+        Plan.isSeedlessWallpaper(STRATA_REWRITTEN))
+    check("seedless: unset, and a style alone", Plan.isSeedlessWallpaper("{}") &&
+        Plan.isSeedlessWallpaper("{$STY:\"SPRITZ\"}"))
+    check("seedless: not with a seed, a preset, the lock screen's, or a from-wallpaper spec",
+        !Plan.isSeedlessWallpaper(FOLIO_COLOUR) && !Plan.isSeedlessWallpaper("{$SRC:\"home_wallpaper\",$ACC:\"4B5BA8\"}") &&
+            !Plan.isSeedlessWallpaper("{$SRC:\"preset\",$STY:\"SPRITZ\"}") &&
+            !Plan.isSeedlessWallpaper("{$SRC:\"lock_wallpaper\",$STY:\"SPRITZ\"}") &&
+            !Plan.isSeedlessWallpaper(Plan.wallpaperColourSpec(ColourStyle.VIBRANT)))
+    val seeded = Plan.withWallpaperSeed(vibrant, 0xFFFBC9D3.toInt())
+    check("seedless: written with the wallpaper's seed, the style kept", seeded ==
+        Plan.colourSpec(0xFFFBC9D3.toInt(), ColourStyle.VIBRANT, fromWallpaper = true)) { seeded }
+    check("seedless: the same look as before", Plan.sameColour(Plan.canonicalColour(vibrant), seeded))
+    check("seedless: SystemUI's bookkeeping dropped", !Plan.withWallpaperSeed(STRATA_REWRITTEN, 0x112233)
+        .contains("color_both") && !Plan.withWallpaperSeed(STRATA_REWRITTEN, 0x112233).contains("_applied_timestamp"))
+    val unset = Plan.withWallpaperSeed("{}", 0xFF7580EA.toInt())
+    check("seedless: unset still reads as Folio's and as the default", Plan.sameColour("{}", unset) &&
+        Plan.isDefaultColour(unset) { 0xFF7580EA.toInt() }) { unset }
+    val other = Plan.withWallpaperSeed("{$STY:\"SPRITZ\",\"android.theme.customization.font\":\"com.example.font\"}", 0x112233)
+    check("seedless: other keys stay", other.contains("com.example.font") && other.contains("\"112233\"") &&
+        other.contains("SPRITZ")) { other }
 }
 
 private fun applyAndUndo() {
@@ -337,6 +428,18 @@ private fun undoEnds() {
     c3.apply("dark", BLOOM + (PartId.MODE to "night=1") + (PartId.POINTER to "fill=1;outline=0;scale=1.00"))
     r3[PartId.MODE].value = "night=2"
     check("light theme's undo ends at a mode switch", !c3.undoValid())
+}
+
+private fun pauseBefore() {
+    // Debug builds only: a pause before a part, so a check can send Themes to the background before it (ANAL-533).
+    val r = Rig()
+    val c = r.coordinator()
+    c.pauseBefore = PartId.WALLPAPER
+    c.pauseMs = 3_000
+    r.clock.onSleep = { ms -> if (ms == 3_000L) r.log.add("pause") }
+    val out = c.apply("bloom", BLOOM)
+    check("pause before the wallpaper part, then the write", out is Outcome.Done && r.log.take(2) ==
+        listOf("pause", "wallpaper:builtin:bloom-light")) { "${r.log}" }
 }
 
 private fun dependency() {
@@ -628,7 +731,7 @@ private fun builtIns() {
 }
 
 fun main() {
-    json(); codec(); pointer(); plan(); applyAndUndo(); undoEnds(); dependency(); rollback(); recovery(); renumbered(); insideParts(); previewSync(); records(); builtIns()
+    json(); codec(); pointer(); plan(); applyAndUndo(); undoEnds(); dependency(); pauseBefore(); rollback(); recovery(); renumbered(); insideParts(); previewSync(); records(); builtIns()
     println("themes engine: ${checks - failures}/$checks checks passed")
     if (failures > 0) kotlin.system.exitProcess(1)
 }

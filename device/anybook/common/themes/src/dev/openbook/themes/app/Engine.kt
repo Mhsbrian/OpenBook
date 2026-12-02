@@ -43,6 +43,7 @@ class Engine(val context: Context) {
     private fun debugHooks() {
         coordinator.failAt = null
         coordinator.pauseAfter = null
+        coordinator.pauseBefore = null
         coordinator.pauseMs = 0
         dev.openbook.themes.engine.DebugHooks.dieAfterWrite = null
         dev.openbook.themes.engine.DebugHooks.dieInside = null
@@ -57,10 +58,11 @@ class Engine(val context: Context) {
         }
         coordinator.failAt = PartId.of(SystemProperties.get("debug.openbook.themes.fail_at", ""))
         coordinator.pauseAfter = PartId.of(SystemProperties.get("debug.openbook.themes.pause_after", ""))
+        coordinator.pauseBefore = PartId.of(SystemProperties.get("debug.openbook.themes.pause_before", ""))
         coordinator.pauseMs = SystemProperties.getLong("debug.openbook.themes.pause_ms", 0)
-        if (coordinator.failAt != null || coordinator.pauseAfter != null) {
+        if (coordinator.failAt != null || coordinator.pauseAfter != null || coordinator.pauseBefore != null) {
             Log.w(TAG, "debug hooks: fail_at=${coordinator.failAt} pause_after=${coordinator.pauseAfter} " +
-                "pause_ms=${coordinator.pauseMs}")
+                "pause_before=${coordinator.pauseBefore} pause_ms=${coordinator.pauseMs}")
         }
     }
 
