@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 19:30:00 +0000
+Subject: [PATCH] OPENBOOK: a themed TypedArray reads its strings from the
+ theme's AssetManager
+
+Resources.setImpl publishes the new ResourcesImpl before it rebases the
+Resources' themes, and newTheme registers a theme after it has read the
+implementation. The thread that swaps never sees the difference. A second
+thread that styles a view meanwhile gets a TypedArray whose values the
+theme resolved in the old AssetManager and whose strings TypedArray.obtain
+points at the new one. An asset cookie is an index into one AssetManager's
+APKs, so a string value is then read from another APK's string pool.
+
+Overlay changes reorder those APKs: a fabricated overlay that is registered
+again moves to the end. A theme change (SystemUI's three colour overlays,
+then OpenBook Themes's own, which holds the font family names) moves that
+overlay by three places each time, and TextView reads a family name for
+every view it builds. The launcher, whose taskbar has its own UI thread,
+and SystemUI, which inflates layouts on background threads, then die with
+IndexOutOfBoundsException in StringBlock.nativeGetString under
+TypedArray.getFont: 8 crashes in 890 theme applies and Undos (ANAL-534).
+
+The array now takes the theme's AssetManager, the one that fills it.
+Theme.mLock is held, so the theme is not rebased in between. Outside a swap
+the two are the same object and nothing changes.
+
+Not changed: Resources.obtainAttributes and obtainTypedArray, which read
+the implementation twice in adjacent statements, and a TypedArray's
+file-based values (drawables, colour state lists, fonts), which still load
+through the Resources' current implementation. AOSP main has the same code
+as of 2026-12-02.
+---
+ core/java/android/content/res/ResourcesImpl.java | 6 ++++++
+ core/java/android/content/res/TypedArray.java    | 9 +++++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/core/java/android/content/res/ResourcesImpl.java b/core/java/android/content/res/ResourcesImpl.java
+index 4d78f60..dd900db 100644
+--- a/core/java/android/content/res/ResourcesImpl.java
++++ b/core/java/android/content/res/ResourcesImpl.java
+@@ -1569,6 +1569,11 @@ public class ResourcesImpl {
+                 @StyleRes int defStyleRes) {
+             final int len = attrs.length;
+             final TypedArray array = TypedArray.obtain(wrapper.getResources(), len);
++            // OPENBOOK: obtain() took the Resources' current AssetManager, which is not this
++            // theme's while another thread swaps the implementation: Resources.setImpl publishes
++            // the new one before it rebases the themes, and a theme made during the swap is not
++            // rebased. The array then read a string by this theme's cookie in the other's APKs.
++            array.setAssets(mAssets);
+ 
+             // XXX note that for now we only work with compiled XML files.
+             // To support generic XML files we will need to manually parse
+@@ -1593,6 +1598,7 @@ public class ResourcesImpl {
+             }
+ 
+             final TypedArray array = TypedArray.obtain(wrapper.getResources(), len);
++            array.setAssets(mAssets);  // OPENBOOK: as in obtainStyledAttributes
+             mAssets.resolveAttrs(mTheme, 0, 0, values, attrs, array.mData, array.mIndices);
+             array.mTheme = wrapper;
+             array.mXml = null;
+diff --git a/core/java/android/content/res/TypedArray.java b/core/java/android/content/res/TypedArray.java
+index abf2a8f..3adbb03 100644
+--- a/core/java/android/content/res/TypedArray.java
++++ b/core/java/android/content/res/TypedArray.java
+@@ -66,6 +66,15 @@ public class TypedArray implements AutoCloseable {
+         return attrs;
+     }
+ 
++    /**
++     * OPENBOOK: the AssetManager that fills this array, when it may not be the Resources' current
++     * one. An asset cookie in the array is an index into that AssetManager's APKs, and the strings
++     * are read by cookie (ResourcesImpl.ThemeImpl.obtainStyledAttributes).
++     */
++    void setAssets(AssetManager assets) {
++        mAssets = assets;
++    }
++
+     // STYLE_ prefixed constants are offsets within the typed data array.
+     // Keep this in sync with libs/androidfw/include/androidfw/AttributeResolution.h
+     static final int STYLE_NUM_ENTRIES = 7;

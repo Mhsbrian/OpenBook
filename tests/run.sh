@@ -25,6 +25,8 @@ TESTS=(
   "python3 $R/scripts/ui/themes-contrast.py"
   # OpenBook Themes's model, serializer and apply plan (ANAL-488): needs kotlinc (the runner's, or the AOSP tree's).
   "bash $R/tests/themes/unit-test.sh"
+  # The Themes VM check's reader of the crash buffer (ANAL-534).
+  "python3 $R/tests/themes/vm-check-crashes-test.py"
   "python3 $R/tests/release/identity-scan-test.py"
   "python3 $R/tests/release/source-closure-test.py"
   "python3 $R/tests/release/sources-links-test.py"

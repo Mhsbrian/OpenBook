@@ -18,8 +18,8 @@ Steps: baseline, builtins, undo, rollback, kill, reboot, persist, elsewhere, und
 cards, users, denials. `palettes` writes OUT/palettes/device-palettes.json and scores it with themes-contrast.py
 --device; `users` creates, uses and removes a second user; `cards` clears Themes's data (pm clear) between rounds.
 Not in the default list: `repeat`, which applies and undoes each built-in theme for --rounds rounds and counts colour
-timeouts, and `deferred`, which undoes a seedless colour with SystemUI deferring the wallpaper's colours, --rounds
-times (ANAL-533).
+timeouts (ANAL-533), failed operations and the processes that crashed meanwhile (ANAL-534), and `deferred`, which
+undoes a seedless colour with SystemUI deferring the wallpaper's colours, --rounds times (ANAL-533).
 """
 import argparse
 import json
@@ -62,6 +62,10 @@ class Device:
         out = subprocess.run(["adb", "-s", self.serial, "logcat", "-d", "-s", "Themes:I"], capture_output=True,
                              text=True, timeout=60).stdout
         return [l.split("RESULT ", 1)[1] for l in out.splitlines() if "RESULT " in l]
+
+    def crash_buffer(self):
+        return subprocess.run(["adb", "-s", self.serial, "logcat", "-d", "-b", "crash", "-v", "threadtime"],
+                              capture_output=True, text=True, timeout=60).stdout
 
     def wait_result(self, prefix, timeout=30, after=0):
         end = time.time() + timeout
@@ -820,11 +824,12 @@ class Run:
 
     def colour_log(self):
         """The colour trace since the last call (Themes's `colour` lines, its results, SystemUI's ThemeOverlayController
-        lines); clears the log."""
+        lines); clears the main and system logs. The crash buffer is kept: a plain `logcat -c` empties it too, and a
+        crash check after the step then finds nothing (ANAL-534)."""
         lc = subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-d", "-v", "threadtime", "-s", "ThemesParts:I",
                              "Themes:I", "ThemeOverlayController:*"], capture_output=True, text=True,
                             timeout=60).stdout
-        subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-c"], timeout=30)
+        subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-b", "main,system", "-c"], timeout=30)
         return [l for l in lc.splitlines() if "colour" in l or "RESULT apply" in l or "RESULT undo" in l or
                 "ThemeOverlayController" in l]
 
@@ -901,17 +906,26 @@ class Run:
         Undo changes the wallpaper, and SystemUI rewrites the theme setting after a wallpaper change on its own thread;
         when its rewrite lands after Themes's colour write it replaces it. Each operation's colour trace (Themes's
         `colour trace` lines and SystemUI's wallpaper lines) goes to OUT/repeat/trace.txt, one record per operation to
-        ops.jsonl, and a colour timeout adds the setting's last writer from `dumpsys settings`."""
+        ops.jsonl, and a colour timeout adds the setting's last writer from `dumpsys settings`.
+
+        ANAL-534: every apply and Undo also changes the overlays on `android` several times within a fraction of a
+        second, and each change swaps the resources of every process. A process that builds views on a second thread
+        meanwhile could crash (the launcher, SystemUI); a launcher that dies fails the launcher part. Each operation's
+        record lists the processes that crashed since the one before it, read from the crash buffer, which is also
+        saved to OUT/repeat/crash.txt."""
         d = self.step_dir("repeat")
         ops, trace = [], []
         desk = None
+        seen = len(parse_crashes(self.dev.crash_buffer()))
 
         capture = self.colour_log
 
         def run(kind, theme):
-            nonlocal desk
+            nonlocal desk, seen
             r = self.dev.apply(theme) if kind == "apply" else self.dev.undo()
             lines = capture()
+            crashed = parse_crashes(self.dev.crash_buffer())
+            new, seen = crashed[seen:], len(crashed)
             ok = bool(r) and r.startswith(f"{kind} OK")
             writes = [l.split(" over ", 1)[-1] for l in lines if "colour trace: writing" in l]
             palettes = [l.split("the palette is now ", 1)[-1] for l in lines if "the palette is now" in l]
@@ -921,7 +935,9 @@ class Run:
                    "written_over_rewrite": bool(writes) and is_rewrite(writes[0]),
                    "written_again": [l.split("writing again (", 1)[1].split(",")[0] for l in lines
                                      if "colour: writing again (" in l],
-                   "palettes": palettes}
+                   "palettes": palettes,
+                   # Since the operation before: a crash just after a result is listed with the next one.
+                   "crashes": [f"{c['process']} ({c['thread']}): {c['cause'] or c['exception']}" for c in new]}
             if r is None or "NOT-STARTED" in r:
                 # Nothing was applied. A lock screen in front of Themes is the usual reason; say so.
                 rec["not_started"] = True
@@ -951,6 +967,7 @@ class Run:
                 self.dev.home()
         self.save(d, "ops.jsonl", "".join(json.dumps(o) + "\n" for o in ops))
         self.save(d, "trace.txt", "\n".join(trace) + "\n")
+        self.save(d, "crash.txt", self.dev.crash_buffer())
         timeouts = [o for o in ops if o["colour_timeout"]]
         again = [w for o in ops for w in o["written_again"]]
         before = [o for o in ops if o["written_over_rewrite"]]
@@ -968,6 +985,13 @@ class Run:
                   f"{again.count('PALETTE')}) {causes([o for o in ops if o['written_again']])}")
         self.check(f"repeat: no colour timeout in {n} applies and Undos", not timeouts,
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}" for o in timeouts))
+        crashed = [(o["n"], c) for o in ops for c in o["crashes"]]
+        self.check(f"repeat: no process crashed during {n} applies and Undos", not crashed,
+                   f"{len(crashed)}: " + "; ".join(f"by #{k} {c}" for k, c in crashed[:12]) if crashed else "")
+        at_launcher = [o for o in failed if "part=launcher" in o["result"]]
+        self.check("repeat: no apply or Undo failed at the launcher part", not at_launcher,
+                   "; ".join(f"#{o['n']} {o['op']} {o['theme']}: " + o["result"].split("reason=", 1)[-1].split(
+                       " rolled_back")[0] for o in at_launcher))
         self.check(f"repeat: every apply and Undo that started completed", not failed,
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}: {o['result'][:100]}" for o in failed))
         self.check(f"repeat: every apply and Undo started", not unstarted,
@@ -1001,6 +1025,37 @@ class Run:
             self.check(f"permission {p} granted", f"android.permission.{p}: granted=true" in perms)
         for p in ("QUERY_ALL_PACKAGES", "UPDATE_FONTS", "INTERACT_ACROSS_USERS"):
             self.check(f"permission {p} not held", f"android.permission.{p}" not in perms)
+
+
+def parse_crashes(text):
+    """The crashes in a crash-buffer dump (`logcat -b crash -v threadtime`), in order: a Java FATAL EXCEPTION with its
+    process, thread, exception and innermost cause, or a native fatal signal with its process. Two processes that
+    crash together write interleaved lines, so a line belongs to the open crash of its pid."""
+    out, by_pid = [], {}
+    for line in text.splitlines():
+        m = re.match(r"(\d\d-\d\d [\d:.]+)\s+(\d+)\s+\d+ \w (\S+)\s*: (.*)", line)
+        if not m:
+            continue
+        when, pid, tag, msg = m.groups()
+        cur = by_pid.get(pid)
+        if tag == "AndroidRuntime" and "FATAL EXCEPTION" in msg:
+            system = "IN SYSTEM PROCESS" in msg
+            by_pid[pid] = {"time": when, "pid": pid, "process": "system_server" if system else "?",
+                           "thread": msg.split(": ", 1)[-1], "exception": "", "cause": ""}
+            out.append(by_pid[pid])
+        elif "Fatal signal" in msg:
+            sig = re.search(r"Fatal signal \d+ \((\w+)\)", msg)
+            proc = re.search(r"pid \d+ \((.*?)\)", msg)
+            out.append({"time": when, "pid": pid, "process": proc.group(1) if proc else "?", "thread": "native",
+                        "exception": sig.group(1) if sig else "fatal signal", "cause": ""})
+        elif cur is not None and tag == "AndroidRuntime":
+            if msg.startswith("Process: "):
+                cur["process"] = msg[len("Process: "):].split(",")[0]
+            elif msg.startswith("Caused by: "):
+                cur["cause"] = msg[len("Caused by: "):].split(":")[0]
+            elif not cur["exception"] and not msg.lstrip().startswith(("at ", "...", "PID: ")):
+                cur["exception"] = msg.split(":")[0]
+    return out
 
 
 def same_colour(a, b):
