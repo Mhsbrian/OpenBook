@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: SystemUI: the biometric prompt keeps an app's real
+ icon
+
+For an app listed in config_useActivityLogoForBiometricPrompt, the prompt
+draws its activity's icon through IconProvider. It now asks for the
+original icon, so an icon a person chose never appears on the prompt.
+---
+ .../systemui/biometrics/ui/BiometricPromptLogoProvider.kt      | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/ui/BiometricPromptLogoProvider.kt b/packages/SystemUI/src/com/android/systemui/biometrics/ui/BiometricPromptLogoProvider.kt
+index bc0a45a00167..301270114de8 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/ui/BiometricPromptLogoProvider.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/ui/BiometricPromptLogoProvider.kt
+@@ -83,7 +83,8 @@ constructor(
+         if (componentName != null && context.shouldUseActivityLogo(componentName)) {
+             val activityInfo = getActivityInfo(componentName)
+             if (activityInfo != null) {
+-                icon = icon ?: iconProvider.getIcon(activityInfo)
++                // OpenBook: the app's real icon, never one a person chose (ChosenIcons).
++                icon = icon ?: iconProvider.getOriginalIcon(activityInfo)
+                 label = label.ifEmpty { activityInfo.loadLabel(packageManager).toString() }
+             }
+         }
