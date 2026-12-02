@@ -632,6 +632,10 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
 - **The repeat check reads the crash buffer after every operation, and once more at the end** (ANAL-534). Its
   `logcat -c` emptied that buffer too, so a crash check that ran after it found nothing: ANAL-533's "no crash" was
   such a check. A crash can follow the last operation's result, so the last reading counts as well.
+- **The standard check fails on any crashed process** (ANAL-491). Its `denials` step looked for Themes and the
+  launcher by name in the crash buffer, so a SystemUI crash passed it. The run now reads the buffer after every step
+  and before every reboot, which empties it. Its verdict is its last check, given after one more reading: any crash
+  since the run began fails it, whichever steps ran.
 - **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
   Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
   back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's

@@ -650,7 +650,7 @@ adb -s SERIAL install -r -d ~/anybook/aosp/src/out/target/product/anybook_vsoc_x
 # On a private Cuttlefish copy of the product, from a fresh /data: every built-in theme applied and read back, Undo,
 # rollback, a kill and a reboot in the middle of an apply, a reboot after one, changes made elsewhere (one through
 # Wallpaper & style), previews, the device's own palettes scored by themes-contrast.py --device, a screen recording of
-# an apply, 40 saved cards, two users, denials and permissions.
+# an apply, 40 saved cards, two users, denials and permissions, and no process crashed while the steps ran.
 scripts/ui/themes-vm-check.py SERIAL OUT
 scripts/ui/themes-vm-check.py SERIAL OUT --only builtins,undo     # a subset
 ```

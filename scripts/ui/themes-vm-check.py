@@ -17,6 +17,9 @@ with Themes's permission). Writes OUT/<step>/*.txt and *.png and OUT/summary.txt
 Steps: baseline, builtins, undo, rollback, kill, reboot, persist, elsewhere, undo-ends, preview, palettes, recording,
 cards, users, denials. `palettes` writes OUT/palettes/device-palettes.json and scores it with themes-contrast.py
 --device; `users` creates, uses and removes a second user; `cards` clears Themes's data (pm clear) between rounds.
+The run fails when any process crashed while its steps ran, whichever steps they were: the crash buffer is read after
+every step and before every reboot, which empties it, and the verdict is the run's last check, given after the last
+reading. OUT/crashes.txt lists them (ANAL-491).
 Not in the default list: `repeat`, which applies and undoes each built-in theme for --rounds rounds and counts colour
 timeouts (ANAL-533), failed operations and the processes that crashed meanwhile (ANAL-534), and `deferred`, which
 undoes a seedless colour with SystemUI deferring the wallpaper's colours, --rounds times (ANAL-533).
@@ -42,6 +45,8 @@ class Device:
     def __init__(self, serial, user):
         self.serial = serial
         self.user = user
+        # Called before a reboot, which empties logd's buffers: the run reads the crash buffer there.
+        self.before_reboot = None
 
     def sh(self, cmd, check=False, timeout=60):
         r = subprocess.run(["adb", "-s", self.serial, "shell", cmd], capture_output=True, text=True, timeout=timeout)
@@ -117,6 +122,8 @@ class Device:
         return True
 
     def reboot(self):
+        if self.before_reboot:
+            self.before_reboot()
         subprocess.run(["adb", "-s", self.serial, "reboot"], timeout=60)
         time.sleep(20)
         subprocess.run(["adb", "disconnect", self.serial], capture_output=True, timeout=60)
@@ -202,6 +209,11 @@ class Run:
         self.rounds = rounds
         self.lines = []
         self.failed = 0
+        # Every crash since the run began, with the step it was read in (collect_crashes).
+        self.step = ""
+        self.crashes = []
+        self.crash_keys = set()
+        dev.before_reboot = self.collect_crashes
 
     def step_dir(self, name):
         d = self.out / name
@@ -220,6 +232,29 @@ class Run:
 
     def save(self, d, name, obj):
         (d / name).write_text(obj if isinstance(obj, str) else json.dumps(obj, indent=2) + "\n")
+
+    def collect_crashes(self):
+        """Keeps what is new in the crash buffer, with the step it was read in. The buffer is logd's, so a reboot
+        empties it: the device calls this before each one, and main() after each step. A crash is known by its time,
+        pid and thread, so one that is still in the buffer at a later reading isn't counted again."""
+        for c in parse_crashes(self.dev.crash_buffer()):
+            if crash_key(c) not in self.crash_keys:
+                self.crash_keys.add(crash_key(c))
+                self.crashes.append((self.step, c))
+
+    def crash_check(self):
+        """The run's last check: no process crashed while the steps ran. Any process counts: a theme reaches SystemUI's
+        and the launcher's resources, and a crash there is the fault this check is for (ANAL-534, ANAL-491). It reads
+        the buffer once more itself and nothing reads it afterwards, so no crash can be collected and left out of the
+        verdict. main() empties the buffer before the first step, so a crash from before the run doesn't count.
+        Writes OUT/crashes.txt."""
+        self.collect_crashes()
+        listed = [f"{'in ' + step if step else 'after the last step'}: {c['process']} ({c['thread']}): "
+                  f"{c['cause'] or c['exception']}" for step, c in self.crashes]
+        self.save(self.out, "crashes.txt", "".join(line + "\n" for line in listed))
+        self.check("no process crashed during the run", not listed,
+                   f"{len(listed)}: " + "; ".join(listed[:12]) if listed else "")
+        return listed
 
     # ----- steps -----
 
@@ -1017,11 +1052,9 @@ class Run:
         self.save(d, "avc-all.txt", "\n".join(avc) + "\n" + dm + "\n")
         self.save(d, "avc-themes.txt", "\n".join(mine) + "\n")
         self.check("denials: none for Themes (priv_app / dev.openbook.themes)", not mine, f"{len(mine)} lines")
-        crashes = subprocess.run(["adb", "-s", self.dev.serial, "logcat", "-d", "-b", "crash"], capture_output=True,
-                                 text=True, timeout=60).stdout
-        self.save(d, "crash.txt", crashes)
-        self.check("denials: crash buffer has no Themes or launcher crash",
-                   PKG not in crashes and "com.android.launcher3" not in crashes, f"{len(crashes)} bytes")
+        # The buffer as it is now, which is since the last reboot. The verdict on crashes is the run's, not this
+        # step's: main() gives it after its last reading (crash_check), and OUT/crashes.txt lists the whole run's.
+        self.save(d, "crash.txt", self.dev.crash_buffer())
         ident = [r for r in self.dev.results() if r.startswith("identity ")]
         self.save(d, "identity.txt", "\n".join(ident) + "\n")
         self.check("identity: priv_app, privileged, not platform-signed", bool(ident) and "u:r:priv_app:s0" in
@@ -1178,7 +1211,12 @@ def main():
     run.note(f"build {build}; debuggable={dev.debuggable()}; selinux={dev.sh('getenforce')}; user={a.user}")
     dev.logcat_clear()
     for step in a.only.split(","):
+        run.step = step
         getattr(run, step.replace("-", "_"))()
+        run.collect_crashes()
+    # Last, after every step and with its own final reading, so the summary and the exit status include it.
+    run.step = ""
+    run.crash_check()
     (out / "summary.txt").write_text("\n".join(run.lines) + "\n")
     print(f"{len([l for l in run.lines if l.startswith('PASS')])} passed, {run.failed} failed")
     sys.exit(1 if run.failed else 0)
