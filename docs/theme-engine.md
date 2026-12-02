@@ -562,6 +562,12 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
   wallpaper's (`isSeedColorSet`), so the colour never read back. Themes waits for the callback, up to 3 s.
 - **An unset theme setting is Folio's colour** (the wallpaper's, Tonal spot: SystemUI's defaults), so applying Folio on a
   fresh install writes nothing (C).
+- **So is the same written out** (ANAL-532). While a user's setup is unfinished, SystemUI writes its defaults into the
+  setting, `{color_source: home_wallpaper, theme_style: TONAL_SPOT}` (ThemeOverlayController, the hardware colour
+  defaults); a system set up on 0.1.0-preview.3 and updated carries it (C: the preview.4 release suite). Themes reads a
+  desk as Folio when the setting gives SystemUI's default colours: the home wallpaper and Tonal spot, each unset or
+  written, with no seed or the wallpaper's own seed, and no other key (`Plan.isDefaultColour`). The light or dark mode
+  isn't compared, because Folio is Automatic and writes none; the fresh and the updated systems both had `night=1`.
 - **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
   Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
   back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's

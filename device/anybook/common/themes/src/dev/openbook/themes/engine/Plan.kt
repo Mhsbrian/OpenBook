@@ -134,6 +134,25 @@ object Plan {
         return !ma.containsKey(KEY_PALETTE) || !mb.containsKey(KEY_PALETTE)
     }
 
+    /**
+     * Whether a colour setting gives SystemUI's default colours, which are Folio's: the home wallpaper in Tonal spot,
+     * with no seed of its own or with the seed the wallpaper itself gives ([wallpaperSeed], read only for a setting that
+     * names one). An unset setting is the default, and so is the same written out: SystemUI writes
+     * `{color_source: home_wallpaper, theme_style: TONAL_SPOT}` while a user's setup is unfinished
+     * (ThemeOverlayController, the hardware colour defaults), so systems set up on 0.1.0-preview.3 carry it. Any other
+     * key is a choice made somewhere, and isn't the default.
+     */
+    fun isDefaultColour(setting: String?, wallpaperSeed: () -> Int?): Boolean {
+        val m = runCatching { Json.obj(canonicalColour(setting)) }.getOrNull() ?: return false
+        if (!m.keys.all { it == KEY_SOURCE || it == KEY_STYLE || it == KEY_PALETTE || it == KEY_ACCENT }) return false
+        if ((m[KEY_SOURCE] ?: SOURCE_HOME) != SOURCE_HOME) return false
+        if ((m[KEY_STYLE] ?: ColourStyle.TONAL_SPOT.platformName) != ColourStyle.TONAL_SPOT.platformName) return false
+        val seeds = listOfNotNull(m[KEY_PALETTE], m[KEY_ACCENT]).map { it.toString() }
+        if (seeds.isEmpty()) return true
+        val hex = String.format("%06X", (wallpaperSeed() ?: return false) and 0xFFFFFF)
+        return seeds.all { it.equals(hex, ignoreCase = true) }
+    }
+
     /** The seed a colour spec names, or null. */
     fun seedOfSpec(spec: String): Int? =
         (runCatching { Json.obj(spec) }.getOrNull()?.get(KEY_PALETTE) as? String)

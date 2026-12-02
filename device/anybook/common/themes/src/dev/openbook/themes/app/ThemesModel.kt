@@ -125,10 +125,14 @@ class ThemesModel(private val context: Context) {
         }
     }
 
-    /** A fresh install: Themes has written nothing, so the look is Folio's (design §9). */
+    /**
+     * A fresh install: Themes has written nothing, so the look is Folio's (design §9). The colour is Folio's when the
+     * setting gives SystemUI's default colours, unset or written out (Plan.isDefaultColour). The light or dark mode
+     * isn't compared: Folio is Automatic and writes none.
+     */
     private fun pristine(look: Map<PartId, String>): Boolean =
         look[PartId.WALLPAPER]?.startsWith("default:") == true &&
-            look[PartId.COLOUR] == "{}" &&
+            Plan.isDefaultColour(look[PartId.COLOUR]) { engine.platform.wallpaperSeed() } &&
             look[PartId.OVERLAY] == Plan.OVERLAY_NONE &&
             look[PartId.LAUNCHER] == Plan.launcherSpec(Shapes.CIRCLE, Plan.STYLE_DEFAULT, true) &&
             look[PartId.POINTER] == Plan.pointerSpec(0, 0, 1f)

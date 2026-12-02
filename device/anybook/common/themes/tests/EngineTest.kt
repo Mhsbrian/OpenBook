@@ -228,7 +228,43 @@ private fun plan() {
         Plan.colourSpec(0xFF4B5BA8.toInt(), ColourStyle.TONAL_SPOT, fromWallpaper = true)))
     check("plan unset colour isn't vibrant", !Plan.sameColour("{}",
         Plan.colourSpec(0xFF4B5BA8.toInt(), ColourStyle.VIBRANT, fromWallpaper = true)))
+    defaultColour()
     check("plan fields", Plan.fields("a=1;b=x=y") == mapOf("a" to "1", "b" to "x=y"))
+}
+
+/** ANAL-532: SystemUI's default colours, unset or written out, are Folio's; nothing else is. */
+private fun defaultColour() {
+    val src = "\"android.theme.customization.color_source\""
+    val sty = "\"android.theme.customization.theme_style\""
+    val pal = "\"android.theme.customization.system_palette\""
+    val acc = "\"android.theme.customization.accent_color\""
+    var seedReads = 0
+    val seed = { seedReads++; 0xFF7580EA.toInt() }
+    fun default(setting: String?) = Plan.isDefaultColour(setting, seed)
+    check("default colour: unset", default(null) && default("") && default("{}"))
+    // As SystemUI wrote it on a system set up on preview.3 (the preview.4 release suite, ANAL-528).
+    val written = "{$src:\"home_wallpaper\",$sty:\"TONAL_SPOT\"}"
+    check("default colour: written out by SystemUI", default(written))
+    check("default colour: with SystemUI's bookkeeping",
+        default("{$src:\"home_wallpaper\",$sty:\"TONAL_SPOT\",\"android.theme.customization.color_both\":\"1\"," +
+            "\"_applied_timestamp\":17}"))
+    check("default colour: source or style alone", default("{$src:\"home_wallpaper\"}") && default("{$sty:\"TONAL_SPOT\"}"))
+    check("default colour: no seed read without one", seedReads == 0) { "read $seedReads times" }
+    check("default colour: the wallpaper's own seed",
+        default("{$src:\"home_wallpaper\",$pal:\"7580EA\",$acc:\"7580ea\",$sty:\"TONAL_SPOT\"}"))
+    check("default colour: as Themes writes Folio", default(Plan.colourSpec(0xFF7580EA.toInt(), ColourStyle.TONAL_SPOT,
+        fromWallpaper = true)))
+    check("default colour: another of the wallpaper's colours",
+        !default("{$src:\"home_wallpaper\",$pal:\"4B5BA8\",$acc:\"4B5BA8\",$sty:\"TONAL_SPOT\"}"))
+    check("default colour: a seed, the wallpaper's unknown",
+        !Plan.isDefaultColour("{$src:\"home_wallpaper\",$pal:\"7580EA\",$sty:\"TONAL_SPOT\"}") { null })
+    check("default colour: another style", !default("{$src:\"home_wallpaper\",$sty:\"VIBRANT\"}"))
+    check("default colour: a preset", !default("{$src:\"preset\",$pal:\"7580EA\",$acc:\"7580EA\",$sty:\"TONAL_SPOT\"}"))
+    check("default colour: the lock screen's", !default("{$src:\"lock_wallpaper\",$sty:\"TONAL_SPOT\"}"))
+    check("default colour: an overlay package named", !default("{$src:\"home_wallpaper\",$sty:\"TONAL_SPOT\"," +
+        "\"android.theme.customization.font\":\"com.example.font\"}"))
+    // canonicalColour reads a broken setting as unset, as the check before ANAL-532 did.
+    check("default colour: broken reads as unset", default("not json"))
 }
 
 private fun applyAndUndo() {
