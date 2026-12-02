@@ -912,20 +912,25 @@ class Run:
         second, and each change swaps the resources of every process. A process that builds views on a second thread
         meanwhile could crash (the launcher, SystemUI); a launcher that dies fails the launcher part. Each operation's
         record lists the processes that crashed since the one before it, read from the crash buffer, which is also
-        saved to OUT/repeat/crash.txt."""
+        saved to OUT/repeat/crash.txt. A crash can follow the last operation's result, so the buffer is read once more
+        at the end and that reading counts too. Crashes from before the step don't."""
         d = self.step_dir("repeat")
         ops, trace = [], []
         desk = None
-        seen = len(parse_crashes(self.dev.crash_buffer()))
+        # A crash is known by its time, pid and thread, not by its place in the buffer, which loses its oldest lines.
+        seen = {crash_key(c) for c in parse_crashes(self.dev.crash_buffer())}
+
+        def new_crashes(buffer):
+            new = [c for c in parse_crashes(buffer) if crash_key(c) not in seen]
+            seen.update(crash_key(c) for c in new)
+            return [f"{c['process']} ({c['thread']}): {c['cause'] or c['exception']}" for c in new]
 
         capture = self.colour_log
 
         def run(kind, theme):
-            nonlocal desk, seen
+            nonlocal desk
             r = self.dev.apply(theme) if kind == "apply" else self.dev.undo()
             lines = capture()
-            crashed = parse_crashes(self.dev.crash_buffer())
-            new, seen = crashed[seen:], len(crashed)
             ok = bool(r) and r.startswith(f"{kind} OK")
             writes = [l.split(" over ", 1)[-1] for l in lines if "colour trace: writing" in l]
             palettes = [l.split("the palette is now ", 1)[-1] for l in lines if "the palette is now" in l]
@@ -937,7 +942,7 @@ class Run:
                                      if "colour: writing again (" in l],
                    "palettes": palettes,
                    # Since the operation before: a crash just after a result is listed with the next one.
-                   "crashes": [f"{c['process']} ({c['thread']}): {c['cause'] or c['exception']}" for c in new]}
+                   "crashes": new_crashes(self.dev.crash_buffer())}
             if r is None or "NOT-STARTED" in r:
                 # Nothing was applied. A lock screen in front of Themes is the usual reason; say so.
                 rec["not_started"] = True
@@ -967,7 +972,10 @@ class Run:
                 self.dev.home()
         self.save(d, "ops.jsonl", "".join(json.dumps(o) + "\n" for o in ops))
         self.save(d, "trace.txt", "\n".join(trace) + "\n")
-        self.save(d, "crash.txt", self.dev.crash_buffer())
+        # The last operation's reading came before the last Home key. What crashed since is in this one only.
+        final = self.dev.crash_buffer()
+        late = new_crashes(final)
+        self.save(d, "crash.txt", final)
         timeouts = [o for o in ops if o["colour_timeout"]]
         again = [w for o in ops for w in o["written_again"]]
         before = [o for o in ops if o["written_over_rewrite"]]
@@ -985,9 +993,10 @@ class Run:
                   f"{again.count('PALETTE')}) {causes([o for o in ops if o['written_again']])}")
         self.check(f"repeat: no colour timeout in {n} applies and Undos", not timeouts,
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}" for o in timeouts))
-        crashed = [(o["n"], c) for o in ops for c in o["crashes"]]
+        crashed = [(f"by #{o['n']}", c) for o in ops for c in o["crashes"]]
+        crashed += [("after the last operation", c) for c in late]
         self.check(f"repeat: no process crashed during {n} applies and Undos", not crashed,
-                   f"{len(crashed)}: " + "; ".join(f"by #{k} {c}" for k, c in crashed[:12]) if crashed else "")
+                   f"{len(crashed)}: " + "; ".join(f"{k} {c}" for k, c in crashed[:12]) if crashed else "")
         at_launcher = [o for o in failed if "part=launcher" in o["result"]]
         self.check("repeat: no apply or Undo failed at the launcher part", not at_launcher,
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}: " + o["result"].split("reason=", 1)[-1].split(
@@ -1056,6 +1065,10 @@ def parse_crashes(text):
             elif not cur["exception"] and not msg.lstrip().startswith(("at ", "...", "PID: ")):
                 cur["exception"] = msg.split(":")[0]
     return out
+
+
+def crash_key(crash):
+    return crash["time"], crash["pid"], crash["thread"]
 
 
 def same_colour(a, b):

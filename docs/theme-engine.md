@@ -629,8 +629,9 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
     `Resources`' current implementation. That matters only for an overlay APK with files that is listed after the
     fabricated overlays, when their number changes. The launcher's static overlay is one, with one layout, which is
     loaded by its id.
-- **The repeat check reads the crash buffer after every operation** (ANAL-534). Its `logcat -c` emptied that buffer
-  too, so a crash check that ran after it found nothing: ANAL-533's "no crash" was such a check.
+- **The repeat check reads the crash buffer after every operation, and once more at the end** (ANAL-534). Its
+  `logcat -c` emptied that buffer too, so a crash check that ran after it found nothing: ANAL-533's "no crash" was
+  such a check. A crash can follow the last operation's result, so the last reading counts as well.
 - **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
   Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
   back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's
