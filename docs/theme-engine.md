@@ -172,6 +172,9 @@ Apply runs from Themes's own screen.
 
 - **Each part is confirmed from the platform, not from the call returning** (§1, last column). For colour that is the resolved palette, which only changes once SystemUI has applied its overlays; the setting write returning proves nothing (§3.1).
 - **A part has 5 s to read back.** After that it has failed.
+- **Colour is written again when SystemUI's handling of the wallpaper change overtakes it** (ANAL-533, §13): at once when
+  SystemUI's rewrite replaced Themes's value, or when the value is in place and the palette is still another one a second
+  after the last write; at most twice. The 5 s don't change.
 - **A failed part rolls back** the parts already applied, in reverse order, from the journal's snapshot, each read back the same way. The journal closes when the look is the snapshot again.
 - **If a rollback step fails too,** the journal stays open and Themes says which part could not be restored. It shows the look as it is, as an unsaved look, and does not retry on its own.
 - **Themes never restarts SystemUI or the launcher** (§3.2).
@@ -568,6 +571,24 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
   desk as Folio when the setting gives SystemUI's default colours: the home wallpaper and Tonal spot, each unset or
   written, with no seed or the wallpaper's own seed, and no other key (`Plan.isDefaultColour`). The light or dark mode
   isn't compared, because Folio is Automatic and writes none; the fresh and the updated systems both had `night=1`.
+- **SystemUI's handling of a wallpaper change can overtake the colour write** (ANAL-533). Every apply and Undo changes
+  the wallpaper. SystemUI handles that on its main thread (`ThemeOverlayController.handleWallpaperColors`) and a change
+  of the setting on a background thread, with nothing ordering either against Themes's write. Traced in QEMU with
+  Themes's own logs, since SystemUI's DEBUG logging is compiled out (C):
+  - *a lost update:* SystemUI reads the setting before Themes's write and writes its rewrite (seed dropped, the old
+    style kept) 0 to 8 ms after it, replacing Themes's value;
+  - *a mixed palette:* Themes's value is in place, but SystemUI applies Themes's seed with the style it read from its own
+    rewrite, which then stays.
+
+  Either way the colour never read back within 5 s, and the apply or Undo rolled back. Both end when SystemUI evaluates
+  the setting again, which a new write makes it do. So while the readback misses, the colour part writes its value
+  again: at once when SystemUI's rewrite replaced it (`Plan.isWallpaperRewrite`), or when its value is in place and the
+  palette is still another one a second after the last write (`engine/WriteAgain.kt`). At most twice per write; a
+  value set elsewhere is left alone.
+- **The colour part reads the setting from the provider, not the process's settings cache** (ANAL-533).
+  SettingsProvider reads a value and its generation under two separate holds of its lock, so a read on another thread
+  that straddles a write can leave the old value cached as current until the setting next changes (C: a trace observer
+  reading on its own thread caused exactly that; the shipped engine reads on one thread).
 - **The launcher's icon style is `/icon_theme`** (`default`, `minimal`, `pack:<package>`), so an icon pack chosen in
   Wallpaper & style is part of the look: shown as a change made elsewhere, replaced by a theme's style on Apply, and put
   back by name by Undo. Preview requests and live edits name the style too, so a pack in use doesn't show in a theme's
@@ -602,6 +623,7 @@ and the recording are on ANAL-488. A VM pass is not a hardware pass.
 |---|---|
 | Each built-in theme applied from a fresh `/data`, every part read back | pass; 253 to 671 ms warm, about 1.8 s on a cold first start; the plan 4 to 9 ms |
 | Undo after each built-in theme, part by part | pass |
+| Apply and Undo of each built-in, 25 rounds, `main`'s colour part and the fix side by side in QEMU, three times (ANAL-533) | `main`'s: 6 colour timeouts in 809 (2 in 232 and 4 in 283 on a loaded host, none in 294 on a quiet one). The fix: none in 567; the colour was written again 7 times for SystemUI's handling (4 lost updates, 3 mixed palettes) and each of those completed, in 1.2 to 2.05 s |
 | A part made to fail after wallpaper, colour and overlay had applied | rolled back, read back part by part |
 | Killed in the middle of an apply, started again; rebooted in the middle of an apply | the whole previous look; the boot receiver recovered at `BOOT_COMPLETED` |
 | Killed inside the launcher part (after its shape) and inside the pointer part (after its fill, then the size changed in Settings) | the written fields put back, the size set in Settings kept |
