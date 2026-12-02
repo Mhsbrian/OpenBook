@@ -219,7 +219,8 @@ class Run:
         d = self.step_dir("baseline")
         look = self.dev.platform_look()
         self.save(d, "platform.json", look)
-        self.check("fresh: theme setting unset", look["theme_setting"] in ("null", ""), look["theme_setting"])
+        self.check("fresh: theme setting gives the default colours (unset, or as SystemUI writes it before setup)",
+                   default_colour(look["theme_setting"]), look["theme_setting"])
         self.check("fresh: no Themes overlay", look["overlay"] == "", look["overlay"])
         own = self.dev.themes_look()
         self.save(d, "themes-look.txt", own or "")
@@ -859,6 +860,21 @@ def same_colour(a, b):
     if ma.get(sty, "TONAL_SPOT") != mb.get(sty, "TONAL_SPOT"):
         return False
     return pal not in ma or pal not in mb
+
+
+def default_colour(setting):
+    """Plan.isDefaultColour without a seed: unset, or only the home wallpaper and Tonal spot written out, which SystemUI
+    writes while a user's setup is unfinished (ANAL-532). A fresh desk has no seed of its own."""
+    if setting in ("null", "", None):
+        return True
+    try:
+        m = json.loads(canon(setting))
+    except Exception:
+        return False
+    return (isinstance(m, dict)
+            and set(m) <= {"android.theme.customization.color_source", "android.theme.customization.theme_style"}
+            and m.get("android.theme.customization.color_source", "home_wallpaper") == "home_wallpaper"
+            and m.get("android.theme.customization.theme_style", "TONAL_SPOT") == "TONAL_SPOT")
 
 
 def canon(s):

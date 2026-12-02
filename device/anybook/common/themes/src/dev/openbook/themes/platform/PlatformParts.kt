@@ -61,6 +61,9 @@ class Platform(private val context: Context, val store: Store) : PlanEnv {
 
     override fun soundSpec(set: String): String? = Sounds.spec(context, set)
 
+    /** The seed the platform takes from the home wallpaper now set, or null before its colours are known. */
+    fun wallpaperSeed(): Int? = wallpaperSeed(context)
+
     /**
      * The system user's Themes removes a removed user's orphan overlay (§4.9): every user's overlay is registered
      * for all users, and only its own user's Themes otherwise touches it.
@@ -237,7 +240,6 @@ class ContrastPart(private val context: Context) : Part {
  */
 class ColourPart(private val context: Context) : Part {
     override val id = PartId.COLOUR
-    private val wm get() = context.getSystemService(WallpaperManager::class.java)!!
 
     override fun read() =
         Plan.canonicalColour(Settings.Secure.getString(context.contentResolver, SETTING))
@@ -280,8 +282,7 @@ class ColourPart(private val context: Context) : Part {
             fromWallpaper = true)
     }
 
-    private fun wallpaperSeed(): Int? =
-        wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.let { ColorScheme.getSeedColors(it).firstOrNull() }
+    private fun wallpaperSeed(): Int? = wallpaperSeed(context)
 
     companion object {
         const val SETTING = "theme_customization_overlay_packages"
@@ -290,6 +291,11 @@ class ColourPart(private val context: Context) : Part {
             .getOrDefault(android.content.theming.ThemeStyle.TONAL_SPOT)
     }
 }
+
+/** The home wallpaper's seed as SystemUI takes it: the first of WallpaperManager's colours, ranked by ColorScheme. */
+private fun wallpaperSeed(context: Context): Int? =
+    context.getSystemService(WallpaperManager::class.java)?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+        ?.let { ColorScheme.getSeedColors(it).firstOrNull() }
 
 object Palette {
     /** SystemUI's own check of its work, with Themes's context: the five palettes and three roles. */
