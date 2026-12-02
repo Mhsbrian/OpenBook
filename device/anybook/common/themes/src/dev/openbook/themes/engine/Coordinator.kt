@@ -134,9 +134,13 @@ class Coordinator(
 ) {
     private val parts = parts.associateBy { it.id }
 
-    /** Debug builds only: a part that throws, or a pause after a part, so failure and kill checks can be run. */
+    /**
+     * Debug builds only: a part that throws, or a pause before or after a part, so failure, kill and background checks
+     * can be run.
+     */
     var failAt: PartId? = null
     var pauseAfter: PartId? = null
+    var pauseBefore: PartId? = null
     var pauseMs: Long = 0
 
     fun part(id: PartId) = parts.getValue(id)
@@ -242,6 +246,7 @@ class Coordinator(
 
         val timings = LinkedHashMap<PartId, Long>()
         for ((i, e) in entries.withIndex()) {
+            if (pauseBefore == e.part && pauseMs > 0) clock.sleep(pauseMs)
             val p = part(e.part)
             entries[i] = e.copy(started = true)
             journal = journal.copy(entries = entries.toList())

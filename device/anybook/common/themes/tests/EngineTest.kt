@@ -403,6 +403,18 @@ private fun undoEnds() {
     check("light theme's undo ends at a mode switch", !c3.undoValid())
 }
 
+private fun pauseBefore() {
+    // Debug builds only: a pause before a part, so a check can send Themes to the background before it (ANAL-533).
+    val r = Rig()
+    val c = r.coordinator()
+    c.pauseBefore = PartId.WALLPAPER
+    c.pauseMs = 3_000
+    r.clock.onSleep = { ms -> if (ms == 3_000L) r.log.add("pause") }
+    val out = c.apply("bloom", BLOOM)
+    check("pause before the wallpaper part, then the write", out is Outcome.Done && r.log.take(2) ==
+        listOf("pause", "wallpaper:builtin:bloom-light")) { "${r.log}" }
+}
+
 private fun dependency() {
     // Colour from the wallpaper is written whenever the wallpaper is, even if it reads the same beforehand.
     val r = Rig()
@@ -692,7 +704,7 @@ private fun builtIns() {
 }
 
 fun main() {
-    json(); codec(); pointer(); plan(); applyAndUndo(); undoEnds(); dependency(); rollback(); recovery(); renumbered(); insideParts(); previewSync(); records(); builtIns()
+    json(); codec(); pointer(); plan(); applyAndUndo(); undoEnds(); dependency(); pauseBefore(); rollback(); recovery(); renumbered(); insideParts(); previewSync(); records(); builtIns()
     println("themes engine: ${checks - failures}/$checks checks passed")
     if (failures > 0) kotlin.system.exitProcess(1)
 }
