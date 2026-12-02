@@ -110,7 +110,10 @@ class WallpaperPart(private val context: Context, private val wallpapers: Wallpa
         // wallpaper's, so wait for the platform's own colours-changed callback for the home screen.
         val arrived = java.util.concurrent.CountDownLatch(1)
         val listener = WallpaperManager.OnColorsChangedListener { _, which ->
-            if (which and WallpaperManager.FLAG_SYSTEM != 0) arrived.countDown()
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+                Log.i(TAG, "colour trace: the new wallpaper's colours arrived (which=$which)")
+                arrived.countDown()
+            }
         }
         wm.addOnColorsChangedListener(listener, callbacks)
         try {
@@ -241,8 +244,30 @@ class ContrastPart(private val context: Context) : Part {
 class ColourPart(private val context: Context) : Part {
     override val id = PartId.COLOUR
 
-    override fun read() =
-        Plan.canonicalColour(Settings.Secure.getString(context.contentResolver, SETTING))
+    init {
+        // Every change to the setting, whoever makes it, so a colour that doesn't read back can be traced to the
+        // write that replaced Themes's (ANAL-533: SystemUI's own rewrite after a wallpaper change).
+        val thread = android.os.HandlerThread("themes-colour-trace").apply { start() }
+        context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(SETTING), false,
+            object : android.database.ContentObserver(android.os.Handler(thread.looper)) {
+                override fun onChange(selfChange: Boolean) {
+                    Log.i(TAG, "colour trace: the setting is now ${providerSetting()}")
+                }
+            })
+    }
+
+    private fun setting(): String? = Settings.Secure.getString(context.contentResolver, SETTING)
+
+    /**
+     * The setting as the provider holds it now, past this process's settings cache, so the trace's reads (on their own
+     * thread) leave the cache the engine reads through untouched.
+     */
+    private fun providerSetting(): String? = runCatching {
+        context.contentResolver.call(Settings.Secure.CONTENT_URI, Settings.CALL_METHOD_GET_SECURE, SETTING, null)
+            ?.getString(Settings.NameValueTable.VALUE)
+    }.getOrNull()
+
+    override fun read() = Plan.canonicalColour(setting())
 
     override fun same(a: String, b: String) = Plan.sameColour(a, b)
 
@@ -257,16 +282,37 @@ class ColourPart(private val context: Context) : Part {
         val m = LinkedHashMap(Json.obj(value).mapValues { it.value })
         // A new timestamp makes the write a change even when the colours are the same, as Wallpaper & style does.
         m[Plan.KEY_TIMESTAMP] = System.currentTimeMillis()
-        if (!Settings.Secure.putString(context.contentResolver, SETTING, Json.write(m))) error("refused")
+        val text = Json.write(m)
+        val over = providerSetting()
+        Log.i(TAG, "colour trace: writing $text over $over")
+        if (!Settings.Secure.putString(context.contentResolver, SETTING, text)) error("refused")
+        Log.i(TAG, "colour trace: written")
+        traceSeeds = listOfNotNull(Plan.seedOfSpec(value), Plan.seedOfSpec(Plan.canonicalColour(over)))
+        tracePalette = null
         return value
     }
 
     override fun applied(value: String): Boolean {
+        tracePalette()
         if (!same(read(), value)) return false
         val seed = Plan.seedOfSpec(value) ?: wallpaperSeed() ?: return true
         val style = styleInt(Plan.styleOfSpec(value).platformName)
         val contrast = context.getSystemService(UiModeManager::class.java)?.contrast?.toDouble() ?: 0.0
         return Palette.applied(context, seed, style, contrast)
+    }
+
+    // The palette Themes's own resources show, logged each time it changes while a readback waits, as the seed and
+    // style it was made from: SystemUI's DEBUG logging is compiled out, so this is how its applies are traced (ANAL-533).
+    private var traceSeeds: List<Int> = emptyList()
+    private var tracePalette: List<Int>? = null
+
+    private fun tracePalette() {
+        val now = Palette.tones(context)
+        if (now == tracePalette) return
+        tracePalette = now
+        val seeds = (traceSeeds + listOfNotNull(wallpaperSeed())).distinct()
+        val contrast = context.getSystemService(UiModeManager::class.java)?.contrast?.toDouble() ?: 0.0
+        Log.i(TAG, "colour trace: the palette is now ${Palette.describe(context, seeds, contrast)}")
     }
 
     private fun resolve(spec: String, waitMs: Long = 0): String {
@@ -298,6 +344,26 @@ private fun wallpaperSeed(context: Context): Int? =
         ?.let { ColorScheme.getSeedColors(it).firstOrNull() }
 
 object Palette {
+    /** The five tones the readback compares first, as Themes's resources show them now. */
+    fun tones(context: Context): List<Int> = listOf(android.R.color.system_accent1_500,
+        android.R.color.system_accent2_500, android.R.color.system_accent3_500, android.R.color.system_neutral1_500,
+        android.R.color.system_neutral2_500).map { context.resources.getColor(it, null) }
+
+    /** Trace only: which of [seeds] and which style the palette now shown was made from, or its first tone. */
+    fun describe(context: Context, seeds: List<Int>, contrast: Double): String {
+        val now = tones(context)
+        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        for (seed in seeds) for (style in dev.openbook.themes.model.ColourStyle.entries) {
+            val s = ColorScheme(seed, night, ColourPart.styleInt(style.platformName), contrast)
+            if (listOf(s.accent1.s500, s.accent2.s500, s.accent3.s500, s.neutral1.s500, s.neutral2.s500) == now) {
+                return "seed=%06X style=%s".format(seed and 0xFFFFFF, style.platformName)
+            }
+        }
+        return "unknown (accent1_500=%06X; seeds tried %s)".format(now[0] and 0xFFFFFF,
+            seeds.joinToString(",") { "%06X".format(it and 0xFFFFFF) })
+    }
+
     /** SystemUI's own check of its work, with Themes's context: the five palettes and three roles. */
     fun applied(context: Context, seed: Int, style: Int, contrast: Double): Boolean {
         val res = context.resources
