@@ -9,8 +9,8 @@ The tools here start from a live image that is already built (`scripts/installer
 > [!IMPORTANT]
 > The tooling never uploads anything. Publishing is a public action: it needs the owner's approval of that exact
 > release, after the release checklist in [`INSTALL.md`](INSTALL.md) §9. Developer previews (`userdebug`, AOSP test
-> keys) are published with the owner's waiver of the `release_keys` and `user_build` gates in §7; 0.1.0-preview.3
-> (2026-11-06) is the latest.
+> keys) are published with the owner's waiver of the `release_keys` and `user_build` gates in §7; 0.1.0-preview.4
+> (2026-12-02) is the latest.
 
 ## 1. What people download
 
