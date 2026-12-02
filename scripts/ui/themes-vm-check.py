@@ -17,8 +17,9 @@ with Themes's permission). Writes OUT/<step>/*.txt and *.png and OUT/summary.txt
 Steps: baseline, builtins, undo, rollback, kill, reboot, persist, elsewhere, undo-ends, preview, palettes, recording,
 cards, users, denials. `palettes` writes OUT/palettes/device-palettes.json and scores it with themes-contrast.py
 --device; `users` creates, uses and removes a second user; `cards` clears Themes's data (pm clear) between rounds.
-`denials` also fails when any process crashed while the steps ran: the crash buffer is read after every step and before
-every reboot, which empties it (ANAL-491).
+The run fails when any process crashed while its steps ran, whichever steps they were: the crash buffer is read after
+every step and before every reboot, which empties it, and the verdict is the run's last check, given after the last
+reading. OUT/crashes.txt lists them (ANAL-491).
 Not in the default list: `repeat`, which applies and undoes each built-in theme for --rounds rounds and counts colour
 timeouts (ANAL-533), failed operations and the processes that crashed meanwhile (ANAL-534), and `deferred`, which
 undoes a seedless colour with SystemUI deferring the wallpaper's colours, --rounds times (ANAL-533).
@@ -242,13 +243,16 @@ class Run:
                 self.crashes.append((self.step, c))
 
     def crash_check(self):
-        """No process crashed while the steps ran. Any process counts: a theme reaches SystemUI's and the launcher's
-        resources, and a crash there is the fault this check is for (ANAL-534, ANAL-491). main() empties the buffer
-        before the first step, so a crash from before the run doesn't count."""
+        """The run's last check: no process crashed while the steps ran. Any process counts: a theme reaches SystemUI's
+        and the launcher's resources, and a crash there is the fault this check is for (ANAL-534, ANAL-491). It reads
+        the buffer once more itself and nothing reads it afterwards, so no crash can be collected and left out of the
+        verdict. main() empties the buffer before the first step, so a crash from before the run doesn't count.
+        Writes OUT/crashes.txt."""
         self.collect_crashes()
-        listed = [f"in {step or 'the run'}: {c['process']} ({c['thread']}): {c['cause'] or c['exception']}"
-                  for step, c in self.crashes]
-        self.check("denials: no process crashed during the run", not listed,
+        listed = [f"{'in ' + step if step else 'after the last step'}: {c['process']} ({c['thread']}): "
+                  f"{c['cause'] or c['exception']}" for step, c in self.crashes]
+        self.save(self.out, "crashes.txt", "".join(line + "\n" for line in listed))
+        self.check("no process crashed during the run", not listed,
                    f"{len(listed)}: " + "; ".join(listed[:12]) if listed else "")
         return listed
 
@@ -1048,9 +1052,9 @@ class Run:
         self.save(d, "avc-all.txt", "\n".join(avc) + "\n" + dm + "\n")
         self.save(d, "avc-themes.txt", "\n".join(mine) + "\n")
         self.check("denials: none for Themes (priv_app / dev.openbook.themes)", not mine, f"{len(mine)} lines")
-        # The buffer as it is now, which is since the last reboot; crashes.txt lists the whole run's.
+        # The buffer as it is now, which is since the last reboot. The verdict on crashes is the run's, not this
+        # step's: main() gives it after its last reading (crash_check), and OUT/crashes.txt lists the whole run's.
         self.save(d, "crash.txt", self.dev.crash_buffer())
-        self.save(d, "crashes.txt", "".join(line + "\n" for line in self.crash_check()))
         ident = [r for r in self.dev.results() if r.startswith("identity ")]
         self.save(d, "identity.txt", "\n".join(ident) + "\n")
         self.check("identity: priv_app, privileged, not platform-signed", bool(ident) and "u:r:priv_app:s0" in
@@ -1210,6 +1214,9 @@ def main():
         run.step = step
         getattr(run, step.replace("-", "_"))()
         run.collect_crashes()
+    # Last, after every step and with its own final reading, so the summary and the exit status include it.
+    run.step = ""
+    run.crash_check()
     (out / "summary.txt").write_text("\n".join(run.lines) + "\n")
     print(f"{len([l for l in run.lines if l.startswith('PASS')])} passed, {run.failed} failed")
     sys.exit(1 if run.failed else 0)
