@@ -987,9 +987,9 @@ class Run:
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}" for o in timeouts))
         crashed = [(o["n"], c) for o in ops for c in o["crashes"]]
         self.check(f"repeat: no process crashed during {n} applies and Undos", not crashed,
-                   f"{len(crashed)}: " + "; ".join(f"by #{k} {c}" for k, c in crashed[:12]))
+                   f"{len(crashed)}: " + "; ".join(f"by #{k} {c}" for k, c in crashed[:12]) if crashed else "")
         at_launcher = [o for o in failed if "part=launcher" in o["result"]]
-        self.check(f"repeat: no apply or Undo failed at the launcher part", not at_launcher,
+        self.check("repeat: no apply or Undo failed at the launcher part", not at_launcher,
                    "; ".join(f"#{o['n']} {o['op']} {o['theme']}: " + o["result"].split("reason=", 1)[-1].split(
                        " rolled_back")[0] for o in at_launcher))
         self.check(f"repeat: every apply and Undo that started completed", not failed,
