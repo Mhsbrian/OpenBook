@@ -1,6 +1,6 @@
 # The theme engine (ANAL-486)
 
-As of 2026-11-29, with what the build measured on 2026-12-01 in §13. This is the design the theme engine epic (ANAL-485) is built to: what a theme is, how OpenBook Themes applies one, and where each choice comes from. Where an issue's description and this document differ, this document wins.
+As of 2026-11-29, with what the build measured on 2026-12-01 in §13 and on 2026-12-02 in §6.3. This is the design the theme engine epic (ANAL-485) is built to: what a theme is, how OpenBook Themes applies one, and where each choice comes from. Where an issue's description and this document differ, this document wins.
 
 Labels: **C** = confirmed, measured in a VM or read in the pinned source (the row says which). **H** = a design assumption the named issue has to confirm.
 
@@ -340,7 +340,7 @@ Writes, and reading `/pinned_apps`, need what the provider asks today (`BIND_WAL
 
 ### 6.2 Outside the launcher: the decision (ANAL-490)
 
-**A hook in the shared icon library. No overlays.**
+**A hook in the shared icon library. No overlays.** What was built from it, and where it differs, is §6.3.
 
 | | Overlay on each app's icon | Hook in `IconProvider`, plus three small ones |
 |---|---|---|
@@ -361,6 +361,91 @@ What keeps the real icon, with a test for each in ANAL-490:
 - **Package installer, permission dialogs, device-admin screens:** they do not go through any hooked call (C, §3.4). The SettingsLib hook must not reach `DeviceAdminAdd`.
 - **Biometric prompt:** its one `IconProvider` call (`BiometricPromptLogoProvider.kt:86`) is changed to the helper's original-icon path, so an activity later added to `config_useActivityLogoForBiometricPrompt` cannot show a chosen icon.
 - **An icon pack never changes an app's name.** The hook returns drawables only.
+
+### 6.3 Outside the launcher, as built (ANAL-490)
+
+`ChosenIcons` in iconloaderlib (`aosp/patches/frameworks/libs/systemui/`), four patches on `frameworks/base`, one on IntentResolver, and OpenBook Launcher's `/icon`. Measured on 2026-12-02 in a private Cuttlefish copy of `anybook_cf_x86_64_pc` (`userdebug`, 1920×1200 at 240 dpi, 4 vCPUs, 8 GiB) with `scripts/ui/icons-outside-check.py` and the test app in `device/anybook/common/icons/`; the screenshots and logs are on ANAL-490. A VM pass is not a hardware pass.
+
+**Where each surface gets the icon.** §3.4 and §6.2 named three of the call sites from reading. Running them showed two were one layer off.
+
+| Surface | Hooked at | When a choice changes |
+|---|---|---|
+| Window header, handle menu, resize veil | `IconProvider.getIcon` in iconloaderlib, one line | the open header loads its icon again |
+| Splash screen, split veil, picture-in-picture's enter animation | the same line | drawn when it next appears |
+| Notification row | `AppIconProviderImpl`, above `AppIconHelper`: the helper also feeds AOD's icons, whose cache isn't kept per user, so those keep the app's own | posted notifications are inflated again |
+| Settings' app list, App info and the per-app access pages | SpaPrivileged's `AppRepository`: these pages are SPA and load through `IconDrawableFactory`, not SettingsLib's `Utils`. `Utils.getBadgedIcon(Context, ApplicationInfo)` is hooked too, for the pages that aren't SPA and call it (Open by default, an app's battery use) | an open SPA page loads its icons again; the others when reopened (read) |
+| Share sheet | `TargetPresentationGetter.getIconBitmap` in IntentResolver, after an app's own substitute icon | the next time the sheet opens |
+
+All C except where marked read. Four packages carry the class: SystemUI, Settings, IntentResolver and OpenBook Launcher, where it is off (C: the image's 164 packages searched). PermissionController and the package installer don't.
+
+**What the launcher answers.** `/icon` and `/icons_version` (§6.1) grew what these surfaces need:
+- **`package=`** in place of `component=`: the app as a whole. Notification rows, Settings and the share sheet know only a package.
+- **`inherit=1`** with `component=`: the activity draws its app's icon.
+- **`badge=0`:** no work badge, since every surface adds its own.
+- **`chosen`** beside `version`: 1 while a pack in use is installed, or any app has an icon other than `own`. The version only grows, so after the first choice it can't say that nothing is chosen.
+- **A caller from another user** is answered without looking its packages up: only a holder of `INTERACT_ACROSS_USERS` reaches another user's provider, and the launcher may not look packages up across users.
+
+**Which icon an activity gets:**
+- **A launcher activity:** its own choice. `own` for it ends the search, so another activity's choice never replaces it.
+- **Another activity that draws its app's icon** (`icon == 0`: a deep link, a share target): the app's, which is the choice of the launcher activity that stands for the app. That is one that draws the app's own icon before one with an icon of its own, then the first by component name.
+- **An activity with an icon of its own** keeps it: it is that activity's, not the app's.
+- **An app with no launcher activity** (a keyboard, an overlay) keeps its icon everywhere, a pack's backdrop included. It isn't in the launcher.
+
+**Users.** A surface asks the launcher that holds the app's icons: the profile parent's for a work app, with `user=<profile>`, and the second user's own for a second user's app, although SystemUI runs as the system user (§9, §13). When that launcher can't be asked, the app's own icon is drawn, never another user's choice. `UserManager.getProfileParent` is a system API that iconloaderlib, built against the public SDK, calls by reflection; SystemUI, Settings and IntentResolver are platform-signed and hold `INTERACT_ACROSS_USERS`. Not run: a work profile of a second user.
+
+**Waiting, and what became of §10's budget:**
+- **A surface that draws at once** (a header, the splash screen, a notification row) waits 45 ms at most, which keeps the whole call inside 50 ms, then draws the app's own icon. The icon that arrives late is kept, and the surface draws again.
+- **A surface that loads its icons off the main thread behind a placeholder and draws each once** (Settings' rows, the share sheet's targets) may wait 500 ms. With 50 ms, a row whose turn came late kept the app's own icon beside rows with the pack's: seen in Settings' list right after a pack was picked.
+- **A launcher that is starting or hung costs each wait once per process,** not once per icon: after one caller has given up, the others don't wait until the worker finishes a lookup.
+- **One worker thread per process** asks the launcher, and identical lookups share one. The launcher's answers and its version changes reach that thread in order, so an answer for an older choice is never drawn after a newer choice is known.
+
+**Drawn as it is.** The launcher's finished drawing comes back as a drawable the icon factories neither put on a plate nor mask nor tint (`BitmapInfo.Extender`; `BaseIconFactory` makes no themed version of it; the share sheet's `SimpleIconFactory` skips its normalizing). Each surface adds its own work badge.
+
+**Nothing chosen, nothing done.** With `chosen` at 0 a lookup returns before any call. A process reads `/icons_version` once, on its first lookup, and observes it. In OpenBook Launcher's own process the class is off before anything is created.
+
+**What keeps the real icon** (§11), each run with a picture chosen for the app:
+
+| Screen | Result |
+|---|---|
+| Package installer, "Uninstall this app?" | the app's own icon (C) |
+| Settings, "Activate device admin app?" | the app's own icon (C): `DeviceAdminAdd` loads through `DeviceAdminInfo` |
+| Permission dialog | no app icon (C). PermissionController also builds its own copy of iconloaderlib |
+| Biometric prompt, allow-list empty, as in today's build | the prompt made no `IconProvider` call (C) |
+| Biometric prompt, the test app on `config_useActivityLogoForBiometricPrompt` | `getOriginalIcon` returned the app's own icon while a chosen one existed (C, from its trace: the window is secure, so there is no screenshot) |
+
+- **The allow-list holds package names** (`BiometricPromptLogoProvider.shouldUseActivityLogo`), not activity names.
+- **The window around such a screen** is the asking app's own when the screen opens in its task (device-admin activation, the permission dialog). Its header shows the app's chosen icon, as the taskbar does; the screen itself shows the real one.
+- **Settings' per-app access pages** show the chosen icon, as App info does, where they are SPA pages on its loader: run for picture-in-picture; Display over other apps, Install unknown apps, All files access, Alarms & reminders and Modify system settings are built the same way (read). Usage access loads through the SettingsLib call (read). The person chose the icon, and each page names the app. Notification access loads through `IconDrawableFactory` and keeps the app's own (read).
+
+**Limits:**
+- **§10's 10 ms holds for some lookups, not all** (below): 10 of 26 answers with an icon came within it. When an answer takes longer than the surface waits, the surface shows the app's own icon and then the chosen one.
+- **Settings pages that aren't SPA and load through `IconDrawableFactory` themselves** keep the app's own icon: App notifications (C), and from reading notification access, and the lists for data usage, trust agents and connected work and personal apps. Hooking `IconDrawableFactory` would reach PermissionController.
+- **A removed profile's choices stay in the launcher** (its store from ANAL-489 keeps them, and its provider refuses a user that no longer exists). While one is left, `chosen` stays 1, so the surfaces keep asking and are told "not found" (C). Nothing wrong is drawn. Dropping them belongs to the launcher.
+- **The app badge on a conversation's avatar** in the People widget loads through the SettingsLib call and so takes the chosen icon (read, not run).
+- **The veil of a drag to split** (`DragLayout.java:363`) goes through the same `IconProvider` line and was not run: the VM's desktop offered no drag to split.
+- **The taskbar** shows the app's own icon for a window whose first activity isn't a launcher activity, while its header shows the app's chosen one. The launcher keys its icons by launcher activity (ANAL-489).
+- **The older window decoration** (`DesktopModeWindowDecoration`) isn't patched: `enable_window_decoration_refactor` is on and read-only in this build, so it never runs.
+- **AOD's notification icons** keep the app's own (above).
+
+**Results** (`scripts/ui/icons-outside-check.py`: 70 checks on an image built from this change on `main` at `69e030e`). The image without the change is `main` at `4dc27a8`; boot and frame times compare it with this change on that same commit.
+
+| Check | Result |
+|---|---|
+| Nothing chosen: every surface | the app's own icon. Nine crops are pixel for pixel those of the image without this change: the four headers, the handle menu, the splash screen, the share sheet, and the icons of the notification row and of Settings' App info. No `/icon` call |
+| A picture for one activity, `own` for another | header, handle menu, resize veil, splash screen, notification row, Settings' App info and list, and share sheet draw the picture with no plate; the `own` activity and the activity with an icon of its own keep theirs; the deep link draws the app's |
+| A pack picked while a window is open | its header follows, SystemUI not restarted; right after, every row of Settings' list was answered |
+| A new picture while surfaces are open | the header, a posted notification and Settings' App info each follow, with no process restarted |
+| Back to Default | `chosen` is 0 with the version past 0; every surface as with nothing chosen; no `/icon` call |
+| The launcher held back 300 ms (a debug property) | a window's first caller gave up at 45 ms and the next didn't wait again; both drew the app's own icon, and the chosen one when it arrived |
+| Two choices in a row, the first answer held back 2 s | the header never showed the first after the second |
+| The launcher held back 150 ms | the share sheet and Settings' App info waited (157 and 165 ms) and drew the chosen icon |
+| A work profile | header and notification row show the profile's choice, with one badge; with its choice cleared and the profile removed, `chosen` is 0 again |
+| A second user | its window shows its own choice, not the first user's |
+| Picture-in-picture's enter animation, the split veil | the chosen icon |
+| Settings' other pages | the picture-in-picture access page (SPA), Open by default and an app's battery use (SettingsLib) draw the chosen icon; App notifications draws the app's own |
+| Lookup times | an icon the process already holds: 0 to 1 ms. The launcher's "not found": 0 to 5 ms. Its 26 answers with an icon: 1 to 56 ms, median 15 ms; 10 within 10 ms, 16 from 11 to 56 ms. The slow ones are taken to be its first drawing of an icon at a size (H): the checks change the choice each time, and the same icon asked for again, from the same or another process, took 1 to 4 ms. 2 arrived after their caller's 45 ms and were drawn late. No surface that draws at once waited more than 46 ms, no patient caller more than 307 ms |
+| Boot, warm reboots in alternating blocks on a quiet host | no measurable added time. `enable_screen` at 4,455 ms with the change and 4,436 ms without, the end of the boot animation at 5,256 and 5,220 ms (medians of 15 and 10 boots; the boots of one image range over 300 to 560 ms). With a picture chosen: 4,479 and 5,237 ms (5 boots) |
+| Frame times, SystemUI while 10 windows open, six runs per state | no difference beyond the runs' own spread, which is all this test resolves. Janky frames at the median: 0.82% without the change, 0.83% with it and nothing chosen, 0.97% with a picture chosen (1 to 7 frames of about 300 in a run). 90th percentile 5 ms in all three; 95th 6.5, 7 and 7.5 ms |
 
 ## 7. The theme file
 
@@ -495,7 +580,7 @@ S2a, S2b and S4 used root too, but they decide what the platform draws, not what
 ## 9. Users, and a fresh install
 
 - **A theme is per user.** The setting, the wallpaper and the launcher's choices are per user, and each user has an overlay of its own (§4.9). Themes runs as the user who opened it and holds no cross-user permission.
-- **What a second user's theme does not reach (H: ANAL-488 measures it):** SystemUI runs as the system user, so what SystemUI itself draws with the mask and the four font values (notification icons, window header names) follows the first user's theme. Colour is the exception: SystemUI applies each user's palette itself.
+- **What a second user's theme does not reach (H: ANAL-488 measures it):** SystemUI runs as the system user, so what SystemUI itself draws with the mask and the four font values (notification icons, window header names) follows the first user's theme. Colour is the exception: SystemUI applies each user's palette itself. A chosen icon is another: SystemUI asks the launcher of the app's own user (C, §6.3).
 - **A fresh install looks exactly as it does today:** Folio light, circles, Google Sans, OpenBook's pointer and sounds. Themes has written nothing: no setting (it reads `null`), no overlay, no launcher pick (C for today's image, §2). Themes shows that look as Folio, already current.
 - **The built-in themes** are Folio, Bloom, Strata and Tide, each light and dark, from `assets/wallpapers/` and the seeds in `assets/wallpapers/monet.json`.
 
@@ -509,7 +594,7 @@ The targets are what the build has to meet. The baselines are what this VM measu
 | An apply with a wallpaper | 2 s | 309 to 530 ms for the same subset plus a 1920×1080 bitmap; a 2880×1800 image not measured |
 | One part's readback before it counts as failed | 5 s | slowest readback seen: 1.8 s, colour, with the host swapping (§3.1) |
 | Added boot time | none measurable | three boots each: 5,874 ms with the overlay, 5,945 ms without, to the end of the boot animation; single boots 5,580 to 6,172 ms |
-| An icon lookup outside the launcher | 10 ms once bound; a surface waits 50 ms at most, then draws the app's own icon | provider calls 1 to 5 ms, the first 210 ms (§3.6); the lookup path itself not built |
+| An icon lookup outside the launcher | 10 ms once bound; a surface that draws at once waits 50 ms at most, then draws the app's own icon; one that loads its icons in the background behind a placeholder waits 500 ms at most (§6.3) | provider calls 1 to 5 ms, the first 210 ms (§3.6). As built (ANAL-490): the launcher's answers with an icon took 1 to 56 ms, median 15 ms, 10 of 26 within 10 ms; "not found" 0 to 5 ms; the longest waits 46 ms and 307 ms (§6.3) |
 | Opening the editor's live preview | 100 ms for the request | 26 to 59 ms (§3.7) |
 | A saved card | 300 ms each, off the main thread, never while a person waits on Apply; no renderer left behind | 153 to 165 ms for two launcher bitmaps (§3.7); repeated cards and Themes's own drawing not measured |
 | Launcher memory while the editor is open | 20 MB over idle, returned on close | +14 to 17 MB; 44 MB before, 48 to 55 MB after release (§3.7) |
@@ -539,9 +624,9 @@ The targets are what the build has to meet. The baselines are what this VM measu
 | D4 | Shape and fonts are a fabricated overlay on `android`, one per user; the static overlay stays as it is | C for the rendering; one overlay per user is H: ANAL-488 (§4.9, from source) | `s1/s1-log.txt`, sheet S1, `s5/s5-run2.txt` |
 | D5 | Nothing restarts SystemUI or the launcher | C | `s1/s1-crash-check.txt` |
 | D6 | Themes sets the launcher's pick and the system mask together | C that they are separate and the pick wins on the taskbar | `s1/s1-log.txt`, sheet S1 (bottom row) |
-| D7 | Icons outside the launcher: a hook in `IconProvider` and three small ones; no overlays | C | `s2a/s2a-log.txt`, sheet S2a (the package installer and device-admin screens), `s2b/s2b-log.txt`, sheet S2b |
+| D7 | Icons outside the launcher: a hook in `IconProvider` and three small ones; no overlays. As built, the three are in `AppIconProviderImpl`, SpaPrivileged's `AppRepository` (with SettingsLib's `Utils`) and `TargetPresentationGetter` (§6.3) | C | `s2a/s2a-log.txt`, sheet S2a (the package installer and device-admin screens), `s2b/s2b-log.txt`, sheet S2b |
 | D8 | The launcher holds the icon choices and serves chosen icons to other processes | C for the reasons; the `/icon` path is H: ANAL-489 | `s5/s5-run2.txt` (provider timings), `s5/s5-run3.txt` (image overlays refused) |
-| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | C for the call site and today's empty `config_useActivityLogoForBiometricPrompt`; the bypass is H: ANAL-490, tested with that list not empty | `s2b/s2b-log.txt`; source |
+| D9 | The biometric prompt's `IconProvider` call takes the original-icon path | C, with that list empty and with a test app on it (§6.3, ANAL-490) | `s2b/s2b-log.txt`; ANAL-490's `bio/log-fixture-listed.txt` |
 | D10 | Font pairings change the four framework values; `variable-*` text stays in Google Sans Flex; no `FontManager` | C | sheet S1, `s4/s4-log.txt`, sheet S4-S5 |
 | D11 | Themes is a privileged `/system_ext` app with the default key and the permissions of §8 | C that a privileged, non-platform-signed app makes the calls (it held six privileged grants and `QUERY_ALL_PACKAGES`); the §8 set, `<queries>` and `RECEIVE_BOOT_COMPLETED` are H: ANAL-488 | `s5/s5-run2.txt`, `s5/s5-denials-and-crashes.txt` |
 | D12 | Apply order: journal, wallpaper, mode and contrast, colour, overlay, launcher, pointer and sound | C for the subset timed (wallpaper, colour, overlay, launcher shape: 176 to 530 ms); the full coordinator and readback are H: ANAL-488 | `s5/s5-run3.txt`; §3.1 |
