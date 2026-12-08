@@ -1,0 +1,47 @@
+name: Hardware report
+description: Say what works on a laptop or PC we haven't tested, or ask for it to be supported.
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Review everything you post and redact personal information: serial numbers, account names, addresses, keys.
+  - type: input
+    id: machine
+    attributes:
+      label: Laptop or PC
+      description: Maker and exact model.
+      placeholder: ASUS ROG Zephyrus G14 (2025), GA403WR
+    validations:
+      required: true
+  - type: input
+    id: chips
+    attributes:
+      label: Processor and graphics
+      placeholder: Ryzen AI 9 HX 370, Radeon 890M, RTX 5070 Ti Laptop GPU
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: OpenBook release you tried
+      description: Leave empty if you haven't run OpenBook on it yet.
+      placeholder: 0.1.0-preview.4
+  - type: textarea
+    id: result
+    attributes:
+      label: What works and what doesn't
+      description: Boot, display, touchpad, keyboard, Wi-Fi, Bluetooth, audio, suspend, apps. "Not tried" is a fine answer.
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices
+      description: If the machine runs any Linux (a live USB is enough), the output of `lspci -nnk`. It lists the chips and the drivers they use.
+      render: text
+  - type: checkboxes
+    id: reviewed
+    attributes:
+      label: Before you post
+      options:
+        - label: I reviewed what I'm posting and redacted personal information.
+          required: true

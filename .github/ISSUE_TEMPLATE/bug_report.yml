@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in OpenBook doesn't work the way the docs say it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        OpenBook is a developer preview. Known gaps are listed in [docs/STATUS.md](https://github.com/Mhsbrian/OpenBook/blob/main/docs/STATUS.md), so check there first.
+        This issue is public. Review everything you post and redact personal information: serial numbers, account names, addresses, keys.
+  - type: input
+    id: release
+    attributes:
+      label: OpenBook release
+      placeholder: 0.1.0-preview.4
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Laptop or PC
+      description: Maker and exact model.
+      placeholder: ASUS ROG Zephyrus G14 (2025), GA403WR
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How you ran it
+      options:
+        - Live USB stick
+        - Installed
+        - Virtual machine
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The output of `adb logcat -d` or `dmesg`, or a photo of the screen. Review them and remove anything personal first.
+  - type: checkboxes
+    id: reviewed
+    attributes:
+      label: Before you post
+      options:
+        - label: I reviewed what I'm posting and redacted personal information.
+          required: true
