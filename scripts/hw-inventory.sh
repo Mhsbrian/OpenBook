@@ -8,7 +8,7 @@
 # usage: hw-inventory.sh [--no-install] [--no-root]
 #   --no-install  don't install packages; use the tools that are already there
 #   --no-root     no sudo at all: skip dmesg, dmidecode, the ACPI tables and the package install
-# Output: ./anybook-hw-<board>-<date>.tar.gz   (attach it to the Multica issue)
+# Output: ./anybook-hw-<board>-<date>.tar.gz   (attach it to a hardware report on GitHub)
 set -uo pipefail
 ROOT=1; INSTALL=1
 for a in "$@"; do case $a in
@@ -130,4 +130,5 @@ tar -czf "$OUT.tar.gz" "$OUT" && rm -rf "$OUT"
 [ -z "$SUDO" ] && [ -n "${SUDO_USER:-}" ] && chown "$SUDO_USER": "$OUT.tar.gz"
 echo
 echo "wrote $OUT.tar.gz  (board: $BOARD)"
-echo "Attach that file to the Multica issue (ANAL-175)."
+echo "Review that file, then attach it to a hardware report:"
+echo "  https://github.com/Mhsbrian/OpenBook/issues/new?template=hardware_report.yml"

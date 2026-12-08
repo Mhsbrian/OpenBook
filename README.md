@@ -215,7 +215,8 @@ MediaTek MT7925 Wi-Fi and Bluetooth, and a 2880×1800 120 Hz OLED panel.
 Most rows come from OpenBook builds of 2026-10-16 to 10-19 and haven't been repeated on a release image. The driver
 and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:** run
 [`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). Apart from installing the read-only tools it uses (`--no-install`
-skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine.
+skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine:
+attach it to a [hardware report](https://github.com/Mhsbrian/OpenBook/issues/new?template=hardware_report.yml).
 
 ## Quire
 

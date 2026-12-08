@@ -45,7 +45,7 @@ scripts/hw-inventory.sh --no-root     # no sudo: no dmesg, dmidecode or ACPI tab
 ```
 By default it installs read-only diagnostic tools with pacman, apt-get or dnf: pciutils, usbutils, alsa-utils, iw, dmidecode, vulkan-tools, mesa-utils, edid-decode (`v4l-utils` on Arch), acpica (`iasl`) and fwupd. A package that fails to install is skipped. Apart from those packages it changes nothing on the machine. Through sudo it reads `dmesg`, `dmidecode` and the ACPI tables, minus MSDM/SLIC, which hold the Windows product key. It also decodes the tables to `.dsl` with `iasl`.
 
-It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addresses redacted, and the panel EDID with its serial number and date replaced. Attach that file to the device's hardware issue (ANAL-175 for the G14).
+It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addresses redacted, and the panel EDID with its serial number and date replaced. Attach that file to a [hardware report](https://github.com/Mhsbrian/OpenBook/issues/new?template=hardware_report.yml) for the machine (the G14's is on ANAL-175).
 
 ### Bring-up notes and risks
 1. **Android runs on the Radeon 890M.** Keep the MUX in Hybrid (iGPU) mode. In dGPU-only MUX mode the internal panel is wired to the NVIDIA GPU, which OpenBook cannot drive yet.

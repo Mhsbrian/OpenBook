@@ -1,0 +1,47 @@
+name: Hardware report
+description: Say what works on a laptop or PC we haven't tested, or ask for it to be supported.
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The most useful thing you can attach is the archive made by [`scripts/hw-inventory.sh`](https://github.com/Mhsbrian/OpenBook/blob/main/scripts/hw-inventory.sh), run on the machine under any Linux (a live USB is enough).
+        It redacts serial numbers, UUIDs and MAC addresses and skips the tables that hold the Windows product key. This issue is public, so still review the archive and redact personal information before posting.
+  - type: input
+    id: machine
+    attributes:
+      label: Laptop or PC
+      description: Maker and exact model.
+      placeholder: ASUS ROG Zephyrus G14 (2025), GA403WR
+    validations:
+      required: true
+  - type: input
+    id: chips
+    attributes:
+      label: Processor and graphics
+      placeholder: Ryzen AI 9 HX 370, Radeon 890M, RTX 5070 Ti Laptop GPU
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: OpenBook release you tried
+      description: Leave empty if you haven't run OpenBook on it yet.
+      placeholder: 0.1.0-preview.4
+  - type: textarea
+    id: result
+    attributes:
+      label: What works and what doesn't
+      description: Boot, display, touchpad, keyboard, Wi-Fi, Bluetooth, audio, suspend, apps. "Not tried" is a fine answer.
+  - type: textarea
+    id: inventory
+    attributes:
+      label: Hardware inventory
+      description: Drag the `anybook-hw-<board>-<date>.tar.gz` archive here.
+  - type: checkboxes
+    id: reviewed
+    attributes:
+      label: Before you post
+      options:
+        - label: I reviewed what I'm posting, the inventory archive included, and redacted personal information.
+          required: true

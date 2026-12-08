@@ -1,0 +1,13 @@
+name: Question or idea
+description: Ask how something works, or suggest something.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [README](https://github.com/Mhsbrian/OpenBook#readme) and [docs/STATUS.md](https://github.com/Mhsbrian/OpenBook/blob/main/docs/STATUS.md) answer the common questions. This issue is public: leave personal information out.
+  - type: textarea
+    id: text
+    attributes:
+      label: Your question or idea
+    validations:
+      required: true
