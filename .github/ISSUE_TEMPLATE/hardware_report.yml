@@ -5,8 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The most useful thing you can attach is the archive made by [`scripts/hw-inventory.sh`](https://github.com/Mhsbrian/OpenBook/blob/main/scripts/hw-inventory.sh), run on the machine under any Linux (a live USB is enough).
-        It redacts serial numbers, UUIDs and MAC addresses and skips the tables that hold the Windows product key. This issue is public, so still review the archive and redact personal information before posting.
+        This issue is public. Review everything you post and redact personal information: serial numbers, account names, addresses, keys.
   - type: input
     id: machine
     attributes:
@@ -34,14 +33,15 @@ body:
       label: What works and what doesn't
       description: Boot, display, touchpad, keyboard, Wi-Fi, Bluetooth, audio, suspend, apps. "Not tried" is a fine answer.
   - type: textarea
-    id: inventory
+    id: devices
     attributes:
-      label: Hardware inventory
-      description: Drag the `anybook-hw-<board>-<date>.tar.gz` archive here.
+      label: Devices
+      description: If the machine runs any Linux (a live USB is enough), the output of `lspci -nnk`. It lists the chips and the drivers they use.
+      render: text
   - type: checkboxes
     id: reviewed
     attributes:
       label: Before you post
       options:
-        - label: I reviewed what I'm posting, the inventory archive included, and redacted personal information.
+        - label: I reviewed what I'm posting and redacted personal information.
           required: true
