@@ -22,7 +22,7 @@
 #            GPU"). That is a hypothesis: no hardware has shown it. (dgpu-hda, below, has taken snd_hda_intel off
 #            the card's HDMI audio by then; an unbound function stays in D0, so that cuts no power.) On the G14 in
 #            Hybrid the arbiter does not name the RTX, whose panel is on the Radeon (the laptop's boot logs; the
-#            file itself is not read there yet), so the RTX reaches D3cold as before.
+#            file itself is not read there yet); with boot_vga=0 the existing power-management policy is retained.
 #            Volatile: a reboot undoes it. Never touches asus-wmi (dgpu_disable, gpu_mux_mode), which persist in
 #            firmware. Does nothing without an NVIDIA function.
 #   dgpu-hda Only the first of dgpu-pm's steps: unbind snd_hda_intel from the dGPU's HDMI-audio function. init runs it
