@@ -78,7 +78,7 @@ def make_root(run, name, stick_img, target_img, target_serial="internal0", mount
     """A fixture root: sysfs for a USB stick (sda) and an NVMe disk (nvme0n1); /dev/block links to the images.
     power: {supply: {attribute: value}} under /sys/class/power_supply (none by default, like a VM).
     firmware_fb: (vendor, device) of a graphics chip with no driver, whose picture the firmware's framebuffer
-    device (efi-framebuffer.0, bound to efidrm) shows as card0: the basic display."""
+    device (efi-framebuffer.0, bound to efidrm) shows as card0 with its one connector: the basic display."""
     root = f"{run}/roots/{name}"
     shutil.rmtree(root, ignore_errors=True)
     usb = "sys/devices/pci0000:00/0000:00:14.0/usb3/3-1"
@@ -132,6 +132,10 @@ def make_root(run, name, stick_img, target_img, target_serial="internal0", mount
         os.makedirs(f"{root}/sys/class/drm", exist_ok=True)
         os.symlink(f"../../../{chip}/efi-framebuffer.0/drm/card0", f"{root}/sys/class/drm/card0")
         os.symlink("../../../efi-framebuffer.0", f"{root}/{chip}/efi-framebuffer.0/drm/card0/device")
+        conn = f"{chip}/efi-framebuffer.0/drm/card0/card0-Unknown-1"
+        write_sys(root, f"{conn}/status", "connected")
+        write_sys(root, f"{conn}/modes", "1280x800")
+        os.symlink(f"../../../{conn}", f"{root}/sys/class/drm/card0-Unknown-1")
     return root
 
 
@@ -288,10 +292,14 @@ def main():
     # The basic display (ANAL-546): the only card is the firmware's framebuffer, on an NVIDIA chip with no driver.
     F = Engine(a.engine, make_root(run, "firmware-fb", stick, t, firmware_fb=(0x10de, 0x1c8c)), uuid, f"{run}/firmware-fb")
     rc, j, _ = F.run("hwinfo")
-    gfx = {c["id"]: c for c in j.get("hw", {}).get("components", [])}.get("gpu", {})
+    comp = {c["id"]: c for c in j.get("hw", {}).get("components", [])}
+    gfx, panel = comp.get("gpu", {}), comp.get("display", {})
     check("hwinfo", "the firmware's framebuffer is a limited display, not a GPU with a driver",
           gfx.get("state") == "limited" and gfx.get("detail") == "firmware_display" and
-          gfx.get("value") == "NVIDIA GPU 10de:1c8c" and j["hw"]["verdict"] == "limited", [gfx, j.get("hw", {}).get("verdict")])
+          gfx.get("value") == "NVIDIA GPU 10de:1c8c", gfx)
+    check("hwinfo", "its screen counts, so the PC is limited, not unsupported",
+          panel.get("state") == "ready" and panel.get("value") == "1280 × 800" and j["hw"]["verdict"] == "limited",
+          [panel, j.get("hw", {}).get("verdict")])
 
     before = sha_file(t)
     target = "nvme-QEMU_NVMe_Ctrl_internal0"
