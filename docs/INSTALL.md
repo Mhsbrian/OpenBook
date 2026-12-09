@@ -173,8 +173,8 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
    reached. "Safe graphics" doesn't help: it changes the GL driver, and these PCs have no display driver at all
    (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
    - **To show us what happened,** keep pressing a key as the stick starts and pick "OpenBook - save logs to this USB
-     stick". The firmware draws that menu, so it shows on any PC. Then wait: nothing appears, and the PC powers off
-     by itself after about 13 minutes.
+     stick". That menu uses the firmware's own console, not OpenBook's graphics. Then wait: nothing appears, and the
+     PC should power off by itself. In our VM run that took about 13 minutes.
    - The logs are in `openbook/logs/live-NNN/` on the stick's first partition (FAT32, named `OPENBOOK`).
      `summary.json` says whether the boot completed, and `collect-final.txt` lists the GPUs OpenBook found
      (`vendor.anybook.gpu.*`). They describe your hardware, so read them before you post them.
