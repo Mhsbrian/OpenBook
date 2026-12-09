@@ -98,7 +98,7 @@ What has been shown (as of 2026-10-31):
 All of it lives in `kernel/`, identical in both repositories.
 
 - **Version pin:** `kernel/patches/nvidia-open/PIN`, 615.78.08, built by Kleaf as external vendor modules of the G14
-  kernel `6.18.21-android17-5-g2461ae8277e6` (`kernel/devices/anybook/nvidia_open/`).
+  kernel (`kernel/devices/anybook/nvidia_open/`; `docs/kernel.md` has its release string).
 - **Seven patches to NVIDIA's tree** (`kernel/patches/nvidia-open/0001`–`0007`):
   - leave out the Tegra SoC code and NUMA onlining of coherent GPU memory on x86_64;
   - import Google's VFS symbol namespace;

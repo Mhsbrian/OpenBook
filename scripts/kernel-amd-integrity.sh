@@ -12,10 +12,11 @@
 # usage: kernel-amd-integrity.sh GKI_DIST [OUT_REPORT]
 #   GKI_DIST    dist of the normal build, e.g. ~/anybook/kernel/dist/anybook-amd-gbos-16302624
 #   OUT_REPORT  default GKI_DIST/integrity.txt; the second dist goes to GKI_DIST-integrity
+# env: ANYBOOK_KERNEL_SRC  the kernel tree (default ~/anybook/kernel/src), as for kernel-build.sh
 set -euo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "${ANYBOOK_IN_KERNEL_CONTAINER:-}" ] || exec "$R/scripts/kernel-docker.sh" "$R/scripts/kernel-amd-integrity.sh" "$@"
-A=${ANYBOOK_HOME:-$HOME/anybook}; K=$A/kernel; S=$K/src; L=$A/logs/kernel
+A=${ANYBOOK_HOME:-$HOME/anybook}; K=$A/kernel; S=${ANYBOOK_KERNEL_SRC:-$K/src}; L=$A/logs/kernel
 GA=$(realpath "$1"); GB=$GA-integrity; OUT=${2:-$GA/integrity.txt}
 LOG=$L/integrity-$(basename "$GA")-$(date +%Y%m%d-%H%M%S).log
 exec > >(tee -a "$LOG") 2>&1
