@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 14:10:00 +0000
+Subject: [PATCH] OPENBOOK: drm: no framebuffer from a buffer outside the
+ device's size limits
+
+A DRM device states the smallest and the largest framebuffer it takes
+(mode_config.min_width to max_height, which DrmDevice already reads),
+and the kernel refuses any other with EINVAL. The composer imports
+every layer's buffer as a framebuffer, in case a plane can show it. On
+a device with a narrow range each such buffer cost a PRIME import, a
+failed ADDFB2 and two error lines, "could not create drm fb -22" and
+"Failed to rm fb":
+
+- efidrm and simpledrm take no buffer smaller than the screen, which
+  leaves out every layer but a full-screen one (OpenBook's basic
+  display, ANAL-546);
+- virtio-gpu takes none below 32x32, such as a 24-pixel status bar.
+
+Check the size first. A buffer outside the limits gets no framebuffer,
+as before, and the client composes its layer.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ drm/DrmFbImporter.cpp | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drm/DrmFbImporter.cpp b/drm/DrmFbImporter.cpp
+index d8f5e1b..5fc285e 100644
+--- a/drm/DrmFbImporter.cpp
++++ b/drm/DrmFbImporter.cpp
+@@ -142,6 +142,18 @@ auto DrmFbCachedImporter::GetOrCreateFbId(BufferInfo *bo)
+     drm_fd_ = drm_->GetFd();
+   }
+ 
++  /* OpenBook: the device says which framebuffer sizes it takes, and the kernel
++   * refuses any other with EINVAL. efidrm and simpledrm take none smaller than
++   * the screen, virtio-gpu none below 32x32. Such a buffer never gets a
++   * framebuffer and the client composes its layer, so do not ask, and do not
++   * log two errors for every one of them. */
++  const auto [min_width, min_height] = drm_->GetMinResolution();
++  const auto [max_width, max_height] = drm_->GetMaxResolution();
++  if (bo->width < min_width || bo->height < min_height ||
++      bo->width > max_width || bo->height > max_height) {
++    return {};
++  }
++
+   /* Lookup DrmFbIdHandle in cache first. First handle serves as a cache key. */
+   GemHandle first_handle = 0;
+   auto err = drmPrimeFDToHandle(*drm_fd_, bo->prime_fds[0], &first_handle);

@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 14:00:00 +0000
+Subject: [PATCH] OPENBOOK: gralloc: allocate from the system dma-buf heap on
+ request
+
+A PC with no GPU driver in the image can still show a picture: the
+firmware's framebuffer, through the kernel's efidrm (ANAL-546). That
+device has no render node, and its card node cannot serve gralloc:
+whoever opens it first becomes DRM master, which has to be the
+composer, and Android's policy keeps apps away from card nodes, while
+the mapper runs in every app.
+
+So on such a boot the buffers come from the system dma-buf heap.
+anybook_gpu_probe sets vendor.minigbm.dma_heap=system, and
+init_try_nodes() then creates the driver on the dma_heap backend with
+no DRM device and opens no node in /dev/dri. Without the property
+nothing changes.
+
+The dma_heap backend so far allocated one-line R8 blobs only. It now
+takes the formats and uses of virtgpu's 2D mode, which serves the same
+software-rendered stack (ANGLE on SwiftShader), all linear:
+
+- ABGR8888, XBGR8888 and XRGB8888 for rendering and scanout (OpenBook's
+  efidrm takes Android's byte order), ARGB8888 and RGB565 for
+  rendering;
+- R8, R16, NV12, NV21, YVU420, Android's YV12, ABGR2101010 and
+  ABGR16161616F as texture sources, RGB888, BGR888 and P010 for the CPU;
+- flexible formats resolve as in virtgpu's 2D mode, and a scanout
+  request for any other format is dropped, so the composer falls back
+  to client composition.
+
+No combination carries BO_USE_PROTECTED, and bo_compute_metadata()
+checks the combination itself, so protected and unknown buffers are
+refused whoever asks. CPU access still goes through
+DMA_BUF_IOCTL_SYNC.
+
+The heap is opened read-only at the first allocation: read access is
+what Android's policy gives the allocator, and a process that only
+imports and maps buffers never opens it. A driver created with a heap
+fd of its own, as before, keeps using that fd.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ cros_gralloc/cros_gralloc_driver.cc |  12 ++
+ dma_heap.c                          | 177 ++++++++++++++++++++++++----
+ 2 files changed, 169 insertions(+), 20 deletions(-)
+
+diff --git a/cros_gralloc/cros_gralloc_driver.cc b/cros_gralloc/cros_gralloc_driver.cc
+index 26120e2..97b2242 100644
+--- a/cros_gralloc/cros_gralloc_driver.cc
++++ b/cros_gralloc/cros_gralloc_driver.cc
+@@ -134,6 +134,18 @@ static struct driver *init_try_nodes()
+ 	uint32_t min_card_node = DRM_CARD_NODE_START;
+ 	uint32_t max_card_node = (min_card_node + num_nodes);
+ 
++	/*
++	 * OpenBook: no DRM device to allocate on. The only display device is the firmware's framebuffer
++	 * (efidrm): it has no render node, and whoever opens its card node first becomes DRM master, which has
++	 * to be the composer. anybook_gpu_probe then names a dma-buf heap instead, and no node in /dev/dri is
++	 * opened here at all. A process that cannot read the property (an isolated app) gets no driver.
++	 */
++	const char *heap = drv_get_os_option("vendor.minigbm.dma_heap");
++	if (heap && !strcmp(heap, "system"))
++		return drv_create(-1, &backend_dma_heap);
++	if (heap && heap[0])
++		ALOGE("Ignoring vendor.minigbm.dma_heap=%s: only the system heap is known", heap);
++
+ 	/*
+ 	 * AnyBook: the render node of the GPU that drives the panel, which anybook_gpu_probe publishes at boot. It
+ 	 * is tried first, so gralloc never moves to another GPU (a dGPU in a hybrid laptop) whose node happens to
+diff --git a/dma_heap.c b/dma_heap.c
+index b3f9395..fc94ab4 100644
+--- a/dma_heap.c
++++ b/dma_heap.c
+@@ -8,7 +8,9 @@
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <poll.h>
++#include <pthread.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
+@@ -19,32 +21,97 @@
+ #include "external/dma-heap.h"
+ #include "util.h"
+ 
+-/* blob format only */
+-static const uint32_t dma_heap_blob_format = DRM_FORMAT_R8;
++/*
++ * OpenBook: this backend was written for one-line R8 blobs. It now also serves a whole software-rendered
++ * Android, on a PC whose only display device is the firmware's framebuffer (efidrm): that device has no
++ * render node, and its card node is the composer's alone. cros_gralloc creates the driver with no DRM
++ * device at all (drv->fd < 0) when vendor.minigbm.dma_heap says so.
++ *
++ * The formats and uses below are those of virtgpu's 2D mode, which serves the same SwiftShader stack. On
++ * top of them ABGR8888 and XBGR8888 are scanout formats: OpenBook's efidrm takes Android's byte order.
++ * Everything is linear and CPU-mapped. No combination carries BO_USE_PROTECTED, so protected buffers are
++ * refused.
++ */
++#define DMA_HEAP_SYSTEM "/dev/dma_heap/system"
+ 
+-/* all blob use flags */
+-static const uint64_t dma_heap_blob_use_flags =
+-    BO_USE_LINEAR | BO_USE_SW_MASK | BO_USE_GPU_DATA_BUFFER | BO_USE_SENSOR_DIRECT_DATA;
++/* SwiftShader's maxImageDimension2D and maxFramebufferWidth, as in virtgpu_virgl.c. */
++#define DMA_HEAP_MAX_TEXTURE_2D_SIZE 8192
+ 
+-static bool bo_is_supported(const struct bo *bo, const uint64_t *modifiers, uint32_t count)
++static const uint32_t scanout_formats[] = { DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888,
++					    DRM_FORMAT_XRGB8888 };
++
++static const uint32_t render_formats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_RGB565 };
++
++static const uint32_t texture_formats[] = { DRM_FORMAT_R8,	    DRM_FORMAT_R16,
++					    DRM_FORMAT_YVU420,	    DRM_FORMAT_NV12,
++					    DRM_FORMAT_NV21,	    DRM_FORMAT_YVU420_ANDROID,
++					    DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR16161616F };
++
++/* What the software camera and codecs ask for. No hardware is behind those uses here. */
++static const uint32_t camera_video_formats[] = { DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888,
++						 DRM_FORMAT_YVU420,   DRM_FORMAT_NV12,
++						 DRM_FORMAT_NV21,     DRM_FORMAT_YVU420_ANDROID };
++
++static pthread_mutex_t heap_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static bool is_scanout_format(uint32_t format)
+ {
+-	return bo->meta.height == 1 && bo->meta.format == dma_heap_blob_format &&
+-	       bo->meta.num_planes == 1 && !(bo->meta.use_flags & ~dma_heap_blob_use_flags) &&
+-	       (!count || drv_has_modifier(modifiers, count, DRM_FORMAT_MOD_LINEAR) ||
+-		drv_has_modifier(modifiers, count, DRM_FORMAT_MOD_INVALID));
++	for (size_t i = 0; i < ARRAY_SIZE(scanout_formats); i++) {
++		if (scanout_formats[i] == format)
++			return true;
++	}
++	return false;
++}
++
++static bool is_linear(const uint64_t *modifiers, uint32_t count)
++{
++	return !count || drv_has_modifier(modifiers, count, DRM_FORMAT_MOD_LINEAR) ||
++	       drv_has_modifier(modifiers, count, DRM_FORMAT_MOD_INVALID);
++}
++
++/*
++ * The heap to allocate from: the fd the driver was created with, or the system heap, opened at the first
++ * allocation. A process that only imports and maps buffers, as every app does, never opens it. Read access
++ * is all Android's policy gives the allocator on the heap; the dma-bufs it hands out are read-write.
++ */
++static int dma_heap_get_fd(struct driver *drv)
++{
++	int fd;
++
++	pthread_mutex_lock(&heap_lock);
++	if (drv->fd < 0) {
++		fd = open(DMA_HEAP_SYSTEM, O_RDONLY | O_CLOEXEC);
++		if (fd < 0) {
++			fd = -errno;
++			drv_loge("cannot open %s: %s\n", DMA_HEAP_SYSTEM, strerror(-fd));
++		} else {
++			drv->fd = fd;
++		}
++	} else {
++		fd = drv->fd;
++	}
++	pthread_mutex_unlock(&heap_lock);
++
++	return fd;
+ }
+ 
+ static int dma_heap_bo_compute_metadata(struct bo *bo, uint32_t width, uint32_t height,
+ 					uint32_t format, uint64_t use_flags,
+ 					const uint64_t *modifiers, uint32_t count)
+ {
+-	if (!bo_is_supported(bo, modifiers, count))
++	uint32_t stride;
++
++	if (!is_linear(modifiers, count) || !drv_get_combination(bo->drv, format, use_flags))
+ 		return -EINVAL;
+ 
+-	bo->meta.sizes[0] = bo->meta.width;
+-	bo->meta.total_size = bo->meta.width;
++	/* HAL_PIXEL_FORMAT_Y16 wants a width of whole 16 pixels (drv_dumb_bo_create_ex()). */
++	if (format == DRM_FORMAT_R16)
++		width = ALIGN(width, 16);
+ 
+-	return 0;
++	/* The strides of Android's YV12 are aligned in drv_stride_from_format() and drv_bo_from_format(). */
++	stride = drv_stride_from_format(format, width, 0);
++
++	return drv_bo_from_format(bo, stride, 1, height, format);
+ }
+ 
+ static int dma_heap_bo_create_from_metadata(struct bo *bo)
+@@ -53,9 +120,16 @@ static int dma_heap_bo_create_from_metadata(struct bo *bo)
+ 		.len = bo->meta.total_size,
+ 		.fd_flags = O_RDWR | O_CLOEXEC,
+ 	};
+-	int ret;
++	int fd, ret;
+ 
+-	ret = ioctl(bo->drv->fd, DMA_HEAP_IOCTL_ALLOC, &args);
++	if (!bo->meta.total_size)
++		return -EINVAL;
++
++	fd = dma_heap_get_fd(bo->drv);
++	if (fd < 0)
++		return fd;
++
++	ret = ioctl(fd, DMA_HEAP_IOCTL_ALLOC, &args);
+ 	if (ret)
+ 		return -errno;
+ 
+@@ -73,7 +147,7 @@ static int dma_heap_bo_import(struct bo *bo, struct drv_import_fd_data *data)
+ {
+ 	int fd;
+ 
+-	if (!bo_is_supported(bo, &data->format_modifier, 1))
++	if (!is_linear(&data->format_modifier, 1))
+ 		return -EINVAL;
+ 
+ 	if (data->fds[0] < 0 || data->offsets[0])
+@@ -147,12 +221,74 @@ static int dma_heap_bo_flush(struct bo *bo, struct mapping *mapping)
+ 
+ static int dma_heap_init(struct driver *drv)
+ {
+-	drv_add_combinations(drv, &dma_heap_blob_format, 1, &LINEAR_METADATA,
+-			     dma_heap_blob_use_flags);
++	drv_add_combinations(drv, scanout_formats, ARRAY_SIZE(scanout_formats), &LINEAR_METADATA,
++			     BO_USE_RENDER_MASK | BO_USE_SCANOUT);
++	drv_add_combinations(drv, render_formats, ARRAY_SIZE(render_formats), &LINEAR_METADATA,
++			     BO_USE_RENDER_MASK);
++	drv_modify_combination(drv, DRM_FORMAT_ABGR8888, &LINEAR_METADATA, BO_USE_CURSOR);
++	drv_modify_combination(drv, DRM_FORMAT_ARGB8888, &LINEAR_METADATA, BO_USE_CURSOR);
++	drv_add_combinations(drv, texture_formats, ARRAY_SIZE(texture_formats), &LINEAR_METADATA,
++			     BO_USE_TEXTURE_MASK);
++	drv_add_combination(drv, DRM_FORMAT_RGB888, &LINEAR_METADATA, BO_USE_SW_MASK);
++	drv_add_combination(drv, DRM_FORMAT_BGR888, &LINEAR_METADATA, BO_USE_SW_MASK);
++	drv_add_combination(drv, DRM_FORMAT_P010, &LINEAR_METADATA,
++			    BO_USE_TEXTURE | BO_USE_SW_MASK | BO_USE_CAMERA_READ |
++				BO_USE_CAMERA_WRITE);
++
++	/* R8 is also the blob format: sensor direct channels and GPU data buffers. */
++	drv_modify_combination(drv, DRM_FORMAT_R8, &LINEAR_METADATA,
++			       BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE | BO_USE_HW_VIDEO_DECODER |
++				   BO_USE_HW_VIDEO_ENCODER | BO_USE_SENSOR_DIRECT_DATA |
++				   BO_USE_GPU_DATA_BUFFER);
++	drv_modify_combination(drv, DRM_FORMAT_R16, &LINEAR_METADATA,
++			       BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE | BO_USE_HW_VIDEO_DECODER);
++	for (size_t i = 0; i < ARRAY_SIZE(camera_video_formats); i++)
++		drv_modify_combination(drv, camera_video_formats[i], &LINEAR_METADATA,
++				       BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE |
++					   BO_USE_HW_VIDEO_DECODER | BO_USE_HW_VIDEO_ENCODER);
+ 
+ 	return 0;
+ }
+ 
++/* As virtgpu's 2D mode resolves them, except that three formats can be scanned out, not one. */
++static void dma_heap_resolve_format_and_use_flags(struct driver *drv, uint32_t format,
++						  uint64_t use_flags, uint32_t *out_format,
++						  uint64_t *out_use_flags)
++{
++	*out_format = format;
++	*out_use_flags = use_flags;
++
++	switch (format) {
++	case DRM_FORMAT_FLEX_IMPLEMENTATION_DEFINED:
++		/* Camera subsystem requires NV12. */
++		if (use_flags & (BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE)) {
++			*out_format = DRM_FORMAT_NV12;
++		} else {
++			*out_format = DRM_FORMAT_XBGR8888;
++			*out_use_flags &= ~BO_USE_HW_VIDEO_ENCODER;
++		}
++		break;
++	case DRM_FORMAT_FLEX_YCbCr_420_888:
++		*out_format = DRM_FORMAT_YVU420_ANDROID;
++		*out_use_flags |= BO_USE_LINEAR;
++		break;
++	case DRM_FORMAT_YVU420_ANDROID:
++		*out_use_flags |= BO_USE_LINEAR;
++		break;
++	default:
++		break;
++	}
++
++	/* The composer falls back to client composition for what the one plane cannot show. */
++	if (!is_scanout_format(*out_format))
++		*out_use_flags &= ~BO_USE_SCANOUT;
++}
++
++static uint32_t dma_heap_get_max_texture_2d_size(struct driver *drv)
++{
++	return DMA_HEAP_MAX_TEXTURE_2D_SIZE;
++}
++
+ const struct backend backend_dma_heap = {
+ 	.name = "dma_heap",
+ 	.init = dma_heap_init,
+@@ -165,5 +301,6 @@ const struct backend backend_dma_heap = {
+ 	.bo_unmap = drv_bo_munmap,
+ 	.bo_invalidate = dma_heap_bo_invalidate,
+ 	.bo_flush = dma_heap_bo_flush,
+-	.resolve_format_and_use_flags = drv_resolve_format_and_use_flags_helper,
++	.resolve_format_and_use_flags = dma_heap_resolve_format_and_use_flags,
++	.get_max_texture_2d_size = dma_heap_get_max_texture_2d_size,
+ };
