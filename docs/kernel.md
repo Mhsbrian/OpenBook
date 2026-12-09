@@ -465,7 +465,8 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 - **Patch 0004** adds 33 symbols to `anybook_amd` for the external `nouveau.ko` (`kernel/devices/anybook/nvidia/`).
   - They are on no x86_64 list yet: DRM GEM core, maple tree, KMS property/plane helpers, LED suspend, three
     exports that were protected from unsigned modules, and a few more.
-  - `common` becomes `206eb00bd0c4`. The kernel, `system_dlkm` and all vendor modules are rebuilt.
+  - `common` becomes `be6efe7450a2`, the commit `kernel/patches/nouveau/BASE` names. The kernel, `system_dlkm` and
+    all vendor modules are rebuilt.
 - **Nothing else changed:** every existing export keeps its CRC, and every module keeps its exports, imports and
   code (checked by a rebuild comparison).
 - **The fragment** (`anybook_nvidia.fragment`, through `nvidia/Kconfig.ext`) adds only `drm_gpuvm.ko`.
@@ -481,7 +482,9 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
   (`kernel/devices/anybook/nvidia_open/`). `scripts/kernel-amd-apply.sh` prepares the tree through
   `scripts/kernel-nvidia-open-apply.sh`.
 - **Patch 0005** adds the 61 symbols to `anybook_amd`: 53 new exports, and 8 that were protected from unsigned
-  modules. No existing export or CRC changes. Release string `6.18.21-android17-5-g2461ae8277e6`.
+  modules. No existing export or CRC changes. Release string `6.18.21-android17-5-g9b44ee6e3b4b`.
+  - The previews up to 0.1.0-preview.4 say `-g2461ae8277e6`: the same source tree, committed in the history from
+    before this repository went public. The patches here give `9b44ee6e3b4b` on every machine.
 - **`kernel/patches/build-kernel/0001`** keeps `filp_open`, `kernel_read` and `kernel_write` on the AnyBook list
   despite Google's denylist: NVIDIA's runtime D3 and video-memory saving need them. The owner approved it for own use
   (2026-10-26).
