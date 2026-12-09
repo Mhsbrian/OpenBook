@@ -66,6 +66,7 @@ const Expectation kExpectations[] = {
          {"virtio", "1af4:1050", "virtio_gpu", "drm", "amd", "0000:00:02.0", "card0", "", "unknown", "absent", ""}},
         {"radeon-legacy.txt", {"none", "", "", "", "amd", "", "", "", "unknown", "absent", "no-display-gpu"}},
         {"no-gpu.txt", {"none", "", "", "", "", "", "", "", "unknown", "absent", "no-display-gpu"}},
+        {"vm-std-vga.txt", {"none", "", "", "", "0x1234", "", "", "", "unknown", "absent", "no-display-gpu"}},
         // ANAL-246: the G14's MUX states, with connectors and render nodes.
         {"g14-hybrid.txt",
          {"amdgpu", "1002:150e", "amdgpu", "drm", "nvidia", "0000:65:00.0", "card1", "renderD128", "hybrid", "present",
@@ -105,6 +106,46 @@ TEST(GpuProbe, Fixtures) {
         EXPECT_EQ(r.dgpu, e.want.dgpu);
         EXPECT_EQ(r.note, e.want.note);
     }
+}
+
+// hal=none: the line `anybook_gpu_probe --none` writes to the kernel log and logcat. It says that nothing will be
+// drawn, names each display controller by PCI ID and driver, and carries the decision's others, dgpu and note.
+TEST(GpuProbe, NoDisplayLine) {
+    const std::string lead =
+            "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, and found none it can use. "
+            "Nothing will be drawn on the screen. Display controllers: ";
+    const struct {
+        const char* fixture;
+        const char* tail;
+    } cases[] = {
+            {"nvidia-only.txt", "10de:2684 (driver nvidia). others=nvidia dgpu=present note=no-display-gpu"},
+            {"vm-std-vga.txt", "1234:1111 (no driver). others=0x1234 dgpu=absent note=no-display-gpu"},
+            {"no-gpu.txt", "none. others=- dgpu=absent note=no-display-gpu"},
+            {"radeon-legacy.txt", "1002:6779 (driver radeon). others=amd dgpu=absent note=no-display-gpu"},
+            {"g14-ultimate-no-nouveau.txt",
+             "10de:2f58 (no driver), 1002:150e (driver amdgpu). others=amd,nvidia dgpu=display note=no-display-gpu"},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.fixture);
+        const Fixture f = LoadFixture(c.fixture);
+        const Result r = Decide(f.devices, f.fw);
+        ASSERT_EQ(r.hal, "none");
+        EXPECT_EQ(NoDisplayLine(f.devices, r.others, r.dgpu, r.note), lead + c.tail);
+    }
+    // One kernel log record holds about 1000 characters: a machine with many controllers names the first 8.
+    std::vector<Device> many;
+    for (int i = 0; i < 11; i++) {
+        many.push_back({.source = "pci", .node = "0000:0" + std::to_string(i % 10) + ":00.0", .vendor = 0x10de,
+                        .device = static_cast<uint32_t>(0x2000 + i), .pci_class = 0x030000});
+    }
+    const std::string line = NoDisplayLine(many, "nvidia", "present", "no-display-gpu");
+    EXPECT_NE(line.find("10de:2007 (no driver) and 3 more. others=nvidia"), std::string::npos) << line;
+    EXPECT_EQ(line.find("10de:2008"), std::string::npos) << line;
+    EXPECT_LT(line.size(), 900u);
+    // DRM cards and render nodes are the same GPUs again: only the PCI functions are named.
+    EXPECT_NE(NoDisplayLine({{.source = "drm", .node = "card0", .vendor = 0x10de, .device = 0x2684}}, "", "", "")
+                      .find("Display controllers: none. others=- dgpu=- note=-"),
+              std::string::npos);
 }
 
 TEST(GpuProbe, ParseRejectsGarbage) {

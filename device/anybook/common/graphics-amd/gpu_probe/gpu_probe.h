@@ -71,4 +71,10 @@ Pins FindPins(const std::string& sysfs, const std::string& dev, const std::strin
 // card that drives the connected panel wins.
 Result Decide(const std::vector<Device>& devices, const openbook::gfx::Firmware& fw = {});
 
+// hal=none in one plain line, for the kernel log and logcat: that nothing will be drawn, and what was found. It
+// names the display controllers among DEVICES by PCI ID and bound driver, then the decision's OTHERS, DGPU and NOTE
+// (vendor.anybook.gpu.*), "-" for an empty one.
+std::string NoDisplayLine(const std::vector<Device>& devices, const std::string& others, const std::string& dgpu,
+                          const std::string& note);
+
 }  // namespace anybook::gpu_probe

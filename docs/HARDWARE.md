@@ -84,8 +84,8 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 
 ## PCs without a Radeon GPU
 
-Not supported yet: the image starts on them but draws nothing (`docs/INSTALL.md` §8). Seen in a VM whose display
-adapter has no driver in the image (2026-12-09, ANAL-544); not yet run on such a PC.
+Not supported yet: the image starts on them but draws nothing (`docs/INSTALL.md` §8). Checked in a VM whose display
+adapter has no driver in the image, not yet on such a PC.
 
 - **Why nothing is drawn.**
   - `anybook_gpu_probe` picks the graphics HALs from the GPU that drives the screen (`docs/graphics-amd.md`). It knows
@@ -97,8 +97,19 @@ adapter has no driver in the image (2026-12-09, ANAL-544); not yet run on such a
   - Nothing falls back to the picture the firmware set up. The GKI has no firmware-framebuffer driver
     (`CONFIG_DRM_SIMPLEDRM`, `CONFIG_DRM_EFIDRM` and `CONFIG_FB` are off) and no console on the screen
     (`console=ttynull`, no `CONFIG_VT`).
-- **Boot messages on the screen.** The kernel has `CONFIG_EFI_EARLYCON=y`. With `earlycon=efifb keep_bootcon` added
-  to a boot entry's options, the kernel and init log scroll on the firmware's screen (VM, 2026-12-09).
+- **It says so.** With `hal=none`, init runs `anybook_gpu_probe --none`, which writes one line to the kernel log and
+  to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it, and the probe's
+  `others`, `dgpu` and `note`. init repeats it after each failed start of the allocator, about every 5 s, so it
+  stays among the latest messages (`docs/graphics-amd.md`, "Unknown GPUs").
+- **Boot messages on the screen.** The stick's "OpenBook - show boot messages" entry adds
+  `earlycon=efifb keep_bootcon` to the kernel's options (the kernel has `CONFIG_EFI_EARLYCON=y`). The kernel and init
+  log then scroll on the firmware's screen, that line among them. It is not the default entry: the early console
+  goes on writing to the firmware framebuffer's address after a GPU driver has taken that memory over, and every
+  line it scrolls is slow, so the start takes longer.
+- **The firmware's display GPU stays powered.** `openbook-pc-setup dgpu-pm` powers down an NVIDIA GPU that no driver
+  drives (`docs/g14-product.md`, "dGPU"), except a card whose `boot_vga` reads 1: the firmware's picture, and the
+  boot messages on it, may need that card's power. A precaution, not confirmed on hardware. `boot_vga` exists only
+  on VGA-class devices, so a GPU of the 3D-controller class is power-managed as before.
 - **NVIDIA.** The image carries NVIDIA's open driver, but loads it only after boot, in Hybrid mode, for apps
   (`docs/nvidia-open.md`). Nothing drives a display through it yet.
   - That driver covers Turing and later: GTX 16, RTX 20 and newer (NVIDIA's `README.md` at 615.78.08).

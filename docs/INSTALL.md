@@ -62,6 +62,7 @@ other tools neither check the target nor keep the stick's logs.
 | OpenBook | The normal live session. Changes stay on the stick |
 | OpenBook - save logs to this USB stick | Same session, but it saves logs to the stick and powers off by itself |
 | OpenBook - safe graphics (Mesa GL, no ANGLE) | If the screen stays black or garbled on a Radeon. There is also a "save logs" version |
+| OpenBook - show boot messages | The normal session, with the kernel's messages on the screen while it starts. For finding out why the screen stays black (§8, item 8), not for normal use |
 | OpenBook - start fresh (erase this stick's saved data) | Throw away the live session's data and start again |
 | OpenBook - serial console (virtual machines) | VMs only |
 | Check entries ("power check", "ARM apps check", …) | Test sticks only. Each says how long it runs; they power off by themselves |
@@ -172,13 +173,20 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
    but nothing is drawn: the screen keeps the firmware's last picture or stays black, and the installer is never
    reached. "Safe graphics" doesn't help: it changes the GL driver, and these PCs have no display driver at all
    (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
-   - **To show us what happened,** keep pressing a key as the stick starts and pick "OpenBook - save logs to this USB
-     stick". That menu uses the firmware's own console, not OpenBook's graphics. Then wait: nothing appears, and the
-     PC should power off by itself. In our VM run that took about 13 minutes.
+   - **To see why on the screen,** keep pressing a key as the stick starts and pick "OpenBook - show boot messages".
+     That menu uses the firmware's own console, not OpenBook's graphics. The kernel's messages then scroll on the
+     screen, and on such a PC they never stop. Every few seconds one of them begins
+     `anybook_gpu_probe: No usable GPU` and lists the display controllers OpenBook found. Hold the power button to
+     switch the PC off.
+   - **To send us the logs,** pick "OpenBook - save logs to this USB stick" in the same menu. Nothing appears: the
+     session waits 10 minutes for the desktop, saves the logs, then powers the PC off.
    - The logs are in `openbook/logs/live-NNN/` on the stick's first partition (FAT32, named `OPENBOOK`).
-     `summary.json` says whether the boot completed, and `collect-final.txt` lists the GPUs OpenBook found
-     (`vendor.anybook.gpu.*`). They describe your hardware, so read them before you post them.
-   - Seen in a VM whose display adapter has no driver in the image (2026-12-09). Not yet run on an NVIDIA-only PC.
+     `summary.json` says whether the boot completed, `collect-final.txt` lists the GPUs OpenBook found
+     (`vendor.anybook.gpu.*`), and `dmesg.txt` has the `anybook_gpu_probe` line. They describe your hardware, so
+     read them before you post them.
+   - The "show boot messages" entry and the `anybook_gpu_probe` line are new after 0.1.0-preview.4; an older stick
+     can still save its logs. Checked in a VM whose display adapter has no driver in the image, not yet on an
+     NVIDIA-only PC.
 
 ## 9. Release checklist (the owner approves before anything is published)
 

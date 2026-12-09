@@ -20,7 +20,13 @@
 //   vendor.anybook.gpu.display_card, vendor.anybook.gpu.render_node   the same names, or "none"
 // It waits up to --wait-ms for them to appear, and pins nothing it cannot find.
 //
-// usage: anybook_gpu_probe [--sysfs DIR] [--fw DIR] [--dev DIR] [--list | --dry-run | --from FILE | --pin [--wait-ms N]]
+// --none, after the HAL event of hal=none and again after each failed start of the allocator: one plain line in the
+// kernel log and in logcat that says nothing will be drawn and what was found (gpu_probe.h's NoDisplayLine). No HAL
+// is chosen in that state, so nothing else would say why the screen stays as the firmware left it. init runs it as
+// root, the only user that may write the kernel log, and with no capabilities.
+//
+// usage: anybook_gpu_probe [--sysfs DIR] [--fw DIR] [--dev DIR]
+//                          [--list | --dry-run | --from FILE | --pin [--wait-ms N] | --none]
 //   --list      print the GPUs found, one per line (the format of gpu_probe/testdata)
 //   --dry-run   print the decision instead of setting properties
 //   --from FILE decide from a --list capture instead of sysfs (implies --dry-run)
@@ -47,12 +53,13 @@ namespace {
 
 // A line for the record: the kernel log and logcat on Android (gfx_util.h's KernelLog), stdout elsewhere. As user
 // system the probe may not open /dev/kmsg itself, and at early init logd is not up yet, so --pin, which runs once it
-// is, repeats the early decision.
-void Note(const std::string& line) {
+// is, repeats the early decision, and --none, which runs as root, says what hal=none means.
+void Note(const std::string& line, bool error = false) {
 #ifdef __ANDROID__
-    openbook::gfx::util::KernelLog("anybook_gpu_probe", line);
-    __android_log_write(ANDROID_LOG_INFO, "anybook_gpu_probe", line.c_str());
+    openbook::gfx::util::KernelLog("anybook_gpu_probe", line, error ? 3 : 6);
+    __android_log_write(error ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "anybook_gpu_probe", line.c_str());
 #else
+    (void)error;
     printf("anybook_gpu_probe: %s\n", line.c_str());
 #endif
 }
@@ -88,12 +95,12 @@ int Pin(const std::string& sysfs, const std::string& dev, const std::string& slo
 
 int main(int argc, char** argv) {
     std::string sysfs = "/sys", fw_dir = "/sys/devices/platform/asus-nb-wmi", dev = "/dev/dri", from;
-    bool list = false, dry_run = false, pin = false;
+    bool list = false, dry_run = false, pin = false, none = false;
     int wait_ms = 5000;
     auto usage = [&]() {
         fprintf(stderr,
                 "usage: %s [--sysfs DIR] [--fw DIR] [--dev DIR] [--list | --dry-run | --from FILE | --pin "
-                "[--wait-ms N]]\n",
+                "[--wait-ms N] | --none]\n",
                 argv[0]);
         return 2;
     };
@@ -115,6 +122,8 @@ int main(int argc, char** argv) {
             dry_run = true;
         } else if (!strcmp(argv[i], "--pin")) {
             pin = true;
+        } else if (!strcmp(argv[i], "--none")) {
+            none = true;
         } else {
             return usage();
         }
@@ -169,6 +178,31 @@ int main(int argc, char** argv) {
     if (list) {
         if (fw.present) printf("%s\n", FormatFirmware(fw).c_str());
         for (const auto& d : devices) printf("%s\n", Format(d).c_str());
+        return 0;
+    }
+
+    if (none) {
+        // What early init decided, which is what init acted on; off Android, the decision from these inputs.
+#ifdef __ANDROID__
+        auto prop = [](const char* name) { return android::base::GetProperty(name, ""); };
+        const std::string hal = prop("vendor.anybook.gpu.hal"), others = prop("vendor.anybook.gpu.others"),
+                          dgpu = prop("vendor.anybook.gpu.dgpu"), note = prop("vendor.anybook.gpu.note");
+#else
+        const Result d = Decide(devices, fw);
+        const std::string hal = d.hal, others = d.others, dgpu = d.dgpu, note = d.note;
+#endif
+        if (hal.empty()) {
+            // The early probe did not get as far as its decision, and init took the event of hal=none all the same.
+            Note("The early probe published no decision (vendor.anybook.gpu.hal is unset), so no graphics HAL was "
+                 "chosen. Nothing will be drawn on the screen.",
+                 true);
+            return 0;
+        }
+        if (hal != "none") {
+            Note("--none: hal=" + hal + ", not none; nothing to say");
+            return 0;
+        }
+        Note(NoDisplayLine(devices, others, dgpu, note), true);
         return 0;
     }
 
