@@ -93,7 +93,8 @@ Each feature carries its state and where it was shown to work.
 | Wallpaper & style › Icons: Style (Default or Minimal), Shape and Names, as on Googlebook, on every launcher surface | Released *(preview.4)* | VM |
 | **OpenBook Themes:** pick, edit and apply a whole look (wallpaper, light or dark, colour, contrast, app icons, pointer, sounds) from four built-in themes, with a live launcher preview and Undo. An apply cut short is finished or rolled back at the next start ([design](docs/themes-design.md)) | Released *(preview.4)* | VM: `userdebug` and `user` builds |
 | Icon packs you install, and any one app's icon, on the taskbar, All Apps, the desktop, Overview and Alt-Tab. OpenBook ships no packs | Released *(preview.4)* | VM |
-| Themed icons outside the launcher, font pairings, theme files, day-and-night themes and a theme from any picture ([design](docs/theme-engine.md)) | Planned | not yet |
+| The icon you chose for an app (from an icon pack, or your own picture) in window headers, the splash screen, notifications, Settings and the share sheet, not only in the launcher. The package installer, permission dialogs, the device-admin screen and the biometric prompt keep an app's real icon ([design](docs/theme-engine.md)) | On `main` | VM |
+| Font pairings, theme files, day-and-night themes and a theme from any picture ([design](docs/theme-engine.md)) | Planned | not yet |
 
 ### Setup
 

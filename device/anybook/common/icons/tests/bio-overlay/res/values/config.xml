@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The OpenBook Authors
+     SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- BiometricPromptLogoProvider compares these with the package name. -->
+    <string-array name="config_useActivityLogoForBiometricPrompt" translatable="false">
+        <item>dev.openbook.test.chosenicons</item>
+    </string-array>
+</resources>

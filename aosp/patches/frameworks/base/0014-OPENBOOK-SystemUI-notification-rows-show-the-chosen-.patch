@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: SystemUI: notification rows show the chosen app
+ icon
+
+A notification row's app icon is the icon a person chose for the app,
+when there is one (ChosenIcons, asked by package). AOD's skeleton icons
+keep the app's own: their cache isn't kept per user.
+
+When ChosenIcons' generation moves, the rows' icon cache is dropped and
+ViewConfigCoordinator inflates the posted notifications again, as for a
+density change.
+---
+ .../coordinator/ViewConfigCoordinator.kt      | 10 +++++++
+ .../row/icon/AppIconProviderImpl.kt           | 28 +++++++++++++++----
+ 2 files changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/ViewConfigCoordinator.kt b/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/ViewConfigCoordinator.kt
+index 9785d54207e4..5ed63461a4d0 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/ViewConfigCoordinator.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/ViewConfigCoordinator.kt
+@@ -16,12 +16,14 @@
+ 
+ package com.android.systemui.statusbar.notification.collection.coordinator
+ 
++import android.content.Context
+ import android.util.Log
+ import com.android.app.tracing.traceSection
+ import com.android.internal.widget.MessagingGroup
+ import com.android.internal.widget.MessagingMessage
+ import com.android.keyguard.KeyguardUpdateMonitor
+ import com.android.keyguard.KeyguardUpdateMonitorCallback
++import com.android.launcher3.icons.ChosenIcons
+ import com.android.systemui.shade.ShadeDisplayAware
+ import com.android.systemui.statusbar.NotificationLockscreenUserManager
+ import com.android.systemui.statusbar.NotificationLockscreenUserManager.UserChangedListener
+@@ -47,8 +49,15 @@ internal constructor(
+     private val mGutsManager: NotificationGutsManager,
+     private val mKeyguardUpdateMonitor: KeyguardUpdateMonitor,
+     private val colorUpdateLogger: ColorUpdateLogger,
++    @ShadeDisplayAware private val context: Context,
+ ) : Coordinator, ConfigurationController.ConfigurationListener {
+ 
++    // OpenBook: posted notifications draw their app's icon again when a chosen icon changes
++    // (ChosenIcons).
++    private val iconsChanged = Runnable {
++        context.mainExecutor.execute { updateNotificationsOnDensityOrFontScaleChanged() }
++    }
++
+     private var mIsSwitchingUser = false
+     private var mReinflateNotificationsOnUserSwitched = false
+     private var mDispatchUiModeChangeOnUserSwitched = false
+@@ -86,6 +95,7 @@ internal constructor(
+         mLockscreenUserManager.addUserChangedListener(mUserChangedListener)
+         mConfigurationController.addCallback(this)
+         mKeyguardUpdateMonitor.registerCallback(mKeyguardUpdateCallback)
++        ChosenIcons.get(context).addListener(iconsChanged)
+     }
+ 
+     override fun onDensityOrFontScaleChanged() {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/icon/AppIconProviderImpl.kt b/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/icon/AppIconProviderImpl.kt
+index c98417d50c4b..9d5ae7d32bdb 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/icon/AppIconProviderImpl.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/icon/AppIconProviderImpl.kt
+@@ -29,6 +29,7 @@ import com.android.internal.R
+ import com.android.launcher3.icons.BaseIconFactory
+ import com.android.launcher3.icons.BaseIconFactory.IconOptions
+ import com.android.launcher3.icons.BitmapInfo
++import com.android.launcher3.icons.ChosenIcons
+ import com.android.launcher3.icons.mono.ColorList
+ import com.android.launcher3.icons.mono.MonoIconThemeController
+ import com.android.launcher3.util.UserIconInfo
+@@ -52,7 +53,7 @@ class AppIconProviderImpl
+ constructor(
+     @ShadeDisplayAware private val sysuiContext: Context,
+     dumpManager: DumpManager,
+-    systemClock: SystemClock,
++    private val systemClock: SystemClock,
+     private val appIconHelper: AppIconHelper,
+ ) : AppIconProvider, Dumpable {
+     init {
+@@ -116,7 +117,13 @@ constructor(
+             )
+ 
+     /** Cache of standard-appearance icons as used in the notification row and guts */
+-    private val standardCache = AppIconCache(systemClock = systemClock)
++    @Volatile private var standardCache = AppIconCache(systemClock = systemClock)
++
++    // OpenBook: the row shows the icon chosen for the app, and starts a new cache when one changes
++    // or arrives late (ChosenIcons): AppIconCache's purge keeps entries a while. AOD's skeleton
++    // icons keep the app's own.
++    private val chosenIcons = ChosenIcons.get(sysuiContext)
++    @Volatile private var iconsGeneration = chosenIcons.generation()
+ 
+     /** Cache of black and white icons for use on AOD */
+     private val skeletonCache = AppIconCache(systemClock = systemClock)
+@@ -125,8 +132,13 @@ constructor(
+         packageName: String,
+         userHandle: UserHandle,
+         instanceKey: String,
+-    ): Drawable =
+-        standardCache.getOrFetchAppIcon(
++    ): Drawable {
++        val generation = chosenIcons.generation()
++        if (generation != iconsGeneration) {
++            iconsGeneration = generation
++            standardCache = AppIconCache(systemClock = systemClock)
++        }
++        return standardCache.getOrFetchAppIcon(
+             packageName = packageName,
+             userHandle = userHandle,
+             drawableInstanceKey = instanceKey,
+@@ -134,8 +146,9 @@ constructor(
+                 it.createIconDrawable(themed = notificationsRedesignThemedAppIcons())
+             },
+         ) {
+-            fetchAppIconBitmapInfo(standardIconFactory, packageName, userHandle)
++            fetchAppIconBitmapInfo(standardIconFactory, packageName, userHandle, chosen = true)
+         }
++    }
+ 
+     override fun getOrFetchSkeletonAppIcon(packageName: String, userHandle: UserHandle): Drawable =
+         skeletonCache.getOrFetchAppIcon(
+@@ -154,8 +167,11 @@ constructor(
+         iconFactory: BaseIconFactory,
+         packageName: String,
+         userHandle: UserHandle,
++        chosen: Boolean = false,
+     ): BitmapInfo {
+-        val icon = appIconHelper.getUnbadgedIcon(packageName, userHandle)
++        val icon =
++            (if (chosen) chosenIcons.forPackage(packageName, userHandle.identifier, densityDpi) else null)
++                ?: appIconHelper.getUnbadgedIcon(packageName, userHandle)
+         val options = iconOptions(appIconHelper.getUserIconInfo(userHandle))
+         return iconFactory.createBadgedIconBitmap(icon, options)
+     }
