@@ -14,6 +14,15 @@
 #              - give snd_hda_intel a non-zero power_save (10 s, as desktop Linux does).
 #            When a driver drives the display function (nouveau, ANAL-239) its runtime PM is the driver's: nouveau
 #            allows it itself with nouveau.runpm=1 (modules.options); its state is logged, nothing is written.
+#            A card the firmware's picture is on stays powered (ANAL-545): when no driver drives a display function
+#            whose boot_vga reads 1 (the kernel's VGA arbiter names the boot display there), this step writes
+#            nothing on that card, its other functions included, whether or not the machine has another GPU. With
+#            auto, the root port above it could suspend or cut the slot's power, and take away the only picture such
+#            a machine shows: the firmware's, with the boot messages on it (docs/HARDWARE.md, "PCs without a Radeon
+#            GPU"). That is a hypothesis: no hardware has shown it. (dgpu-hda, below, has taken snd_hda_intel off
+#            the card's HDMI audio by then; an unbound function stays in D0, so that cuts no power.) On the G14 in
+#            Hybrid the arbiter does not name the RTX, whose panel is on the Radeon (the laptop's boot logs; the
+#            file itself is not read there yet), so the RTX reaches D3cold as before.
 #            Volatile: a reboot undoes it. Never touches asus-wmi (dgpu_disable, gpu_mux_mode), which persist in
 #            firmware. Does nothing without an NVIDIA function.
 #   dgpu-hda Only the first of dgpu-pm's steps: unbind snd_hda_intel from the dGPU's HDMI-audio function. init runs it
@@ -182,25 +191,32 @@ dgpu_pm() {
     log "no NVIDIA GPU enumerated; nothing to do"
     return 0
   fi
-  # The display functions: a bound driver owns its runtime PM; an unbound one only needs auto.
-  free=
+  # The display functions: a bound driver owns its runtime PM; an unbound one only needs auto, unless the firmware's
+  # picture is on it (boot_vga=1): then its card stays powered, and nothing is written on any of its functions.
+  free=; keep=
   for g in $gpus; do
     drv=$(driver_of "$SYS/bus/pci/devices/$g")
     if [ -n "$drv" ]; then
       log "$g is driven by $drv; leaving its runtime PM to the driver"
+    elif [ "$(rd "$SYS/bus/pci/devices/$g/boot_vga")" = 1 ]; then
+      keep="$keep ${g%.*}"
+      log "$g is the firmware's display GPU (boot_vga=1) and no driver drives it; its card stays powered, nothing is written on it"
     else
       free="$free $g"
     fi
   done
-  # HDMI audio and any other function: off snd_hda_intel and auto in every case (ANAL-239: with nouveau bound too).
+  # HDMI audio and any other function: off snd_hda_intel and auto in every case (ANAL-239: with nouveau bound too),
+  # except on a card that stays powered.
   hda=0
   for f in $others; do
+    case " $keep " in *" ${f%.*} "*) continue ;; esac
     case $(rd "$SYS/bus/pci/devices/$f/class") in 0x0403*) hda=1 ;; esac
     if [ "$(driver_of "$SYS/bus/pci/devices/$f")" = snd_hda_intel ]; then
       wr "$SYS/bus/pci/drivers/snd_hda_intel/unbind" "$f" || rc=1
     fi
   done
   for f in $free $others; do
+    case " $keep " in *" ${f%.*} "*) continue ;; esac
     wr "$SYS/bus/pci/devices/$f/power/control" auto || rc=1
   done
   if [ $hda = 1 ] && [ -e "$SYS/module/snd_hda_intel/parameters/power_save" ] &&
@@ -209,7 +225,8 @@ dgpu_pm() {
   fi
   for f in $gpus; do
     p=$SYS/bus/pci/devices/$f
-    log "$f: driver=$(driver_of "$p" || echo -) power_state=$(rd "$p/power_state") runtime_status=$(rd "$p/power/runtime_status") control=$(rd "$p/power/control")"
+    bv=$(rd "$p/boot_vga")
+    log "$f: driver=$(driver_of "$p" || echo -) power_state=$(rd "$p/power_state") runtime_status=$(rd "$p/power/runtime_status") control=$(rd "$p/power/control") boot_vga=${bv:--}"
   done
   return $rc
 }

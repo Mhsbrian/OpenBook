@@ -106,6 +106,10 @@ adapter has no driver in the image, not yet on such a PC.
   log then scroll on the firmware's screen, that line among them. It is not the default entry: the early console
   goes on writing to the firmware framebuffer's address after a GPU driver has taken that memory over, and every
   line it scrolls is slow, so the start takes longer.
+- **The firmware's display GPU stays powered.** `openbook-pc-setup dgpu-pm` powers down an NVIDIA GPU that no driver
+  drives (`docs/g14-product.md`, "dGPU"), except a card whose `boot_vga` reads 1: the firmware's picture, and the
+  boot messages on it, may need that card's power. A precaution, not confirmed on hardware. `boot_vga` exists only
+  on VGA-class devices, so a GPU of the 3D-controller class is power-managed as before.
 - **NVIDIA.** The image carries NVIDIA's open driver, but loads it only after boot, in Hybrid mode, for apps
   (`docs/nvidia-open.md`). Nothing drives a display through it yet.
   - That driver covers Turing and later: GTX 16, RTX 20 and newer (NVIDIA's `README.md` at 615.78.08).

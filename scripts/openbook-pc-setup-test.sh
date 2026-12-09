@@ -107,6 +107,110 @@ grep -q 'nouveau: runpm is not 1' "$r.log" && grep -q 'nouveau: runpm=-1 modeset
   echo "ok   nouveau-norunpm: warns, and shows a set config" ||
   { echo "FAIL nouveau-norunpm: $(cat "$r.log")"; fails=$((fails + 1)); }
 
+# 3c-3h. A card the firmware's picture is on stays powered (ANAL-545). boot_vga is where the kernel's VGA arbiter
+#     names the boot display. With auto on that card, the root port above it could suspend or cut the slot's power and
+#     take the firmware's picture with it: a hypothesis, which no hardware has shown. These cases fix the rule only.
+D=sys/devices/pci0000:00/0000:00:03.1
+#   3c. An NVIDIA-only PC: the card is the boot display and no driver drives it. Nothing is written on the card.
+r=$T/boot-gpu-alone
+pci "$r" 0000:01:00.0 0x10de 0x030000; w "$r/$D/0000:01:00.0/boot_vga" 1
+pci "$r" 0000:01:00.1 0x10de 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-pm
+check "boot GPU alone: exit 0" "$r.rc" 0
+check "boot GPU alone: the GPU stays on" "$r/$D/0000:01:00.0/power/control" on
+check "boot GPU alone: its HDMI audio stays on" "$r/$D/0000:01:00.1/power/control" on
+check "boot GPU alone: its HDMI audio stays with snd_hda_intel" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" ""
+check "boot GPU alone: power_save untouched" "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+grep -q "0000:01:00.0 is the firmware's display GPU (boot_vga=1) and no driver drives it; its card stays powered" "$r.log" &&
+  grep -q '0000:01:00.0: driver=- power_state=D0 runtime_status=active control=on boot_vga=1$' "$r.log" &&
+  echo "ok   boot GPU alone: says why, and logs boot_vga" || { echo "FAIL boot GPU alone log: $(cat "$r.log")"; fails=$((fails + 1)); }
+#       As init runs them: dgpu-hda first, which takes snd_hda_intel off the card's HDMI audio (ANAL-322) and changes
+#       no power state, then dgpu-pm, which still writes nothing on the card.
+r=$T/boot-gpu-boot-order
+pci "$r" 0000:01:00.0 0x10de 0x030000; w "$r/$D/0000:01:00.0/boot_vga" 1
+pci "$r" 0000:01:00.1 0x10de 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-hda
+check "boot GPU, dgpu-hda then dgpu-pm: dgpu-hda exit 0" "$r.rc" 0
+check "boot GPU, dgpu-hda then dgpu-pm: dgpu-hda unbinds its HDMI audio" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" 0000:01:00.1
+rm -f "$r/$D/0000:01:00.1/driver"; : > "$r/sys/bus/pci/drivers/snd_hda_intel/unbind"
+run "$r" dgpu-pm
+check "boot GPU, dgpu-hda then dgpu-pm: exit 0" "$r.rc" 0
+check "boot GPU, dgpu-hda then dgpu-pm: the GPU stays on" "$r/$D/0000:01:00.0/power/control" on
+check "boot GPU, dgpu-hda then dgpu-pm: its HDMI audio stays on" "$r/$D/0000:01:00.1/power/control" on
+check "boot GPU, dgpu-hda then dgpu-pm: nothing more unbound" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" ""
+check "boot GPU, dgpu-hda then dgpu-pm: power_save untouched" "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+
+#   3d. The same card next to another GPU: a desktop whose monitor is on the NVIDIA card, with an AMD GPU that
+#       amdgpu drives. The NVIDIA card still stays powered, and the AMD GPU is not this helper's.
+r=$T/boot-gpu-with-amd
+pci "$r" 0000:01:00.0 0x10de 0x030000; w "$r/$D/0000:01:00.0/boot_vga" 1
+pci "$r" 0000:01:00.1 0x10de 0x040300 snd_hda_intel
+pci "$r" 0000:12:00.0 0x1002 0x030000 amdgpu; w "$r/$D/0000:12:00.0/boot_vga" 0
+pci "$r" 0000:12:00.1 0x1002 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-pm
+check "boot GPU next to an AMD GPU: exit 0" "$r.rc" 0
+check "boot GPU next to an AMD GPU: the GPU stays on" "$r/$D/0000:01:00.0/power/control" on
+check "boot GPU next to an AMD GPU: its HDMI audio stays on" "$r/$D/0000:01:00.1/power/control" on
+check "boot GPU next to an AMD GPU: nothing unbound" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" ""
+check "boot GPU next to an AMD GPU: the AMD GPU left alone" "$r/$D/0000:12:00.0/power/control" on
+check "boot GPU next to an AMD GPU: power_save untouched" "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+
+#   3e. Next to a second NVIDIA card that is not the boot display: that one is power-managed as before.
+r=$T/boot-gpu-with-nvidia
+pci "$r" 0000:01:00.0 0x10de 0x030000; w "$r/$D/0000:01:00.0/boot_vga" 1
+pci "$r" 0000:01:00.1 0x10de 0x040300 snd_hda_intel
+pci "$r" 0000:02:00.0 0x10de 0x030000; w "$r/$D/0000:02:00.0/boot_vga" 0
+pci "$r" 0000:02:00.1 0x10de 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-pm
+check "boot GPU next to an NVIDIA card: exit 0" "$r.rc" 0
+check "boot GPU next to an NVIDIA card: the boot GPU stays on" "$r/$D/0000:01:00.0/power/control" on
+check "boot GPU next to an NVIDIA card: its HDMI audio stays on" "$r/$D/0000:01:00.1/power/control" on
+check "boot GPU next to an NVIDIA card: the other GPU runtime PM auto" "$r/$D/0000:02:00.0/power/control" auto
+check "boot GPU next to an NVIDIA card: the other card's HDMI audio runtime PM auto" "$r/$D/0000:02:00.1/power/control" auto
+check "boot GPU next to an NVIDIA card: only the other card's HDMI audio unbound" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" 0000:02:00.1
+check "boot GPU next to an NVIDIA card: snd_hda_intel power_save" "$r/sys/module/snd_hda_intel/parameters/power_save" 10
+
+#   3f. The G14 in Hybrid, as its kernel log shows it: the panel is on the Radeon (0000:65:00.0, class 0x038000, not
+#       a VGA device, so it has no boot_vga), and the arbiter names no boot device, so the RTX reads boot_vga=0. It
+#       must reach D3cold as before: auto, and its HDMI audio off snd_hda_intel.
+r=$T/g14-hybrid
+pci "$r" 0000:64:00.0 0x10de 0x030000; w "$r/$D/0000:64:00.0/boot_vga" 0
+pci "$r" 0000:64:00.1 0x10de 0x040300 snd_hda_intel
+pci "$r" 0000:65:00.0 0x1002 0x038000 amdgpu
+pci "$r" 0000:65:00.1 0x1002 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-pm
+check "g14-hybrid: exit 0" "$r.rc" 0
+check "g14-hybrid: RTX runtime PM auto" "$r/$D/0000:64:00.0/power/control" auto
+check "g14-hybrid: RTX HDMI audio runtime PM auto" "$r/$D/0000:64:00.1/power/control" auto
+check "g14-hybrid: only the RTX's HDMI audio unbound" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" 0000:64:00.1
+check "g14-hybrid: snd_hda_intel power_save" "$r/sys/module/snd_hda_intel/parameters/power_save" 10
+check "g14-hybrid: Radeon left alone" "$r/$D/0000:65:00.0/power/control" on
+check "g14-hybrid: Radeon audio left alone" "$r/$D/0000:65:00.1/power/control" on
+grep -q "is the firmware's display GPU" "$r.log" && { echo "FAIL g14-hybrid: the RTX was taken for the boot display: $(cat "$r.log")"; fails=$((fails + 1)); } ||
+  echo "ok   g14-hybrid: the RTX is not taken for the boot display"
+grep -q '0000:64:00.0: driver=- power_state=D0 runtime_status=active control=auto boot_vga=0$' "$r.log" &&
+  echo "ok   g14-hybrid: logs boot_vga=0" || { echo "FAIL g14-hybrid log: $(cat "$r.log")"; fails=$((fails + 1)); }
+
+#   3g. A boot display that a driver drives (the G14 in Ultimate with nouveau, or NVIDIA's driver): as before, its
+#       runtime PM is the driver's, and its HDMI audio still comes off snd_hda_intel.
+r=$T/boot-gpu-driven
+pci "$r" 0000:64:00.0 0x10de 0x030000 nouveau; w "$r/$D/0000:64:00.0/boot_vga" 1
+pci "$r" 0000:64:00.1 0x10de 0x040300 snd_hda_intel
+w "$r/sys/module/snd_hda_intel/parameters/power_save" 0
+run "$r" dgpu-pm
+check "boot GPU with a driver: exit 0" "$r.rc" 0
+check "boot GPU with a driver: control left to the driver" "$r/$D/0000:64:00.0/power/control" on
+check "boot GPU with a driver: HDMI audio unbound from snd_hda_intel" "$r/sys/bus/pci/drivers/snd_hda_intel/unbind" 0000:64:00.1
+check "boot GPU with a driver: HDMI audio runtime PM auto" "$r/$D/0000:64:00.1/power/control" auto
+check "boot GPU with a driver: snd_hda_intel power_save" "$r/sys/module/snd_hda_intel/parameters/power_save" 10
+grep -q '0000:64:00.0 is driven by nouveau; leaving its runtime PM to the driver' "$r.log" && ! grep -q "stays powered" "$r.log" &&
+  echo "ok   boot GPU with a driver: left to the driver" || { echo "FAIL boot GPU with a driver log: $(cat "$r.log")"; fails=$((fails + 1)); }
+
 # 4. perms: every policy's energy_performance_preference (chown needs root: on a host only the count is checked).
 r=$T/epp
 for i in 0 1 2 3; do w "$r/sys/devices/system/cpu/cpufreq/policy$i/energy_performance_preference" balance_performance; done
@@ -263,6 +367,15 @@ check "ctl on: HDMI audio held in D0" "$r/sys/devices/pci0000:00/0000:00:03.1/00
 has "ctl on: reports after" "$r.log" 'dgpu-report \(dgpu-ctl on\)'
 runx "$r" dgpu-ctl auto
 check "ctl auto: GPU back to auto" "$r/sys/devices/pci0000:00/0000:00:03.1/0000:64:00.0/power/control" auto
+
+#   3h (ANAL-545). dgpu-ctl auto is dgpu-pm again: it never lets go of the boot display either.
+r=$T/ctl-auto-boot-gpu
+pci "$r" 0000:01:00.0 0x10de 0x030000; w "$r/$D/0000:01:00.0/boot_vga" 1
+pci "$r" 0000:01:00.1 0x10de 0x040300
+runx "$r" dgpu-ctl auto
+check "ctl auto on the boot GPU: exit 0" "$r.rc" 0
+check "ctl auto on the boot GPU: the GPU stays on" "$r/$D/0000:01:00.0/power/control" on
+check "ctl auto on the boot GPU: its HDMI audio stays on" "$r/$D/0000:01:00.1/power/control" on
 
 r=$T/ctl-bad; pci "$r" 0000:64:00.0 0x10de 0x030000
 runx "$r" dgpu-ctl off
