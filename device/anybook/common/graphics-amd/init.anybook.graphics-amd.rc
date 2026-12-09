@@ -8,6 +8,9 @@
 #               the properties below.
 #   hal=virtio  virtio-gpu: nothing here. VM products configure their virtual GPU themselves
 #               (Cuttlefish: androidboot.hardware.* from the launcher, init_graphics.vendor.rc).
+#   hal=efifb   no supported GPU, but the firmware's picture is still on the screen: a basic, software-rendered
+#               desktop on that framebuffer. The product's init loads its driver and sets the HAL properties
+#               (init.openbook.rc), after `anybook_gpu_probe --pin` has checked the card.
 #   hal=none    no supported GPU: no HAL is chosen, so nothing will be drawn. `anybook_gpu_probe --none` says so
 #               in the kernel log and in logcat (below).
 # Gralloc needs no switch: minigbm picks its backend from the DRM driver name (amdgpu, virtio_gpu).
@@ -23,7 +26,8 @@ service vendor.anybook-gpu-probe /vendor/bin/anybook_gpu_probe
     oneshot
     disabled
 
-# Waits up to 5 s for the chosen GPU's card and render node, then sets the pins it found.
+# Waits up to 5 s for the chosen GPU's card and render node, then sets the pins it found. With hal=efifb it checks
+# the firmware framebuffer's card first, and puts hal back to none if Android cannot draw on it.
 service vendor.anybook-gpu-pin /vendor/bin/anybook_gpu_probe --pin
     user system
     group system

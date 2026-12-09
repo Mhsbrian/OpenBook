@@ -30,6 +30,9 @@ std::string Hex4(unsigned v) {
 
 }  // namespace
 
+const char kFirmwareFbDevice[] = "efi-framebuffer.0";
+const char kFirmwareFbDriver[] = "efi-framebuffer";
+
 const char* ModeName(Mode m) {
     switch (m) {
         case Mode::kEco: return "eco";
@@ -90,7 +93,7 @@ std::string VendorName(unsigned vendor) {
 }
 
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci) {
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb) {
     auto panel = [](const Card& c) {
         return std::any_of(c.connectors.begin(), c.connectors.end(),
                            [](const Connector& k) { return IsPanel(k.name) && k.status == "connected"; });
@@ -108,6 +111,7 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
     Selection s;
     const Card* chosen = nullptr;
     const PciFn* unbound = nullptr;
+    bool firmware = false;
     if (mode == Mode::kUltimate) {
         if ((chosen = find("nouveau", true))) {
             s.hal = "nouveau";
@@ -148,7 +152,25 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
                     s.hal = "virtio";
                 }
             }
-            if (!unbound) s.note = "no-display-gpu";
+            // Nothing in the image drives this display. The firmware's picture is still there to draw on, unless
+            // the early console writes to it, or a driver this system has no HALs for holds its display controller
+            // (any display controller, if the kernel does not say which one the picture is on).
+            bool held = false;
+            for (const auto& f : pci) {
+                held |= IsDisplay(f) && !f.driver.empty() && (fb.pci.empty() || f.slot == fb.pci);
+            }
+            if (unbound) {
+                // amdgpu or virtio-gpu takes the firmware's framebuffer over when it binds.
+            } else if (!fb.device) {
+                s.note = "no-display-gpu";
+            } else if (fb.console) {
+                s.note = "boot-messages-on-firmware-screen";
+            } else if (held) {
+                s.note = "firmware-screen-held-by-a-driver";
+            } else {
+                firmware = true;
+                s.hal = "efifb";
+            }
         }
     }
     if (chosen) {
@@ -170,6 +192,18 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
         s.vendor = unbound->vendor;
         s.device = unbound->device;
         s.driver = unbound->driver.empty() ? "unbound" : unbound->driver;
+    } else if (firmware) {
+        // The controller behind the firmware's framebuffer is named, but nothing drives it: the driver here is the
+        // one for the framebuffer, loaded after this decision.
+        s.source = "firmware";
+        s.driver = "unbound";
+        for (const auto& f : pci) {
+            if (!fb.pci.empty() && f.slot == fb.pci) {
+                s.pci = f.slot;
+                s.vendor = f.vendor;
+                s.device = f.device;
+            }
+        }
     }
     std::set<std::string> others;
     bool dgpu = false;
@@ -223,6 +257,32 @@ std::vector<Card> ReadCards(const std::string& sysfs, bool render) {
         out.push_back(c);
     }
     return out;
+}
+
+FirmwareFb ReadFirmwareFb(const std::string& sysfs, const std::string& cmdline) {
+    FirmwareFb fb;
+    const std::string dev = sysfs + "/bus/platform/devices/" + kFirmwareFbDevice;
+    char real[PATH_MAX];
+    if (!realpath(dev.c_str(), real)) return fb;
+    fb.device = true;
+    // The kernel parents the device on the PCI function whose memory holds the framebuffer, when it finds one.
+    for (std::string p = real; p.size() > 1; p = p.substr(0, p.find_last_of('/'))) {
+        if (IsPciSlot(Basename(p))) {
+            fb.pci = Basename(p);
+            break;
+        }
+        if (p.find('/') == std::string::npos) break;
+    }
+    std::string text;
+    if (ReadFile(cmdline, &text)) {
+        for (size_t at = 0; (at = text.find("earlycon=efifb", at)) != std::string::npos; at++) {
+            const size_t end = at + sizeof("earlycon=efifb") - 1;
+            const bool starts = at == 0 || isspace(static_cast<unsigned char>(text[at - 1]));
+            const bool ends = end >= text.size() || isspace(static_cast<unsigned char>(text[end])) || text[end] == ',';
+            if (starts && ends) fb.console = true;
+        }
+    }
+    return fb;
 }
 
 std::vector<PciFn> ReadPci(const std::string& sysfs) {

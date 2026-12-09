@@ -74,10 +74,11 @@ States: `ready` (works), `limited` (works with a known gap; `detail` is a reason
 tested on this model yet), `off` (deliberately switched off), `missing` (not found, or no driver), `unknown`.
 Reason codes in `detail` the app turns into sentences: `speaker_tuning_missing` ("Quieter until tuned"),
 `untested_model`, `powered_down` ("Switched off to save power"), `software_rendering` (a VM or an unsupported GPU:
-"Drawn in software"), `no_driver`, `not_found`, `s0i3_not_reached` (sleep works, the deepest state not yet),
-`charging`, `on_battery`. Any other `detail` is shown as is.
-`verdict`: `ready` (every component `ready`, `limited`, `new` or `off`), `limited` (something `missing` or
-`software_rendering`), `unsupported` (no display or no storage).
+"Drawn in software"), `firmware_display` (no driver for the graphics chip, so the desktop is on the picture the
+firmware set up: "Basic display, drawn in software"), `no_driver`, `not_found`, `s0i3_not_reached` (sleep works,
+the deepest state not yet), `charging`, `on_battery`. Any other `detail` is shown as is.
+`verdict`: `ready` (every component `ready`, `limited`, `new` or `off`), `limited` (something `missing`,
+`software_rendering` or `firmware_display`), `unsupported` (no display or no storage).
 
 ## disks
 `{"id":3,"cmd":"disks"}` →

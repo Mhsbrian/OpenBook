@@ -1,0 +1,5 @@
+# Synthetic: nvidia-only.txt with the firmware's framebuffer still registered (NVIDIA's driver does not remove it
+# without its fbdev option). A driver this system has no HALs for holds the controller: leave its screen alone.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=0
+drm card0 driver=nvidia pci=0000:01:00.0 vendor=0x10de device=0x2684 class=0x030000
+pci 0000:01:00.0 driver=nvidia vendor=0x10de device=0x2684 class=0x030000

@@ -80,6 +80,7 @@ fun reasonSentence(detail: String): String? = when (detail) {
     "untested_model" -> stringResource(R.string.reason_untested_model)
     "powered_down" -> stringResource(R.string.reason_powered_down)
     "software_rendering" -> stringResource(R.string.reason_software_rendering)
+    "firmware_display" -> stringResource(R.string.reason_firmware_display)
     "no_driver" -> stringResource(R.string.reason_no_driver)
     "not_found" -> stringResource(R.string.reason_not_found)
     "s0i3_not_reached" -> stringResource(R.string.reason_s0i3_not_reached)

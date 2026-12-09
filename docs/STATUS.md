@@ -57,10 +57,10 @@ and `docs/COMPAT-MATRIX.md` the ARM app matrix.
 - The deepest idle state (S0i3) isn't reached.
 - On the Radeon, one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU hang resets
   the whole GPU and restarts the UI.
-- A PC without a Radeon GPU gets no picture. The image picks its graphics drivers from an AMD GPU (or a VM's virtio
-  GPU) and has no fallback display, so an NVIDIA-only or Intel-only machine starts OpenBook and draws nothing. Found
-  on 2026-12-09 in a VM whose display adapter has no driver in the image. `docs/INSTALL.md` §8 says how to save logs
-  from such a PC (ANAL-544).
+- A PC without a Radeon GPU gets only a basic display: the desktop drawn in software on the picture the firmware set
+  up, at the firmware's resolution, with its GPU unused. Checked in a VM whose display adapter has no driver in the
+  image, not on such a PC. 0.1.0-preview.4 and older show no picture there. `docs/HARDWARE.md`, "PCs without a
+  Radeon GPU", has the limits (ANAL-546).
 - No release includes OpenBook's Linux environment image yet, so Quire's agents need it installed from a build host.
 - After an update from preview.3, Themes says your desk isn't one of your themes until a theme is applied (seen in a VM).
 - Previews are `userdebug` builds with test keys. Release keys and a `user` build come with the public beta (M2).

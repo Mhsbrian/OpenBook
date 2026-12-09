@@ -11,8 +11,8 @@ it, then install it onto a whole disk or into free space next to Windows.
 
 - A laptop with UEFI firmware and an x86-64 AMD CPU. Today that means the G14 (Ryzen AI 9 HX 370, Radeon 890M). Other
   machines are untested.
-- **A Radeon GPU driving the screen.** On a PC whose only GPU is NVIDIA or Intel, OpenBook starts but shows no picture
-  (§8, item 8).
+- **A Radeon GPU driving the screen**, for the full desktop. On a PC whose only GPU is NVIDIA or Intel, OpenBook
+  shows a basic display, drawn in software: slow, but enough to try it and to install (§8, item 8).
 - A USB stick of 4 GB or more. **Writing the image erases it.**
 - A target disk of **64 GB or more**. Smaller disks are refused.
 - Mains power during the install, or a battery at 50 % or more. The installer refuses to install otherwise.
@@ -168,25 +168,29 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
    slowly than on the Radeon while the GPU wakes. HDMI is wired to the NVIDIA GPU and stays dark in the default
    Hybrid mode until reverse PRIME lands (ANAL-249, `docs/nvidia-graphics-modes.md` §2). The full list is in
    `docs/STATUS.md`.
-8. **No picture on a PC without a Radeon GPU.** OpenBook picks its graphics drivers from the GPU that drives the
-   screen, and it knows AMD's GPUs and a VM's virtio GPU only. On a PC whose only GPU is NVIDIA or Intel it starts,
-   but nothing is drawn: the screen keeps the firmware's last picture or stays black, and the installer is never
-   reached. "Safe graphics" doesn't help: it changes the GL driver, and these PCs have no display driver at all
-   (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
+8. **Only a basic display on a PC without a Radeon GPU.** OpenBook has graphics drivers for AMD's GPUs and for a
+   VM's virtio GPU. On a PC whose only GPU is NVIDIA or Intel it draws the desktop in software, on the picture the
+   firmware set up (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
+   - **What to expect.** The firmware's resolution and one screen. Animations, video and games are slow, and the GPU
+     stays unused. The installer's hardware check shows Graphics as "Limited: Basic display, drawn in software".
+     "Safe graphics" makes no difference here.
+   - **0.1.0-preview.4 and older show no picture there:** the screen keeps the firmware's last picture or stays
+     black, and the installer is never reached. The same happens on a newer image when the basic display cannot be
+     used, for example with a firmware picture of 16 or 24 bits per pixel.
    - **To see why on the screen,** keep pressing a key as the stick starts and pick "OpenBook - show boot messages".
      That menu uses the firmware's own console, not OpenBook's graphics. The kernel's messages then scroll on the
-     screen, and on such a PC they never stop. Every few seconds one of them begins
-     `anybook_gpu_probe: No usable GPU` and lists the display controllers OpenBook found. Hold the power button to
-     switch the PC off.
-   - **To send us the logs,** pick "OpenBook - save logs to this USB stick" in the same menu. Nothing appears: the
-     session waits 10 minutes for the desktop, saves the logs, then powers the PC off.
+     screen, and no desktop is drawn over them. Every few seconds one of them begins
+     `anybook_gpu_probe: No usable GPU` and lists the display controllers OpenBook found, with a `note` that names
+     the reason. Hold the power button to switch the PC off.
+   - **To send us the logs,** pick "OpenBook - save logs to this USB stick" in the same menu. With no picture,
+     nothing appears: the session waits 10 minutes for the desktop, saves the logs, then powers the PC off.
    - The logs are in `openbook/logs/live-NNN/` on the stick's first partition (FAT32, named `OPENBOOK`).
      `summary.json` says whether the boot completed, `collect-final.txt` lists the GPUs OpenBook found
      (`vendor.anybook.gpu.*`), and `dmesg.txt` has the `anybook_gpu_probe` line. They describe your hardware, so
      read them before you post them.
-   - The "show boot messages" entry and the `anybook_gpu_probe` line are new after 0.1.0-preview.4; an older stick
-     can still save its logs. Checked in a VM whose display adapter has no driver in the image, not yet on an
-     NVIDIA-only PC.
+   - The basic display, the "show boot messages" entry and the `anybook_gpu_probe` line are new after
+     0.1.0-preview.4; an older stick can still save its logs. Checked in a VM whose display adapter has no driver
+     in the image, not yet on an NVIDIA-only PC.
 
 ## 9. Release checklist (the owner approves before anything is published)
 

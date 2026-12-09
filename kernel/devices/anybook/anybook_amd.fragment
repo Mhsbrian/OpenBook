@@ -39,6 +39,11 @@ CONFIG_EFIVAR_FS=m
 CONFIG_DRM_VIRTIO_GPU=m
 CONFIG_VIRTIO_INPUT=m
 
+## Basic display: the framebuffer the UEFI firmware set up, as a KMS device, for a PC whose GPU has no driver here
+## (ANAL-546). efidrm selects SYSFB and APERTURE_HELPERS, which are built-in code: GKI_HIDDEN_SYSFB_CONFIGS in
+## gki_defconfig (kernel/patches/common/0006) puts them in vmlinux, so this line adds two modules and nothing else.
+CONFIG_DRM_EFIDRM=m
+
 ## Power: s2idle (amd_pmc), sensor fusion hub, ACPI power and thermal devices
 CONFIG_AMD_PMC=m
 CONFIG_AMD_SFH_HID=m

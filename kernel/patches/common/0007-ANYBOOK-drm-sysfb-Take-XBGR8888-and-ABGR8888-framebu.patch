@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH] ANYBOOK: drm/sysfb: Take XBGR8888 and ABGR8888 framebuffers
+ on 32-bit RGB devices
+
+The sysfb drivers (efidrm, vesadrm, simpledrm, ofdrm) offer the firmware
+framebuffer's own format and emulate XRGB8888, the fallback most of
+userspace has. Android has none: SurfaceFlinger composes into RGBA_8888
+buffers, drm_hwcomposer presents them as ABGR8888, and AddFB2 refuses a
+format the plane does not list. So Android shows nothing on efidrm.
+
+On a device whose native format is XRGB8888 or XBGR8888, list XBGR8888 and
+ABGR8888 as well, and convert them in the plane update:
+
+- to a native XBGR8888 framebuffer the bytes are in order already: copy;
+- to a native XRGB8888 framebuffer: swap red and blue with
+  drm_fb_xrgb8888_to_xbgr8888(). That swap is its own inverse.
+
+Alpha is not blended. This is the only plane, and the alpha byte lands in
+the framebuffer's unused byte. Devices with 16, 24 or 30 bits per pixel get
+no new format.
+
+DRM_SYSFB_PLANE_NFORMATS() grows by two, so each driver's format array has
+room for them.
+
+Mainline (7.4-rc6) emulates XRGB8888 only and says it should stay the only
+one, so this is not a backport. AnyBook-local. The changed code is in
+drm_sysfb_helper.ko, a vendor module, not in the GKI image.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Change-Id: I2f9d4a6c81b35e07d6c4a9f1e3b8250c7d914ea3
+---
+ drivers/gpu/drm/sysfb/drm_sysfb_helper.h  |  3 +-
+ drivers/gpu/drm/sysfb/drm_sysfb_modeset.c | 76 ++++++++++++++++++++++-
+ 2 files changed, 76 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_helper.h b/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
+index 265a1b8a9349..6f3961046f66 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
+@@ -97,8 +97,9 @@ void drm_sysfb_plane_helper_atomic_disable(struct drm_plane *plane,
+ int drm_sysfb_plane_helper_get_scanout_buffer(struct drm_plane *plane,
+ 					      struct drm_scanout_buffer *sb);
+ 
++/* ANYBOOK: room for XRGB8888, plus XBGR8888 and ABGR8888 for Android */
+ #define DRM_SYSFB_PLANE_NFORMATS(_num_native) \
+-	((_num_native) + 1)
++	((_num_native) + 3)
+ 
+ #define DRM_SYSFB_PLANE_FORMAT_MODIFIERS \
+ 	DRM_FORMAT_MOD_LINEAR, \
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index ddb4a7523ee6..4604c27085cc 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -9,6 +9,7 @@
+ #include <drm/drm_damage_helper.h>
+ #include <drm/drm_drv.h>
+ #include <drm/drm_edid.h>
++#include <drm/drm_format_helper.h>
+ #include <drm/drm_fourcc.h>
+ #include <drm/drm_framebuffer.h>
+ #include <drm/drm_gem_atomic_helper.h>
+@@ -114,6 +115,11 @@ static bool is_listed_fourcc(const u32 *fourccs, size_t nfourccs, u32 fourcc)
+  * the sorting order. Formats near the beginning of the list are usually
+  * preferred over formats near the end of the list.
+  *
++ * ANYBOOK: a device with a native XRGB8888 or XBGR8888 format also gets
++ * XBGR8888 and ABGR8888, the formats Android's composer presents. See
++ * drm_sysfb_blit(). Callers size @fourccs_out with
++ * DRM_SYSFB_PLANE_NFORMATS().
++ *
+  * Returns:
+  * The number of color-formats 4CC codes returned in @fourccs_out.
+  */
+@@ -132,6 +138,18 @@ size_t drm_sysfb_build_fourcc_list(struct drm_device *dev,
+ 	};
+ 	static const size_t extra_nfourccs = ARRAY_SIZE(extra_fourccs);
+ 
++	/*
++	 * ANYBOOK: Android has no XRGB8888 fallback. Its composer presents
++	 * RGBA_8888 and RGBX_8888 buffers, which are ABGR8888 and XBGR8888
++	 * here. Mainline emulates neither.
++	 */
++	static const u32 android_fourccs[] = {
++		DRM_FORMAT_XBGR8888,
++		DRM_FORMAT_ABGR8888,
++	};
++	static const size_t android_nfourccs = ARRAY_SIZE(android_fourccs);
++	bool android = false;
++
+ 	u32 *fourccs = fourccs_out;
+ 	const u32 *fourccs_end = fourccs_out + nfourccs_out;
+ 	size_t i;
+@@ -148,6 +166,11 @@ size_t drm_sysfb_build_fourcc_list(struct drm_device *dev,
+ 		 */
+ 		u32 fourcc = to_nonalpha_fourcc(native_fourccs[i]);
+ 
++		/* the two destinations drm_sysfb_blit() converts to */
++		if (native_fourccs[i] == DRM_FORMAT_XRGB8888 ||
++		    native_fourccs[i] == DRM_FORMAT_XBGR8888)
++			android = true;
++
+ 		if (is_listed_fourcc(fourccs_out, fourccs - fourccs_out, fourcc)) {
+ 			continue; /* skip duplicate entries */
+ 		} else if (fourccs == fourccs_end) {
+@@ -181,10 +204,59 @@ size_t drm_sysfb_build_fourcc_list(struct drm_device *dev,
+ 		++fourccs;
+ 	}
+ 
++	/*
++	 * ANYBOOK: Android's formats go last, on 32-bit RGB devices only.
++	 */
++
++	for (i = 0; android && (i < android_nfourccs); ++i) {
++		u32 fourcc = android_fourccs[i];
++
++		if (is_listed_fourcc(fourccs_out, fourccs - fourccs_out, fourcc)) {
++			continue; /* skip native entries */
++		} else if (fourccs == fourccs_end) {
++			drm_warn(dev, "Ignoring emulated format %p4cc\n", &fourcc);
++			continue; /* end of available output buffer */
++		}
++
++		drm_dbg_kms(dev, "adding emulated format %p4cc\n", &fourcc);
++
++		*fourccs = fourcc;
++		++fourccs;
++	}
++
+ 	return fourccs - fourccs_out;
+ }
+ EXPORT_SYMBOL(drm_sysfb_build_fourcc_list);
+ 
++/*
++ * ANYBOOK: drm_fb_blit(), plus XBGR8888 and ABGR8888 framebuffers on
++ * XRGB8888 and XBGR8888 devices. The plane is the only one, so alpha is
++ * not blended: its byte lands in the device's unused one.
++ *
++ *   to XBGR8888: the bytes are in the device's order already; copy.
++ *   to XRGB8888: swap red and blue. That swap is its own inverse, so
++ *                the XRGB8888-to-XBGR8888 helper does it in this
++ *                direction too.
++ */
++static int drm_sysfb_blit(struct iosys_map *dst, const unsigned int *dst_pitch, u32 dst_format,
++			  const struct iosys_map *src, const struct drm_framebuffer *fb,
++			  const struct drm_rect *clip, struct drm_format_conv_state *state)
++{
++	u32 fb_format = fb->format->format;
++
++	if (fb_format == DRM_FORMAT_XBGR8888 || fb_format == DRM_FORMAT_ABGR8888) {
++		if (dst_format == DRM_FORMAT_XBGR8888) {
++			drm_fb_memcpy(dst, dst_pitch, src, fb, clip);
++			return 0;
++		} else if (dst_format == DRM_FORMAT_XRGB8888) {
++			drm_fb_xrgb8888_to_xbgr8888(dst, dst_pitch, src, fb, clip, state);
++			return 0;
++		}
++	}
++
++	return drm_fb_blit(dst, dst_pitch, dst_format, src, fb, clip, state);
++}
++
+ int drm_sysfb_plane_helper_atomic_check(struct drm_plane *plane,
+ 					struct drm_atomic_state *new_state)
+ {
+@@ -261,8 +333,8 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 			continue;
+ 
+ 		iosys_map_incr(&dst, drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip));
+-		drm_fb_blit(&dst, &dst_pitch, dst_format->format, shadow_plane_state->data, fb,
+-			    &damage, &shadow_plane_state->fmtcnv_state);
++		drm_sysfb_blit(&dst, &dst_pitch, dst_format->format, shadow_plane_state->data, fb,
++			       &damage, &shadow_plane_state->fmtcnv_state);
+ 	}
+ 
+ 	drm_dev_exit(idx);

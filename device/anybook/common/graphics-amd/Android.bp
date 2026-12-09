@@ -11,7 +11,10 @@ package {
 
 cc_defaults {
     name: "anybook_gpu_probe_defaults",
-    srcs: ["gpu_probe/gpu_probe.cpp"],
+    srcs: [
+        "gpu_probe/gpu_probe.cpp",
+        "gpu_probe/kms.cpp",
+    ],
     // The selection itself is openbook-gfx-mode's (device/anybook/common/gfx-mode/gfx_select.cpp, ANAL-246).
     static_libs: [
         "libbase",
@@ -24,7 +27,7 @@ cc_defaults {
     ],
 }
 
-// Picks the HAL family (amdgpu / virtio / nouveau / none) at early-init and pins the composer and gralloc
+// Picks the HAL family (amdgpu / virtio / nouveau / efifb / none) at early-init and pins the composer and gralloc
 // to that GPU; see init.anybook.graphics-amd.rc.
 cc_binary {
     name: "anybook_gpu_probe",

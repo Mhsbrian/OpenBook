@@ -44,6 +44,8 @@ gpu-sched.ko
 i2c-algo-bit.ko
 amdxcp.ko
 amdgpu.ko
+drm_sysfb_helper.ko
+efidrm.ko
 amdxdna.ko
 rtsx_pci.ko
 rtsx_pci_sdmmc.ko

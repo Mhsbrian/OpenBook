@@ -32,7 +32,7 @@ The owner accepted these recommendations on ANAL-189 (2026-10-16/17). Decision 6
 | 3 | Install layouts | Whole disk (A/B, virtual A/B `super`), or alongside an existing OS **in space the user has already freed**. Our files go under `EFI/OpenBook/` plus an XBOOTLDR partition, and we add a firmware boot entry. Nothing is resized in v1. | An alongside install never moves, shrinks or deletes another OS's partitions (S7); the user frees the space first (§3.3). |
 | 4 | Wizard | **An Android app in the live OpenBook session** (Compose), backed by a privileged install engine with a CLI (`openbook-install`: dry run, JSON plan, logs). There is no separate Linux live system. | Highest score in §4: one look, about 5 MB, and it tests the drivers the installed system will use. |
 | 5 | Safety | Rules S1–S13 in §5. They are enforced in the engine, not just the UI: the boot stick is never a target, the user types the disk name, identity is re-checked before the first write, and there is a dry run and a log. | Rules in the engine hold for the app, the CLI and unattended runs alike (§5, §12.2). |
-| 6 | Kernel delta | Add `CONFIG_EFIVAR_FS` to the OpenBook GKI, so the installer can create the firmware boot entry. Optionally add `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM` for a "safe graphics" mode. | **Done another way:** `efivarfs.ko` ships as a vendor module, with the GKI configuration unchanged (ANAL-198, #64), and the installer creates the firmware entry (§12.11). `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM`: not added; the "safe graphics" entry uses Mesa GL instead (§11.3). |
+| 6 | Kernel delta | Add `CONFIG_EFIVAR_FS` to the OpenBook GKI, so the installer can create the firmware boot entry. Optionally add `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM` for a "safe graphics" mode. | **Done another way:** `efivarfs.ko` ships as a vendor module, with the GKI configuration unchanged (ANAL-198, #64), and the installer creates the firmware entry (§12.11). `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM`: not added; the "safe graphics" entry uses Mesa GL instead (§11.3). A PC whose GPU has no driver here gets a basic display from `efidrm` instead (ANAL-546; `docs/HARDWARE.md`, "PCs without a Radeon GPU"). |
 
 **Naming.** The project is **OpenBook**: images, boot entries, the installer, its tools and `androidboot.openbook.*` all
 use that name.
@@ -107,9 +107,10 @@ agree.
 
 **What the user sees at boot.** The boot should look calm, with no text:
 - **The menu stays hidden** (`timeout menu-hidden`). Holding a key at power-on shows it.
-- **The firmware logo stays up.** Our GKI has no `simpledrm`/`efifb` and the cmdline has no `tty0` console, so nothing
-  draws over the firmware logo until amdgpu loads. Then the OpenBook boot animation takes over. In QEMU, the OVMF logo
-  stays on screen from the loader until Android's init (C). On the G14 this should be the ASUS logo (H, ANAL-176).
+- **The firmware logo stays up.** The kernel has no VT or fbcon and the cmdline has no `tty0` console, so nothing
+  draws over the firmware logo until amdgpu loads (on a PC without a supported GPU, until the basic display starts).
+  Then the OpenBook boot animation takes over. In QEMU, the OVMF logo stays on screen from the loader until Android's
+  init (C). On the G14 this should be the ASUS logo (H, ANAL-176).
 - **When the menu is shown,** entries read "OpenBook (17 · slot A)". systemd-boot's menu can't be themed. If a graphical
   menu ever matters more than size and simplicity, GRUB with a theme is the fallback.
 
@@ -546,7 +547,7 @@ and the trademark check.
 ## 7. Open questions for the owner
 1. ~~Approve decisions 1–5 (format, loader, layouts, wizard, safety rules).~~ Accepted on ANAL-189.
 2. ~~Decision 6 (kernel lane): `CONFIG_EFIVAR_FS`.~~ Done as a vendor module (§12.11). `SYSFB_SIMPLEFB`+`DRM_SIMPLEDRM`
-   for a safe-graphics entry: not added.
+   for a safe-graphics entry: not added. The basic display (`efidrm`, ANAL-546) came later and needs no entry.
 3. ~~Alongside installs v1: no resizing.~~ Accepted with decision 3.
 4. Who holds the OpenBook AVB release key, and do test-key images stay userdebug-only? Open (`docs/INSTALL.md` §9, item
    9).

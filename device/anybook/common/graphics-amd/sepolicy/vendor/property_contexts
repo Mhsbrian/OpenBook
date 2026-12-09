@@ -8,4 +8,6 @@ vendor.minigbm.                        u:object_r:vendor_graphics_option_prop:s0
 # ANAL-246: the selector's pins (anybook_gpu_probe --pin) and the composer's first-frame report.
 vendor.hwc.drm.device                  u:object_r:vendor_anybook_gpu_pin_prop:s0 exact string
 vendor.minigbm.render_node             u:object_r:vendor_anybook_gpu_pin_prop:s0 exact string
+# ANAL-546: gralloc on the system dma-buf heap instead of a DRM node (hal=efifb), set by the same step.
+vendor.minigbm.dma_heap                u:object_r:vendor_anybook_gpu_pin_prop:s0 exact string
 vendor.hwc.openbook.first_present      u:object_r:vendor_anybook_hwc_report_prop:s0 exact string

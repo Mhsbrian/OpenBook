@@ -26,6 +26,9 @@ allow openbook_pc_setup self:capability { chown fowner };
 # kvm (ANAL-218): read whether KVM registered its misc device (sysfs, above), and say so in vendor.openbook.kvm for
 # init.openbook.rc.
 set_prop(openbook_pc_setup, vendor_openbook_prop)
+# dgpu-driver and the lab read the graphics decision (vendor.anybook.gpu.hal): on the basic display (efifb, ANAL-546)
+# they load no GPU driver.
+get_prop(openbook_pc_setup, vendor_anybook_gpu_prop)
 
 # lab (ANAL-257): the switch persist.vendor.openbook.lab and the module requests vendor.openbook.lab.mod are
 # vendor_openbook_prop too (set_prop above; property_contexts). One suspend through /sys/power/state, woken by the

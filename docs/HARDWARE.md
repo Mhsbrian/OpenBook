@@ -84,28 +84,56 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 
 ## PCs without a Radeon GPU
 
-Not supported yet: the image starts on them but draws nothing (`docs/INSTALL.md` §8). Checked in a VM whose display
-adapter has no driver in the image, not yet on such a PC.
+They get a **basic display**: a desktop drawn in software on the picture the firmware set up, enough to look around
+and to install. The GPU itself stays unused. New after 0.1.0-preview.4, where such a PC shows no picture. Checked in
+a VM whose display adapter has no driver in the image (QEMU's standard VGA under OVMF), not yet on such a PC.
 
-- **Why nothing is drawn.**
-  - `anybook_gpu_probe` picks the graphics HALs from the GPU that drives the screen (`docs/graphics-amd.md`). It knows
-    amdgpu and virtio-gpu, and nouveau for the G14's Ultimate mode, which no image enables. Any other machine gets
-    `hal=none`.
-  - With `hal=none`, none of `ro.hardware.egl`, `vulkan`, `gralloc` and `hwcomposer` is set. minigbm's allocator has
-    no device and exits, SurfaceFlinger finds no GLES driver and restarts in a loop, and the boot never completes.
-    Setup and the installer are Android apps, so neither is reached.
-  - Nothing falls back to the picture the firmware set up. The GKI has no firmware-framebuffer driver
-    (`CONFIG_DRM_SIMPLEDRM`, `CONFIG_DRM_EFIDRM` and `CONFIG_FB` are off) and no console on the screen
-    (`console=ttynull`, no `CONFIG_VT`).
-- **It says so.** With `hal=none`, init runs `anybook_gpu_probe --none`, which writes one line to the kernel log and
-  to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it, and the probe's
-  `others`, `dgpu` and `note`. init repeats it after each failed start of the allocator, about every 5 s, so it
-  stays among the latest messages (`docs/graphics-amd.md`, "Unknown GPUs").
+- **What draws.**
+  - The kernel keeps the firmware's framebuffer as a device, and its `efidrm` driver makes a display of it
+    (`docs/kernel.md`, "efidrm").
+  - Android renders on the CPU, with ANGLE on SwiftShader. minigbm takes its buffers from the system dma-buf heap
+    and drm_hwcomposer puts the result on that one screen.
+  - `anybook_gpu_probe` chooses this, `hal=efifb`, only when nothing else in the image can drive the display
+    (`docs/graphics-amd.md`, "The basic display").
+  - Setup's hardware check says so: Graphics is "Limited", with "Basic display, drawn in software".
+- **Limits.**
+  - **Resolution:** the one mode the firmware set. It cannot be changed.
+  - **Size of text and windows:** the framebuffer tells no screen size, so the density follows the pixels: 160 up
+    to 2048 pixels on the long side, 240 up to 3200, 320 beyond, and 120 where the short side is below 720.
+    `androidboot.lcd_density` on the loader's entry overrides it.
+  - **One screen:** the one the firmware lit. No second display, no hotplug.
+  - **Speed:** everything is drawn on the CPU, so animations, video and games are slow.
+  - **Tearing:** the picture is copied to the screen as it changes, not in step with the refresh.
+  - **Display sleep** blanks the picture. The panel and its backlight stay on: no driver here can power them down.
+  - **Brightness:** `efidrm` has no backlight. The lights HAL uses whichever backlight device the kernel registers
+    (ACPI video or a laptop's own driver); whether one appears on such a PC is unknown.
+  - **Suspend.** **HYPOTHESIS:** after suspend-to-RAM (S3) nothing reprograms the GPU, so the picture may not come
+    back; suspend-to-idle leaves it alone. Not tried on hardware.
+  - **32 bits per pixel, 8 per colour.** A firmware framebuffer in another format (16 or 24 bits per pixel, or 10
+    bits per colour) is not used.
+  - **The rest of the machine** depends on the drivers in the image, which were chosen for AMD laptops: an Intel
+    laptop's touchpad or Wi-Fi may have none.
+- **When it is not used,** and the PC shows no picture as before:
+  - a GPU the image has a driver for is present: an AMD GPU always waits for amdgpu, also one too old for it;
+  - another driver holds the display's GPU;
+  - the stick's "show boot messages" entry is in use: the early console writes to the same framebuffer;
+  - Ultimate mode on a laptop with an ASUS MUX (`docs/nvidia-graphics-modes.md`);
+  - `efidrm` does not bind, or its display has no connected output, no mode or not Android's pixel format.
+
+  The probe's `note` names the reason in the line below.
+- **No GPU driver is loaded on the basic display.** A driver that binds the GPU behind the firmware's picture can
+  reprogram or blank it, and nothing would bring it back. So NVIDIA's driver is not loaded at boot, and the lab's
+  `nvidia-load` and `nouveau-load` refuse (`openbook-pc-setup`). "Safe graphics" makes no difference here: it picks
+  Mesa's GL, which needs a GPU.
+- **With no picture, it says why.** With `hal=none`, init runs `anybook_gpu_probe --none`, which writes one line to
+  the kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
+  and the probe's `others`, `dgpu` and `note`. init repeats it after each failed start of the allocator, about every
+  5 s, so it stays among the latest messages (`docs/graphics-amd.md`, "Unknown GPUs").
 - **Boot messages on the screen.** The stick's "OpenBook - show boot messages" entry adds
   `earlycon=efifb keep_bootcon` to the kernel's options (the kernel has `CONFIG_EFI_EARLYCON=y`). The kernel and init
-  log then scroll on the firmware's screen, that line among them. It is not the default entry: the early console
-  goes on writing to the firmware framebuffer's address after a GPU driver has taken that memory over, and every
-  line it scrolls is slow, so the start takes longer.
+  log then scroll on the firmware's screen, that line among them, and no desktop is drawn over them. It is not the
+  default entry: the early console goes on writing to the firmware framebuffer's address after a GPU driver has
+  taken that memory over, and every line it scrolls is slow, so the start takes longer.
 - **The firmware's display GPU stays powered.** `openbook-pc-setup dgpu-pm` powers down an NVIDIA GPU that no driver
   drives (`docs/g14-product.md`, "dGPU"), except a card whose `boot_vga` reads 1: the firmware's picture, and the
   boot messages on it, may need that card's power. A precaution, not confirmed on hardware. `boot_vga` exists only

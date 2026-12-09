@@ -1,0 +1,5 @@
+# Synthetic: a laptop with an Intel iGPU that drives the panel and an NVIDIA dGPU, no ASUS MUX. The image has a
+# driver for neither display, so the firmware's picture on the iGPU is what is left.
+fb efi-framebuffer.0 pci=0000:00:02.0 console=0
+pci 0000:00:02.0 driver=- vendor=0x8086 device=0x7d55 class=0x030000
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x28e0 class=0x030000
