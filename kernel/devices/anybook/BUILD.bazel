@@ -60,6 +60,8 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/gpu/drm/drm_suballoc_helper.ko",
     "drivers/gpu/drm/drm_ttm_helper.ko",
     "drivers/gpu/drm/scheduler/gpu-sched.ko",
+    "drivers/gpu/drm/sysfb/drm_sysfb_helper.ko",
+    "drivers/gpu/drm/sysfb/efidrm.ko",
     "drivers/gpu/drm/virtio/virtio-gpu.ko",
     "drivers/hid/amd-sfh-hid/amd_sfh.ko",
     "drivers/hid/hid-asus.ko",

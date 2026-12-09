@@ -57,6 +57,8 @@ gpu-sched.ko	anybook	load	load	Radeon 890M	dep of amdgpu and amdxdna
 i2c-algo-bit.ko	anybook	load	load	Radeon 890M	dep of amdgpu (DDC)
 amdxcp.ko	anybook	load	load	Radeon 890M	dep of amdgpu
 amdgpu.ko	anybook	load	load	Radeon 890M (gfx1150)	display and GPU. Second stage, see docs/kernel.md: SurfaceFlinger starts after vendor_dlkm loads anyway, the firmware lives in /vendor/firmware, and Googlebook keeps its GPU driver out of first stage too
+drm_sysfb_helper.ko	anybook	block	block	-	dep of efidrm
+efidrm.ko	anybook	block	block	-	Basic display on the framebuffer the UEFI firmware set up, for a PC whose GPU has no driver here (ANAL-546). Blocklisted: init loads it only after the GPU probe found no supported GPU, so it never sits next to a real driver
 amdxdna.ko	anybook	load	load	NPU 17f0 rev 10	XDNA 2 NPU
 rtsx_pci.ko	anybook	load	load	RTS525A card reader	card reader core
 rtsx_pci_sdmmc.ko	anybook	load	load	RTS525A card reader	SD host

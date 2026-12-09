@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH] ANYBOOK: GKI: x86: Build in the firmware framebuffer device
+ and the aperture helpers
+
+A PC whose GPU has no driver here shows nothing: the GKI has no driver for
+the framebuffer the firmware set up. efidrm (drivers/gpu/drm/sysfb) is that
+driver and can be a vendor module, but it selects two options that are bool
+and have no prompt:
+
+- CONFIG_SYSFB: registers the "efi-framebuffer" platform device from the
+  boot loader's screen_info, with the firmware quirks for it. efidrm binds
+  to that device.
+- CONFIG_APERTURE_HELPERS: the framebuffer's memory has one owner. When a
+  native driver binds (amdgpu, virtio-gpu and nouveau ask for this), the
+  helpers remove the firmware framebuffer device first.
+
+A vendor module cannot bring built-in code, so the new
+GKI_HIDDEN_SYSFB_CONFIGS selects both, as the other GKI_HIDDEN_* options do
+for their subsystems. It is set in the x86 gki_defconfig only and is not
+part of GKI_HACKS_TO_FIX. SYSFB also selects BOOT_VESA_SUPPORT, which is
+real-mode setup code.
+
+With this, a PC whose firmware set up a framebuffer gets the platform
+device at boot, and a native driver removes it when it binds, as on a
+desktop distribution's kernel.
+
+AnyBook-local, not in ACK. See docs/kernel.md in the OpenBook repo.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Change-Id: I7c1e5b0a94d24f6f8e3b61a2d0c9f4e7a5b83d16
+---
+ arch/x86/configs/gki_defconfig |  1 +
+ init/Kconfig.gki               | 10 ++++++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/arch/x86/configs/gki_defconfig b/arch/x86/configs/gki_defconfig
+index e524a9f5db96..5ffd428574ea 100644
+--- a/arch/x86/configs/gki_defconfig
++++ b/arch/x86/configs/gki_defconfig
+@@ -120,6 +120,7 @@ CONFIG_BLK_CGROUP_IOCOST=y
+ CONFIG_BLK_CGROUP_IOPRIO=y
+ CONFIG_BLK_INLINE_ENCRYPTION=y
+ CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y
++CONFIG_GKI_HIDDEN_SYSFB_CONFIGS=y
+ CONFIG_GKI_HACKS_TO_FIX=y
+ # CONFIG_CORE_DUMP_DEFAULT_ELF_HEADERS is not set
+ CONFIG_BINFMT_MISC=y
+diff --git a/init/Kconfig.gki b/init/Kconfig.gki
+index 9bcbd3467502..30d4e0e7e0ac 100644
+--- a/init/Kconfig.gki
++++ b/init/Kconfig.gki
+@@ -108,6 +108,16 @@ config GKI_HIDDEN_X86_CONFIGS
+ 	  These are normally selected implicitly when a module
+ 	  that relies on it is configured.
+ 
++config GKI_HIDDEN_SYSFB_CONFIGS
++	bool "Hidden firmware framebuffer configs needed for GKI"
++	select APERTURE_HELPERS if (EFI)
++	select SYSFB if (EFI)
++	help
++	  Dummy config option used to enable the hidden configs of the
++	  firmware framebuffer drivers. These are normally selected
++	  implicitly when one of them, efidrm for example, is configured.
++	  Both are built-in code, so a vendor module cannot bring them.
++
+ # If this file is included on a 32-bit allmodconfig build, the select for
+ # IOMMU_IO_PGTABLE_LPAE will trigger an "unmet direct dependency" warning
+ # because this option is incompatible with GENERIC_ATOMIC64, which is

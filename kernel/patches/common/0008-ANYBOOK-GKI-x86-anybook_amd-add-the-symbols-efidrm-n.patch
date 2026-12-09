@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH] ANYBOOK: GKI: x86: anybook_amd: add the symbols efidrm needs
+
+efidrm.ko and drm_sysfb_helper.ko are vendor modules: the basic display on
+the framebuffer the firmware set up. They need 26 symbols that anybook_amd
+lacks. 12 of them are on no x86_64 list yet, so the trimmed GKI does not
+export them:
+
+  devm_aperture_acquire_for_platform_device
+  drm_atomic_helper_check_crtc_primary_plane
+  drm_connector_helper_get_modes_fixed drm_fb_blit drm_fb_clip_offset
+  drm_fb_memcpy drm_fb_xrgb8888_to_xbgr8888 drm_format_conv_state_reserve
+  drm_format_info_min_pitch efi_mem_desc_lookup screen_info_pixel_format
+  screen_info_resources
+
+The other 14 are on other x86_64 lists already and change nothing in the
+kernel.
+
+One more is aperture_remove_conflicting_pci_devices. With APERTURE_HELPERS
+built in it is a function and no longer an inline stub, and amdgpu,
+virtio-gpu and nouveau call it when they bind. NVIDIA's open modules do
+not.
+
+The two sections and the place of that symbol are what Kleaf wrote:
+  tools/bazel run --notrim //devices/anybook:anybook_amd_x86_64_abi_update_symbol_list
+Nothing else of its output is taken. Built without trimming, NVIDIA's
+conftest finds more exports and switches on code that uses them, and the
+list must not grow by those. No existing entry is removed or moved.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Change-Id: I5a3e8c1d07f94b62a8d1c0e96f2b7453d8a61f09
+---
+ gki/x86_64/symbols/anybook_amd | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/gki/x86_64/symbols/anybook_amd b/gki/x86_64/symbols/anybook_amd
+index b235c93dac17..f5a6a72e4e88 100644
+--- a/gki/x86_64/symbols/anybook_amd
++++ b/gki/x86_64/symbols/anybook_amd
+@@ -40,6 +40,7 @@
+   alloc_workqueue_noprof
+   amd_smn_read
+   amd_smn_write
++  aperture_remove_conflicting_pci_devices
+   arch_io_free_memtype_wc
+   arch_io_reserve_memtype_wc
+   arch_phys_wc_add
+@@ -1491,12 +1492,42 @@
+   drm_puts
+   __wake_up_locked
+ 
++# required by drm_sysfb_helper.ko
++  drm_atomic_helper_check_crtc_primary_plane
++  drm_atomic_helper_damage_iter_init
++  drm_atomic_helper_damage_iter_next
++  drm_connector_helper_get_modes_fixed
++  drm_fb_blit
++  drm_fb_clip_offset
++  drm_fb_memcpy
++  drm_fb_xrgb8888_to_xbgr8888
++  drm_format_conv_state_reserve
++  drm_format_info_min_pitch
++  drm_gem_fb_begin_cpu_access
++  drm_gem_fb_end_cpu_access
++  drm_rect_intersect
++  screen_info_pixel_format
++  screen_info_resources
++
+ # required by drm_ttm_helper.ko
+   drm_print_bits
+   ttm_bo_mmap_obj
+   ttm_bo_vmap
+   ttm_bo_vunmap
+ 
++# required by efidrm.ko
++  devm_aperture_acquire_for_platform_device
++  devm_ioremap_wc
++  drm_gem_begin_shadow_fb_access
++  drm_gem_destroy_shadow_plane_state
++  drm_gem_duplicate_shadow_plane_state
++  drm_gem_end_shadow_fb_access
++  drm_gem_fb_create_with_dirty
++  drm_gem_reset_shadow_plane
++  drm_gem_shmem_dumb_create
++  drm_gem_shmem_prime_import_no_map
++  efi_mem_desc_lookup
++
+ # required by efivarfs.ko
+   blocking_notifier_chain_register
+   blocking_notifier_chain_unregister
