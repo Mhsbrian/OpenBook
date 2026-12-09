@@ -82,6 +82,30 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 - Zen 4 laptops (Ryzen 7040/8040, Radeon 780M), as a secondary target.
 - Desktop iGPUs, such as the build host's Radeon 610M, for early bring-up only.
 
+## PCs without a Radeon GPU
+
+Not supported yet: the image starts on them but draws nothing (`docs/INSTALL.md` §8). Seen in a VM whose display
+adapter has no driver in the image (2026-12-09, ANAL-544); not yet run on such a PC.
+
+- **Why nothing is drawn.**
+  - `anybook_gpu_probe` picks the graphics HALs from the GPU that drives the screen (`docs/graphics-amd.md`). It knows
+    amdgpu and virtio-gpu, and nouveau for the G14's Ultimate mode, which no image enables. Any other machine gets
+    `hal=none`.
+  - With `hal=none`, none of `ro.hardware.egl`, `vulkan`, `gralloc` and `hwcomposer` is set. minigbm's allocator has
+    no device and exits, SurfaceFlinger finds no GLES driver and restarts in a loop, and the boot never completes.
+    Setup and the installer are Android apps, so neither is reached.
+  - Nothing falls back to the picture the firmware set up. The GKI has no firmware-framebuffer driver
+    (`CONFIG_DRM_SIMPLEDRM`, `CONFIG_DRM_EFIDRM` and `CONFIG_FB` are off) and no console on the screen
+    (`console=ttynull`, no `CONFIG_VT`).
+- **Boot messages on the screen.** The kernel has `CONFIG_EFI_EARLYCON=y`. With `earlycon=efifb keep_bootcon` added
+  to a boot entry's options, the kernel and init log scroll on the firmware's screen (VM, 2026-12-09).
+- **NVIDIA.** The image carries NVIDIA's open driver, but loads it only after boot, in Hybrid mode, for apps
+  (`docs/nvidia-open.md`). Nothing drives a display through it yet.
+  - That driver covers Turing and later: GTX 16, RTX 20 and newer (NVIDIA's `README.md` at 615.78.08).
+  - On an older card it refuses to bind, because the card has no GSP. NVIDIA supports those cards only in its closed
+    580, 470 and 390 branches.
+- **Intel.** The kernel builds no i915 or xe module.
+
 ## Reference build host
 
 The machine the project's build and VM numbers come from (confirmed 2026-10-15). `docs/BUILD.md` has the minimum

@@ -94,7 +94,8 @@ flowchart TD
 - **Fallback GL.** ANGLE on RADV is the default, as on Google's desktop builds. radeonsi stays installed:
   `setprop persist.graphics.egl mesa` (read first by libEGL) or `androidboot.hardware.egl=mesa` switches to it.
 - **Unknown GPUs** (`hal=none`, for example NVIDIA-only or Intel) are left alone. Products decide what to do with
-  them (`docs/nvidia-graphics-modes.md` for NVIDIA).
+  them (`docs/nvidia-graphics-modes.md` for NVIDIA). No product handles `hal=none` yet, so such a machine gets no
+  picture (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
 
 ## Components and why
 
