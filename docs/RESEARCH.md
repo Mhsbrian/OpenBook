@@ -79,6 +79,41 @@ Details are in `docs/googlebook-ui.md` and `docs/gapps.md`.
 | Android-x86, PrimeOS, Phoenix OS | Old AOSP-x86 | mixed | 2020–2022 / dead | Old | Historical only |
 | DangerousAndroid/AluminiumOS | Leaked ARM64 GSI | — | 2026-07-01 | — | **Avoid** (leak) |
 
+## PCs whose only GPU is NVIDIA (ANAL-544, 2026-12-08)
+
+How other projects put a picture on a machine with no integrated GPU, and what NVIDIA's own driver offers. Read
+2026-12-08. What OpenBook does on such a machine is in `docs/HARDWARE.md`.
+
+| Project | On an NVIDIA card | With no working GPU driver | License | Label | Reuse |
+|---|---|---|---|---|---|
+| Android-x86 (`q-x86` tree; newest release 2021) | nouveau with Mesa GL; "may hang sometimes" | A "VESA mode" boot entry: `nomodeset`, a firmware framebuffer (vesafb, efifb, uvesafb) and `ro.hardware.egl=swiftshader` | `init.sh` GPL-2.0+; composers Apache-2.0 | C | The pattern: a boot-time script picks software rendering |
+| Bliss OS (Android 17 tree, Mesa 26.0.8) | nouveau only: `minigbm_gbm_mesa`, drm_hwcomposer and NVK on nouveau. "all of the current hardware support are using nouveau, nothing else" | Default gralloc and composer with ANGLE on SwiftShader | Device tree AGPL-3.0-only or commercial | C | None (license) |
+| Waydroid 1.6.3 | Lists `nvidia` as unsupported; accepts nouveau since 1.4.3 | Sets `ro.hardware.gralloc=default` and `ro.hardware.egl=swiftshader` by itself. "For Nvidia GPUs (except tegra) and VMs, we recommend using software-rendering" | GPL-3.0 | C | The pattern |
+| FydeOS / openFyde | nouveau. "FydeOS does not officially support NVIDIA graphics" (2026-09-01) | None found. Users are told to boot on the integrated GPU | proprietary / BSD-3 | C | None |
+| ChromeOS Flex | nouveau. "NVIDIA graphics are generally unstable" | llvmpipe is built. The advice for an add-in card is to use the integrated outputs | proprietary | C | None |
+| Project Churro | nouveau KMS (`atomic=1`), drm_hwcomposer, minigbm patched to allocate in video memory, Zink on NVK, on a converted Googlebook image. Its author reports an RTX 5070 Ti laptop in discrete mode working | None: "no UI" | None stated | R | None (no license, Google's image) |
+| googletosh | NVIDIA's open modules with NVIDIA's closed userspace through Venus; drm_hwcomposer on nvidia-drm with minigbm patched for linear dumb buffers. One laptop; every layer is composited by SurfaceFlinger | — | None stated | R | None (no license, Google's binaries). It shows drm_hwcomposer can drive nvidia-drm |
+| waydroid-nvidia / nvidia-prolapse | NVK built for bionic on NVIDIA's own module, in a container. Frames go to the host compositor, so it never drives KMS | — | MIT | C | Not taken: OpenBook NVK keeps its own clean-room record (`docs/nvk-openbook.md`) |
+| KWin, Mutter, wlroots | NVIDIA's GBM path, which needs NVIDIA's own userspace | Software rendering on the firmware's framebuffer (simpledrm) | — | C | The pattern |
+
+Nobody we found drives an Android display through NVIDIA's own kernel driver with open userspace only.
+
+**NVIDIA's driver** (C):
+
+- The open modules "can be used on any Turing or later GPU"; older cards have no GSP. From 590.44.01 the closed modules
+  cover Turing to Hopper only, and Blackwell is open-only. Maxwell, Pascal and Volta end with the closed 580 branch,
+  Kepler with 470 and Fermi with 390.
+- nvidia-drm with `modeset=1` is an atomic KMS driver with dumb buffers (since 364.12) and `IN_FENCE_FD` (560.28.03).
+  On a card with its own memory it scans out NVKMS video memory only: a framebuffer backed by anything else gets no
+  scanout surface (`nvidia-drm-fb.c` at 615.78.08).
+- Its kernel console (`fbdev=1`) needs `CONFIG_DRM_FBDEV_EMULATION`, which the GKI doesn't set.
+- Upstream minigbm has no `nvidia-drm` backend, and no `simpledrm` or `efidrm` one.
+- Upstream NVK runs on nouveau's kernel interface only. A draft for NVIDIA's module (Mesa !34260) was closed unmerged
+  on 2026-05-29. Nova in Linux 7.4-rc6 renders only and has no KMS.
+
+**Firmware framebuffers** (C): simpledrm arrived in Linux 5.14, efidrm and vesadrm in 6.16 (`drivers/gpu/drm/sysfb`).
+The android17-6.18 `gki_defconfig` sets none of them.
+
 ## Google apps on custom x86_64 builds (ANAL-201, 2026-10-17)
 
 Details and sources are in `docs/gapps.md`.
@@ -111,4 +146,13 @@ Details and sources are in `docs/gapps.md`.
 - https://github.com/danbyumagic/gbrunch ; https://github.com/skylartaylor/gbos-vm ; https://gist.github.com/skylartaylor/236a69b2dc66f8536508451735cd521a
 - https://github.com/sebanc/brunch ; https://github.com/android-generic ; https://blissos.org/status.html ; https://github.com/waydroid/waydroid ; https://github.com/google/android-cuttlefish
 - https://github.com/DigitalisX64/digitalis ; https://chromeunboxed.com/a-user-has-installed-googlebook-os-onto-a-chromebook-plus-and-it-runs-great/ (2026-10-14)
+- NVIDIA-only PCs (read 2026-12-08):
+  - Android-x86: https://sourceforge.net/p/android-x86/device_generic_common/ci/q-x86/tree/init.sh ; https://www.android-x86.org/releases/releasenote-9-0-r1.html
+  - Bliss OS: https://blissos.github.io/Documentation/configuration/display-graphics/nvidia/ ; https://github.com/BlissOS/android_device_generic_x86_64_tablet (branch `xylobium-x86`: `init.sh`, `LICENSING.md`) ; https://tested.blissos.org/hardware/gpus/nvidia/
+  - Waydroid: https://waydro.id/ ; https://docs.waydro.id/faq/get-waydroid-to-work-through-a-vm ; https://github.com/waydroid/waydroid/blob/1.6.3/tools/helpers/gpu.py ; https://github.com/waydroid/waydroid/discussions/1619
+  - FydeOS: https://fydeos.io/help/faq/about-fydeos/choose-your-fydeos-version/ ; https://fydeos.io/help/knowledge-base/recipes/disable-gpu/ ; https://github.com/openFyde/overlay-amd64-openfyde
+  - ChromeOS Flex: https://support.google.com/chromeosflex/answer/11541806 ; https://support.google.com/chromeosflex/answer/12017159 ; https://chromium.googlesource.com/chromiumos/overlays/board-overlays/+/refs/heads/main/overlay-reven/profiles/base/make.defaults
+  - https://github.com/alesimula/project-churro ; https://github.com/FreeVoid-linux/googletosh ; https://github.com/Shiro836/waydroid-nvidia ; https://github.com/Shiro836/nvidia-prolapse
+  - NVIDIA: https://github.com/NVIDIA/open-gpu-kernel-modules (tag 615.78.08: `README.md`, `kernel-open/nvidia-drm/`) ; https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/kernel_open.html ; https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/kms.html ; https://download.nvidia.com/XFree86/Linux-x86_64/620.85.02/README/gbm.html
+  - Mesa and the kernel: https://docs.mesa3d.org/drivers/nvk.html ; https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/34260 ; https://docs.kernel.org/gpu/nova/index.html ; https://github.com/torvalds/linux/blob/v6.18/drivers/gpu/drm/sysfb/Kconfig ; https://android.googlesource.com/kernel/common/+/refs/heads/android17-6.18/arch/x86/configs/gki_defconfig ; https://chromium.googlesource.com/chromiumos/platform/minigbm/+/refs/heads/main/dumb_driver.c
 - Unverified as of 2026-10-15: the Zen-5-only claim beyond early boot; how Digitalis performs (since measured, `docs/digitalis.md`); ANGLE requirements for Android 17 devices; Bliss 16.9.x build dates.

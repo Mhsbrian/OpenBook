@@ -11,6 +11,8 @@ it, then install it onto a whole disk or into free space next to Windows.
 
 - A laptop with UEFI firmware and an x86-64 AMD CPU. Today that means the G14 (Ryzen AI 9 HX 370, Radeon 890M). Other
   machines are untested.
+- **A Radeon GPU driving the screen.** On a PC whose only GPU is NVIDIA or Intel, OpenBook starts but shows no picture
+  (§8, item 8).
 - A USB stick of 4 GB or more. **Writing the image erases it.**
 - A target disk of **64 GB or more**. Smaller disks are refused.
 - Mains power during the install, or a battery at 50 % or more. The installer refuses to install otherwise.
@@ -59,7 +61,7 @@ other tools neither check the target nor keep the stick's logs.
 |---|---|
 | OpenBook | The normal live session. Changes stay on the stick |
 | OpenBook - save logs to this USB stick | Same session, but it saves logs to the stick and powers off by itself |
-| OpenBook - safe graphics (Mesa GL, no ANGLE) | If the screen stays black or garbled. There is also a "save logs" version |
+| OpenBook - safe graphics (Mesa GL, no ANGLE) | If the screen stays black or garbled on a Radeon. There is also a "save logs" version |
 | OpenBook - start fresh (erase this stick's saved data) | Throw away the live session's data and start again |
 | OpenBook - serial console (virtual machines) | VMs only |
 | Check entries ("power check", "ARM apps check", …) | Test sticks only. Each says how long it runs; they power off by themselves |
@@ -165,6 +167,18 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
    slowly than on the Radeon while the GPU wakes. HDMI is wired to the NVIDIA GPU and stays dark in the default
    Hybrid mode until reverse PRIME lands (ANAL-249, `docs/nvidia-graphics-modes.md` §2). The full list is in
    `docs/STATUS.md`.
+8. **No picture on a PC without a Radeon GPU.** OpenBook picks its graphics drivers from the GPU that drives the
+   screen, and it knows AMD's GPUs and a VM's virtio GPU only. On a PC whose only GPU is NVIDIA or Intel it starts,
+   but nothing is drawn: the screen keeps the firmware's last picture or stays black, and the installer is never
+   reached. "Safe graphics" doesn't help: it changes the GL driver, and these PCs have no display driver at all
+   (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
+   - **To show us what happened,** keep pressing a key as the stick starts and pick "OpenBook - save logs to this USB
+     stick". The firmware draws that menu, so it shows on any PC. Then wait: nothing appears, and the PC powers off
+     by itself after about 13 minutes.
+   - The logs are in `openbook/logs/live-NNN/` on the stick's first partition (FAT32, named `OPENBOOK`).
+     `summary.json` says whether the boot completed, and `collect-final.txt` lists the GPUs OpenBook found
+     (`vendor.anybook.gpu.*`). They describe your hardware, so read them before you post them.
+   - Seen in a VM whose display adapter has no driver in the image (2026-12-09). Not yet run on an NVIDIA-only PC.
 
 ## 9. Release checklist (the owner approves before anything is published)
 
