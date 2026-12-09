@@ -82,7 +82,9 @@ object LocalFacts {
         val verdict = when {
             components.none { it.id == "display" && it.state != "missing" } ||
                 components.none { it.id == "storage" && it.state != "missing" } -> "unsupported"
-            essential.any { it.state == "missing" || it.detail == "software_rendering" } -> "limited"
+            essential.any {
+                it.state == "missing" || it.detail == "software_rendering" || it.detail == "firmware_display"
+            } -> "limited"
             else -> "ready"
         }
         return hw.copy(verdict = verdict, components = components)

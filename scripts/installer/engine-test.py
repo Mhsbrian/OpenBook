@@ -73,9 +73,12 @@ def write_sys(root, rel, value):
     open(p, "w").write(f"{value}\n")
 
 
-def make_root(run, name, stick_img, target_img, target_serial="internal0", mounted_target=False, power=None):
+def make_root(run, name, stick_img, target_img, target_serial="internal0", mounted_target=False, power=None,
+              firmware_fb=None):
     """A fixture root: sysfs for a USB stick (sda) and an NVMe disk (nvme0n1); /dev/block links to the images.
-    power: {supply: {attribute: value}} under /sys/class/power_supply (none by default, like a VM)."""
+    power: {supply: {attribute: value}} under /sys/class/power_supply (none by default, like a VM).
+    firmware_fb: (vendor, device) of a graphics chip with no driver, whose picture the firmware's framebuffer
+    device (efi-framebuffer.0, bound to efidrm) shows as card0: the basic display."""
     root = f"{run}/roots/{name}"
     shutil.rmtree(root, ignore_errors=True)
     usb = "sys/devices/pci0000:00/0000:00:14.0/usb3/3-1"
@@ -119,6 +122,16 @@ def make_root(run, name, stick_img, target_img, target_serial="internal0", mount
     for n, attrs in (power or {}).items():
         for k, v in attrs.items():
             write_sys(root, f"sys/class/power_supply/{n}/{k}", v)
+    if firmware_fb:
+        chip = "sys/devices/pci0000:00/0000:00:02.0"
+        write_sys(root, f"{chip}/vendor", f"0x{firmware_fb[0]:04x}")
+        write_sys(root, f"{chip}/device", f"0x{firmware_fb[1]:04x}")
+        os.makedirs(f"{root}/{chip}/efi-framebuffer.0/drm/card0", exist_ok=True)
+        os.makedirs(f"{root}/sys/bus/platform/drivers/efi-framebuffer", exist_ok=True)
+        os.symlink("../../../bus/platform/drivers/efi-framebuffer", f"{root}/{chip}/efi-framebuffer.0/driver")
+        os.makedirs(f"{root}/sys/class/drm", exist_ok=True)
+        os.symlink(f"../../../{chip}/efi-framebuffer.0/drm/card0", f"{root}/sys/class/drm/card0")
+        os.symlink("../../../efi-framebuffer.0", f"{root}/{chip}/efi-framebuffer.0/drm/card0/device")
     return root
 
 
@@ -272,6 +285,13 @@ def main():
     check("disks", "install source found on the stick", j.get("source", {}).get("ok"), j.get("source"))
     rc, j, _ = E.run("hwinfo")
     check("disks", "hwinfo answers (fixture: no hardware)", j.get("ok") and j["hw"]["schema"] == "openbook-hwinfo/1")
+    # The basic display (ANAL-546): the only card is the firmware's framebuffer, on an NVIDIA chip with no driver.
+    F = Engine(a.engine, make_root(run, "firmware-fb", stick, t, firmware_fb=(0x10de, 0x1c8c)), uuid, f"{run}/firmware-fb")
+    rc, j, _ = F.run("hwinfo")
+    gfx = {c["id"]: c for c in j.get("hw", {}).get("components", [])}.get("gpu", {})
+    check("hwinfo", "the firmware's framebuffer is a limited display, not a GPU with a driver",
+          gfx.get("state") == "limited" and gfx.get("detail") == "firmware_display" and
+          gfx.get("value") == "NVIDIA GPU 10de:1c8c" and j["hw"]["verdict"] == "limited", [gfx, j.get("hw", {}).get("verdict")])
 
     before = sha_file(t)
     target = "nvme-QEMU_NVMe_Ctrl_internal0"

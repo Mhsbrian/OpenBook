@@ -208,6 +208,10 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     // GPUs with a DRM driver, from /sys/class/drm/cardN/device (links and directories are readable everywhere;
     // the iGPU's ID files are labeled sysfs_gpu). Merged with the PCI scan above, which only works where every
     // PCI attribute is readable (host tests, permissive boots).
+    // The firmware's framebuffer (efidrm, the basic display of ANAL-546) is a card too, but not a GPU: its device
+    // is efi-framebuffer.0, which the kernel hangs below the graphics chip the picture is on.
+    int fwfb = 0;
+    unsigned long fwfb_v = 0, fwfb_d = 0;
     env_path(base, sizeof base, "/sys/class/drm");
     dir = opendir(base);
     while (dir && (e = readdir(dir)) && ngpu < 4) {
@@ -215,6 +219,19 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         char dp[PATH_MAX], real[PATH_MAX], ven[16], dev[16];
         snprintf(dp, sizeof dp, "%s/%s/device", base, e->d_name);
         if (!realpath(dp, real)) continue;
+        char fbdrv[32];
+        snprintf(dp, sizeof dp, "%s/driver", real);
+        link_base(dp, fbdrv, sizeof fbdrv);
+        if (!strcmp(fbdrv, "efi-framebuffer")) {
+            fwfb = 1;
+            snprintf(dp, sizeof dp, "%s/../vendor", real);
+            rd_abs(dp, ven, sizeof ven);
+            snprintf(dp, sizeof dp, "%s/../device", real);
+            rd_abs(dp, dev, sizeof dev);
+            fwfb_v = strtoul(ven, NULL, 16);
+            fwfb_d = strtoul(dev, NULL, 16);
+            continue;
+        }
         int dup = 0;
         for (int i = 0; i < ngpu; i++)
             if (!strcmp(gpus[i].path, real)) dup = 1;
@@ -253,6 +270,13 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         snprintf(c[8].value, sizeof c[8].value, "%s", gpu_name(dg->v, dg->d));
         if (dg->drv[0]) set(&c[8], "ready", dg->drv);
         else set(&c[8], "off", !strcmp(dg->ps, "D3cold") ? "powered_down" : "no_driver");
+    }
+    // The basic display: this PC's graphics chip has no driver here, and the desktop is drawn in software on the
+    // picture the firmware set up. It is enough to install with, and the check says what it is.
+    if (fwfb) {
+        c[1].present = 1;
+        if (!c[1].value[0]) snprintf(c[1].value, sizeof c[1].value, "%s", fwfb_v ? gpu_name(fwfb_v, fwfb_d) : "Graphics");
+        set(&c[1], "limited", "firmware_display");
     }
     char p[32];
     prop_get("ro.hardware.vulkan", p, sizeof p);
@@ -440,7 +464,9 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     const char *verdict = "ready";
     for (int i = 0; i < 10; i++) {
         if ((!strcmp(c[i].id, "dgpu") || !strcmp(c[i].id, "battery")) && !c[i].present) continue;
-        if (!strcmp(c[i].state, "missing") || !strcmp(c[i].detail, "software_rendering")) verdict = "limited";
+        if (!strcmp(c[i].state, "missing") || !strcmp(c[i].detail, "software_rendering") ||
+            !strcmp(c[i].detail, "firmware_display"))
+            verdict = "limited";
     }
     if (!c[2].present || !c[5].present) verdict = "unsupported";
 
