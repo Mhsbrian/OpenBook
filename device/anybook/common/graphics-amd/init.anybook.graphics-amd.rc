@@ -8,13 +8,15 @@
 #               the properties below.
 #   hal=virtio  virtio-gpu: nothing here. VM products configure their virtual GPU themselves
 #               (Cuttlefish: androidboot.hardware.* from the launcher, init_graphics.vendor.rc).
-#   hal=none    no supported GPU: nothing here.
+#   hal=none    no supported GPU: no HAL is chosen, so nothing will be drawn. `anybook_gpu_probe --none` says so
+#               in the kernel log and in logcat (below).
 # Gralloc needs no switch: minigbm picks its backend from the DRM driver name (amdgpu, virtio_gpu).
 # On a laptop with an ASUS MUX the probe follows the panel (ANAL-246): the GPU whose card drives the connected
 # internal panel. After each HAL event, `anybook_gpu_probe --pin` pins drm_hwcomposer (vendor.hwc.drm.device) and
 # minigbm (vendor.minigbm.render_node) to that GPU, so neither can move to another, such as the dGPU in Hybrid.
 
-# It writes what it found to the kernel log itself (stdio_to_kmsg's /dev/kmsg_debug is unlabelled on Ruby).
+# It writes what it found to the kernel log itself (stdio_to_kmsg's /dev/kmsg_debug is unlabelled on Ruby), where
+# it may: /dev/kmsg is root's alone, so as user system these lines reach no log. --pin and --none repeat the decision.
 service vendor.anybook-gpu-probe /vendor/bin/anybook_gpu_probe
     user system
     group system
@@ -25,6 +27,16 @@ service vendor.anybook-gpu-probe /vendor/bin/anybook_gpu_probe
 service vendor.anybook-gpu-pin /vendor/bin/anybook_gpu_probe --pin
     user system
     group system
+    oneshot
+    disabled
+
+# hal=none: one plain line in the kernel log and in logcat that says nothing will be drawn, and what was found.
+# Root, because only root may write the kernel log (/dev/kmsg is 0600 root), and with every capability dropped: it
+# reads sysfs and the probe's properties, and writes that line.
+service vendor.anybook-gpu-none /vendor/bin/anybook_gpu_probe --none
+    user root
+    group root
+    capabilities
     oneshot
     disabled
 
@@ -48,3 +60,15 @@ on vendor-anybook-gpu-amdgpu
     setprop ro.hardware.hwcomposer ${ro.boot.hardware.hwcomposer:-drm}
     setprop ro.opengles.version ${ro.boot.opengles.version:-196610}
     exec_start vendor.anybook-gpu-pin
+
+# No GPU OpenBook can draw on (docs/HARDWARE.md, "PCs without a Radeon GPU"): the screen stays as the firmware left
+# it. Say why, where a person looks: the kernel log, which the stick's "show boot messages" entry puts on that
+# screen, and logcat, which its "save logs" entry saves.
+on vendor-anybook-gpu-none
+    start vendor.anybook-gpu-none
+
+# In that state minigbm's allocator finds no device and exits, and init starts it again every 5 s, with SurfaceFlinger
+# and all that needs it. Their messages scroll one line off the screen within seconds and, in time, out of the kernel
+# log's ring. So the line follows every failed start: it stays in the last screenful, next to the failure it explains.
+on property:init.svc.vendor.graphics.allocator=restarting && property:vendor.anybook.gpu.hal=none
+    start vendor.anybook-gpu-none

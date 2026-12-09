@@ -68,6 +68,7 @@ flowchart TD
   B -->|amdgpu driver, or AMD 0x1002 not yet bound| C[vendor.anybook.gpu.hal=amdgpu]
   B -->|virtio_gpu, or 1af4:1050| D[vendor.anybook.gpu.hal=virtio]
   B -->|nothing usable| E[vendor.anybook.gpu.hal=none]
+  E --> K["init: anybook_gpu_probe --none<br/>one line in the kernel log and logcat, no HAL"]
   C --> F["init: ro.hardware.vulkan=radv, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm, ro.opengles.version=196610<br/>(androidboot.hardware.* still wins)"]
   D --> G[nothing: the VM product configures its GPU<br/>Cuttlefish: bootconfig + init_graphics.vendor.rc]
   F --> H[minigbm allocator/mapper: backend from DRM driver name]
@@ -81,11 +82,15 @@ flowchart TD
   - A bound DRM card wins over a PCI device whose driver has not bound yet, and AMD wins over virtio-gpu. An AMD GPU
     claimed by `radeon` or `vfio-pci` does not count. On a laptop with an ASUS MUX it follows the panel
     (`docs/nvidia-graphics-modes.md` §3).
-  - It publishes `vendor.anybook.gpu.{pci_id,driver,source,others,hal}`, with `hal` last. Its stdout goes to the
-    kernel log.
-  - It takes about 6 ms. In Cuttlefish it logs `anybook_gpu_probe: hal=virtio pci_id=1af4:1050 driver=virtio-pci
-    source=drm`: Cuttlefish's 6.12 kernel parents `card0` on the PCI function, so the driver reads `virtio-pci`, and
-    the `1af4:1050` IDs still identify it.
+  - It publishes `vendor.anybook.gpu.{pci_id,driver,source,others,hal}`, with `hal` last.
+  - **Where the decision is logged.** The early-init run reaches no log: it runs as user `system`, which may not
+    open `/dev/kmsg` (mode 0600, root), and logd is not up yet. Later runs say it:
+    - `--pin`, after the `amdgpu` and `virtio` events, logs `early init chose hal=… mode=… source=… note=…` and the
+      pins to logcat;
+    - `--none`, after the `none` event, logs one line to the kernel log and to logcat ("Unknown GPUs" below).
+  - It takes about 6 ms. In Cuttlefish it decides `hal=virtio pci_id=1af4:1050 driver=virtio-pci source=drm`:
+    Cuttlefish's 6.12 kernel parents `card0` on the PCI function, so the driver reads `virtio-pci`, and the
+    `1af4:1050` IDs still identify it.
 - **Timing.** Property triggers run from `queue_property_triggers` onward, which is right after `late-init`'s own
   commands and before `early-fs`. The `ro.hardware.*` values are therefore in place before any HAL or SurfaceFlinger
   starts.
@@ -93,9 +98,18 @@ flowchart TD
     fire. Forced to fire, init refuses them with "Read-only property was already set".
 - **Fallback GL.** ANGLE on RADV is the default, as on Google's desktop builds. radeonsi stays installed:
   `setprop persist.graphics.egl mesa` (read first by libEGL) or `androidboot.hardware.egl=mesa` switches to it.
-- **Unknown GPUs** (`hal=none`, for example NVIDIA-only or Intel) are left alone. Products decide what to do with
-  them (`docs/nvidia-graphics-modes.md` for NVIDIA). No product handles `hal=none` yet, so such a machine gets no
-  picture (`docs/HARDWARE.md`, "PCs without a Radeon GPU").
+- **Unknown GPUs** (`hal=none`, for example NVIDIA-only or Intel) get no HAL, so such a machine gets no picture
+  (`docs/HARDWARE.md`, "PCs without a Radeon GPU"). Products may add their own handling
+  (`docs/nvidia-graphics-modes.md` for NVIDIA); none draws anything yet.
+  - **It says why.** The `none` event starts `anybook_gpu_probe --none`, which writes one line at error level to the
+    kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
+    and the decision's `others`, `dgpu` and `note`.
+  - The service runs as root, because only root may open `/dev/kmsg`, and with every capability dropped. It needs
+    no new SELinux rule: the probe's domain could already write `kmsg_device`.
+  - init starts it again each time `vendor.graphics.allocator` goes to `restarting` while `hal=none`, about every
+    5 s. The restart loop's own messages would otherwise push a single line off the screen of the stick's "show boot
+    messages" entry within seconds, and in time out of the kernel log. Each run is a new process with its own
+    `/dev/kmsg` descriptor, so the kernel's per-descriptor rate limit never drops the line.
 
 ## Components and why
 
@@ -183,7 +197,8 @@ flowchart TD
   `same_process_hal_file`, because they load into app processes.
 - **The probe.** It runs in its own domain `anybook_gpu_probe`, which reads `sysfs` and `sysfs_gpu` (Cuttlefish
   labels its virtio-gpu's IDs `sysfs_gpu`), sets `vendor_anybook_gpu_prop`, and writes to the kernel log
-  (`kmsg_debug_device` on debuggable builds, for `stdio_to_kmsg`).
+  (`kmsg_debug_device` on debuggable builds, for `stdio_to_kmsg`). The policy allows that write to every run, but
+  `/dev/kmsg` is mode 0600 and root's, so only `--none`, the one run that is root, gets through.
 - **No `vendor.mesa.*` label.** Labelling it caused 17 BootAnimation denials. Mesa reads `debug.mesa.*` first, which
   every domain can read.
 
@@ -196,7 +211,7 @@ flowchart TD
 | VM rendering | `scripts/desktop-capture.sh` | same desktop and windows; renderer ANGLE → gfxstream → RADV (610M) |
 | VM performance | `scripts/cf-gfx-bench.sh` | 0 % janky, 5 ms p50–p99 |
 | VM SELinux | `dmesg \| grep avc` | no denial from this stack |
-| Probe logic | `anybook_gpu_probe_test` (host); the device binary on every fixture; the host binary on real sysfs | G14 → amdgpu; the G14 before amdgpu binds → amdgpu (pci); 610M + RTX 4090 → amdgpu (others=nvidia); Cuttlefish → virtio; NVIDIA-only / radeon / no GPU → none |
+| Probe logic | `anybook_gpu_probe_test` (host); the device binary on every fixture; the host binary on real sysfs | G14 → amdgpu; the G14 before amdgpu binds → amdgpu (pci); 610M + RTX 4090 → amdgpu (others=nvidia); Cuttlefish → virtio; NVIDIA-only / radeon / no GPU / QEMU's standard VGA → none, and the `--none` line for each |
 | RADV in the VM | `mesa-smoke` (ANAL-173) | HAL opens, `vkCreateInstance(1.3)=VK_SUCCESS`, 0 devices (no AMD GPU in the VM) |
 | minigbm in the VM | `amd-android-hwtest` | backend `virtgpu_virgl`, not amdgpu |
 | **Image's AMD stack on real AMD silicon** | `scripts/amd-android-hwtest.sh` (610M, RDNA2) | RADV device and a 16 MiB GPU fill with 0 wrong words; radeonsi GLES 3.2 FBO clear with 0 wrong pixels; minigbm picks `amdgpu`, tiled (swizzle mode 27) and linear buffers round-trip through mappings |

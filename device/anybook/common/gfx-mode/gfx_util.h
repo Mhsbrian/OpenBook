@@ -22,10 +22,11 @@ namespace openbook::gfx::util {
 #ifdef __ANDROID__
 // The kernel log, written directly. init's stdio_to_kmsg goes through /dev/kmsg_debug on a userdebug vendor, which
 // Ruby's user system leaves unlabelled, so the early-init output was lost (ANAL-246, the first Ruby VM run).
-inline void KernelLog(const std::string& tag, const std::string& line) {
+// /dev/kmsg is root's alone (mode 0600): for any other user this does nothing. LEVEL is the kernel's: 6 info, 3 error.
+inline void KernelLog(const std::string& tag, const std::string& line, int level = 6) {
     int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
-    const std::string msg = "<6>" + tag + ": " + line + "\n";
+    const std::string msg = "<" + std::to_string(level) + ">" + tag + ": " + line + "\n";
     ssize_t n = write(fd, msg.data(), msg.size());
     (void)n;
     close(fd);

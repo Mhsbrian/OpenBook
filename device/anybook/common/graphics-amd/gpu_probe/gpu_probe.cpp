@@ -172,4 +172,28 @@ Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw) {
             .mode = gfx::ModeName(mode), .dgpu = s.dgpu, .note = s.note};
 }
 
+std::string NoDisplayLine(const std::vector<Device>& devices, const std::string& others, const std::string& dgpu,
+                          const std::string& note) {
+    // A kernel log record holds about 1000 characters: name at most 8 controllers.
+    constexpr size_t kMaxNamed = 8;
+    std::vector<std::string> found;
+    size_t more = 0;
+    for (const auto& d : devices) {
+        if (d.source != "pci") continue;
+        if (found.size() == kMaxNamed) {
+            more++;
+            continue;
+        }
+        char id[16];
+        snprintf(id, sizeof(id), "%04x:%04x", d.vendor, d.device);
+        found.push_back(std::string(id) + (d.driver.empty() ? " (no driver)" : " (driver " + d.driver + ")"));
+    }
+    auto dash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
+    return "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, and found none it can use. "
+           "Nothing will be drawn on the screen. Display controllers: " +
+           (found.empty() ? std::string("none") : android::base::Join(found, ", ")) +
+           (more ? " and " + std::to_string(more) + " more" : "") + ". others=" + dash(others) + " dgpu=" + dash(dgpu) +
+           " note=" + dash(note);
+}
+
 }  // namespace anybook::gpu_probe
