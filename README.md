@@ -216,8 +216,8 @@ Most rows come from OpenBook builds of 2026-10-16 to 10-19 and haven't been repe
 and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:** run
 [`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). Apart from installing the read-only tools it uses (`--no-install`
 skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine.
-A PC without a Radeon GPU, such as one whose only GPU is NVIDIA, gets no picture yet
-([known issues](docs/INSTALL.md#8-known-issues)).
+A PC without a Radeon GPU, such as one whose only GPU is NVIDIA, gets a basic display drawn in software, with its
+GPU unused ([known issues](docs/INSTALL.md#8-known-issues)).
 
 ## Quire
 

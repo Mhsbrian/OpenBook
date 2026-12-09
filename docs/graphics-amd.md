@@ -4,8 +4,9 @@
 builds on the NDK build of Mesa (`docs/mesa.md`, ANAL-173) and the `anybook_cf_x86_64_pc` desktop product
 (`docs/aosp-desktop.md`, ANAL-169). The bare-metal G14 product (ANAL-199) inherits it.
 
-This page covers the stack itself (ANAL-174), the dEQP and CTS check on the G14 (ANAL-177), background blur and the
-renderer properties (ANAL-203), the refresh rate on the G14's panel (ANAL-212) and YV12 buffers (ANAL-210).
+This page covers the stack itself (ANAL-174), the basic display for PCs it has no driver for (ANAL-546), the dEQP
+and CTS check on the G14 (ANAL-177), background blur and the renderer properties (ANAL-203), the refresh rate on the
+G14's panel (ANAL-212) and YV12 buffers (ANAL-210).
 
 ## What it is
 
@@ -43,7 +44,9 @@ device/anybook/common/graphics-amd/
   sepolicy/platform/         allocator, mapper, drm_hwcomposer labels (products without Cuttlefish's)
 device/anybook/cuttlefish/anybook_vsoc_x86_64/BoardConfig.mk   VM board: Cuttlefish's + graphics-amd policy
 aosp/patches/external/minigbm/0001-ANYBOOK-amdgpu-...patch    minigbm amdgpu backend on GBM
+aosp/patches/external/minigbm/0003-OPENBOOK-gralloc-...patch  minigbm on the system dma-buf heap (the basic display)
 aosp/patches/external/drm_hwcomposer/0001-OPENBOOK-drm-send-the-CTM-only-when-it-changes.patch
+aosp/patches/external/drm_hwcomposer/0003-OPENBOOK-drm-no-framebuffer-...patch   no framebuffer outside the size limits
 mesa/patches/upstream/       RADV patches (deferred swapchain bind, modifier-less layout, YV12)
 vendor/anybook/mesa/         (AOSP tree only, never committed) Mesa prebuilts, staged by a script
 ```
@@ -67,7 +70,11 @@ flowchart TD
   A[early-init: exec anybook_gpu_probe] --> B{bound DRM card or PCI display controller}
   B -->|amdgpu driver, or AMD 0x1002 not yet bound| C[vendor.anybook.gpu.hal=amdgpu]
   B -->|virtio_gpu, or 1af4:1050| D[vendor.anybook.gpu.hal=virtio]
+  B -->|neither, and the firmware's framebuffer is free| L[vendor.anybook.gpu.hal=efifb]
   B -->|nothing usable| E[vendor.anybook.gpu.hal=none]
+  L --> M["init: load efidrm, then anybook_gpu_probe --pin<br/>checks the card it made"]
+  M -->|usable| N["init: ro.hardware.vulkan=pastel, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm<br/>minigbm on the system dma-buf heap"]
+  M -->|not usable| E
   E --> K["init: anybook_gpu_probe --none<br/>one line in the kernel log and logcat, no HAL"]
   C --> F["init: ro.hardware.vulkan=radv, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm, ro.opengles.version=196610<br/>(androidboot.hardware.* still wins)"]
   D --> G[nothing: the VM product configures its GPU<br/>Cuttlefish: bootconfig + init_graphics.vendor.rc]
@@ -85,8 +92,8 @@ flowchart TD
   - It publishes `vendor.anybook.gpu.{pci_id,driver,source,others,hal}`, with `hal` last.
   - **Where the decision is logged.** The early-init run reaches no log: it runs as user `system`, which may not
     open `/dev/kmsg` (mode 0600, root), and logd is not up yet. Later runs say it:
-    - `--pin`, after the `amdgpu` and `virtio` events, logs `early init chose hal=… mode=… source=… note=…` and the
-      pins to logcat;
+    - `--pin`, after the `amdgpu`, `virtio` and `efifb` events, logs `early init chose hal=… mode=… source=…
+      note=…` and the pins to logcat;
     - `--none`, after the `none` event, logs one line to the kernel log and to logcat ("Unknown GPUs" below).
   - It takes about 6 ms. In Cuttlefish it decides `hal=virtio pci_id=1af4:1050 driver=virtio-pci source=drm`:
     Cuttlefish's 6.12 kernel parents `card0` on the PCI function, so the driver reads `virtio-pci`, and the
@@ -98,9 +105,10 @@ flowchart TD
     fire. Forced to fire, init refuses them with "Read-only property was already set".
 - **Fallback GL.** ANGLE on RADV is the default, as on Google's desktop builds. radeonsi stays installed:
   `setprop persist.graphics.egl mesa` (read first by libEGL) or `androidboot.hardware.egl=mesa` switches to it.
-- **Unknown GPUs** (`hal=none`, for example NVIDIA-only or Intel) get no HAL, so such a machine gets no picture
+- **Unknown GPUs** (for example NVIDIA-only or Intel) get the basic display when the firmware's framebuffer can be
+  used ("The basic display" below). Otherwise they get `hal=none` and no HAL, so such a machine gets no picture
   (`docs/HARDWARE.md`, "PCs without a Radeon GPU"). Products may add their own handling
-  (`docs/nvidia-graphics-modes.md` for NVIDIA); none draws anything yet.
+  (`docs/nvidia-graphics-modes.md` for NVIDIA); none drives a display through such a GPU yet.
   - **It says why.** The `none` event starts `anybook_gpu_probe --none`, which writes one line at error level to the
     kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
     and the decision's `others`, `dgpu` and `note`.
@@ -110,6 +118,57 @@ flowchart TD
     5 s. The restart loop's own messages would otherwise push a single line off the screen of the stick's "show boot
     messages" entry within seconds, and in time out of the kernel log. Each run is a new process with its own
     `/dev/kmsg` descriptor, so the kernel's per-descriptor rate limit never drops the line.
+
+## The basic display (ANAL-546)
+
+A PC whose display no driver in the image drives still has the picture its firmware set up. `hal=efifb` puts a
+software-rendered desktop on it. What a person gets, and the limits, are in `docs/HARDWARE.md`, "PCs without a Radeon
+GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
+
+- **The kernel.** The GKI keeps the firmware's framebuffer as the platform device `efi-framebuffer.0`, and `efidrm`
+  makes a KMS card of it: one CRTC, one plane, one connector, one mode, no render node. OpenBook's patch lets that
+  plane take ABGR8888, the format SurfaceFlinger composes in. `efidrm.ko` is blocklisted, so nothing loads it by
+  itself (`docs/kernel.md`, "efidrm").
+- **The decision** is the selector's last choice (`gfx-mode/gfx_select.cpp`), outside Ultimate. All of this holds:
+  - `efi-framebuffer.0` exists. A driver that binds the display's GPU removes it, so it is gone once amdgpu or
+    virtio-gpu has bound.
+  - No AMD or virtio display controller is waiting for its driver: that driver takes the framebuffer over.
+  - `earlycon=efifb` is not on the kernel's command line: the early console of "show boot messages" writes to the
+    same memory (`note=boot-messages-on-firmware-screen`).
+  - No other driver holds the display controller the framebuffer is on, or any display controller when the kernel
+    names none (`note=firmware-screen-held-by-a-driver`).
+- **The check.** The early decision only saw the firmware's device. On the `efifb` event init loads `efidrm`, and
+  `anybook_gpu_probe --pin` looks at the result before any graphics service starts:
+  - a DRM card whose device is bound to `efi-framebuffer`, within 5 s;
+  - read with plain DRM ioctls: one CRTC and one connector, connected, with a mode, and ABGR8888 on the plane.
+
+  If it holds, `--pin` sets `vendor.hwc.drm.device` to the card, `vendor.minigbm.dma_heap=system`,
+  `vendor.anybook.gpu.driver=efidrm` and `vendor.anybook.gpu.density`. If not, it puts `vendor.anybook.gpu.hal` back
+  to `none` with the reason in `note` (`firmware-fb-driver-not-bound`, `firmware-fb-not-connected`,
+  `firmware-fb-no-mode`, `firmware-fb-no-abgr8888`, …), and the boot goes on as for any `hal=none`.
+- **The HALs** are set at `early-fs`, which init takes after that check: `ro.hardware.vulkan=pastel` (SwiftShader),
+  `egl=angle`, `gralloc=minigbm`, `hwcomposer=drm`, `ro.opengles.version=196609` (GLES 3.1). They are fixed: nothing
+  else can draw here, so `androidboot.hardware.*` from the loader is not followed.
+- **Density.** The framebuffer tells no screen size. `androidboot.lcd_density` wins when the loader passes one.
+  Otherwise the rule is by pixels (`FirmwareDensity()`): 160 up to 2048 on the long side, 240 up to 3200, 320
+  beyond, 120 below 720 on the short side. init puts it in `qemu.sf.lcd_density`, which SurfaceFlinger and the
+  framework read before the product's `ro.sf.lcd_density`.
+- **Gralloc** (minigbm patch 0003). The card node cannot serve gralloc: its first opener becomes DRM master, which
+  has to be the composer, and apps, where the mapper runs, may not open card nodes.
+  - With `vendor.minigbm.dma_heap=system`, minigbm creates its driver on the `dma_heap` backend with no DRM device.
+    Buffers come from `/dev/dma_heap/system`, opened read-only at the first allocation, so a process that only
+    maps buffers never opens it.
+  - Formats and uses are those of virtgpu's 2D mode, all linear. ABGR8888, XBGR8888 and XRGB8888 can be scanned
+    out. Protected buffers are refused. CPU access goes through `DMA_BUF_IOCTL_SYNC`.
+- **The composer** imports the client target, a full-screen ABGR8888 buffer, and presents it with atomic commits;
+  every layer is composed by the client. Patch 0003 stops it asking for framebuffers of buffers smaller than the
+  screen, which `efidrm` refuses.
+- **No GPU driver next to it.** `openbook-pc-setup` loads neither NVIDIA's driver at boot nor the lab's
+  `nvidia-load` and `nouveau-load` while `hal=efifb`: a driver that binds the GPU behind the picture could take it
+  away.
+- **SELinux.** The probe may read `/proc/cmdline` and open the card (`graphics_device`) for that check.
+  `vendor.minigbm.dma_heap` is a pin property, like `vendor.minigbm.render_node`. `vendor_init` may set
+  `qemu.sf.lcd_density`, and `openbook_pc_setup` may read the probe's properties.
 
 ## Components and why
 
@@ -180,8 +239,8 @@ flowchart TD
 
 ### Composer and GLES
 
-- **drm_hwcomposer** (`android.hardware.composer.hwc3-service.drm`) drives amdgpu's DC on the KMS node. The GKI has
-  no simpledrm (`CONFIG_DRM_SIMPLEDRM` is not set), so amdgpu's card is the only one.
+- **drm_hwcomposer** (`android.hardware.composer.hwc3-service.drm`) drives amdgpu's DC on the KMS node. The kernel
+  has no simpledrm, and `efidrm` loads only for the basic display, so amdgpu's card is the only one.
   - VM products keep their own composer APEXes: Cuttlefish already ships drm_hwcomposer next to ranchu and picks one
     through bootconfig.
   - VINTF rejects two `IComposer/default` declarations ("Conflicting FqInstance"), so a non-APEX copy cannot sit
@@ -196,7 +255,7 @@ flowchart TD
 - **Mesa and gralloc0.** The Mesa libraries, `gralloc.minigbm.so` and `amdgpu.ids` are labelled
   `same_process_hal_file`, because they load into app processes.
 - **The probe.** It runs in its own domain `anybook_gpu_probe`, which reads `sysfs` and `sysfs_gpu` (Cuttlefish
-  labels its virtio-gpu's IDs `sysfs_gpu`), sets `vendor_anybook_gpu_prop`, and writes to the kernel log
+  labels its virtio-gpu's IDs `sysfs_gpu`), sets `vendor_anybook_gpu_prop` and the pins, and writes to the kernel log
   (`kmsg_debug_device` on debuggable builds, for `stdio_to_kmsg`). The policy allows that write to every run, but
   `/dev/kmsg` is mode 0600 and root's, so only `--none`, the one run that is root, gets through.
 - **No `vendor.mesa.*` label.** Labelling it caused 17 BootAnimation denials. Mesa reads `debug.mesa.*` first, which

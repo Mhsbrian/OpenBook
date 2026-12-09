@@ -5,8 +5,8 @@ ships, plus OpenBook's vendor modules (AMD, NVIDIA and the laptop's platform dri
 covers:
 
 - [What Googlebook OS ships](#what-googlebook-os-ships-anal-170) and how to reproduce it bit for bit (ANAL-170);
-- [AMD laptop enablement](#amd-laptop-enablement-anal-171): the vendor modules, the symbol list, the three deviations
-  from GKI, firmware (ANAL-171), and the nouveau and NVIDIA additions (ANAL-239, ANAL-297);
+- [AMD laptop enablement](#amd-laptop-enablement-anal-171): the vendor modules, the symbol list, the deviations
+  from GKI, firmware (ANAL-171), and the nouveau, NVIDIA and efidrm additions (ANAL-239, ANAL-297, ANAL-546);
 - [Booting in Cuttlefish](#booting-in-cuttlefish-with-our-aosp-17-userspace-anal-172) with our AOSP 17 userspace
   (ANAL-172);
 - [Bare-metal packaging for the G14](#bare-metal-packaging-for-the-g14-anal-198) and its
@@ -297,7 +297,7 @@ Already matched without changes:
 | UVC webcam, NVMe, USB4 | already in the GKI |
 
 Not covered:
-- `AMD_HFI` (`AMDI0104`, Zen 5/Zen 5c core ranking). It is bool, so it would be a fourth built-in.
+- `AMD_HFI` (`AMDI0104`, Zen 5/Zen 5c core ranking). It is bool, so it would be another built-in.
 - amd-pmf, which the laptop does use under Linux. It is blocked, see [Blocked and open](#blocked-and-open).
 
 ### Layout
@@ -312,6 +312,7 @@ because `repo sync` resets `common` to the pin. `scripts/kernel-g14-package.sh` 
 | `kernel/patches/common/0002-…` | commit on `common` | Backport of mainline cbd46cbc5470, the ALC285 quirk for the G14 2025 (codec SSID 1043:1024). It only changes `snd-hda-codec-alc269.ko`, a vendor module |
 | `kernel/patches/common/0003-…` | commit on `common` | `gki/x86_64/symbols/anybook_amd`, added to `x86_64_additional_kmi_symbol_lists` |
 | `kernel/patches/common/0004-…`, `0005-…` | commits on `common` | the symbols nouveau and NVIDIA's open modules need ([nouveau](#nouveau-and-the-33-kmi-symbols-it-needs-anal-239-2026-10-24), [NVIDIA](#nvidias-open-kernel-modules-and-the-61-kmi-symbols-they-need-anal-297-in-openbook-since-anal-319)) |
+| `kernel/patches/common/0006-…`, `0007-…`, `0008-…` | commits on `common` | the firmware framebuffer: its device and the aperture helpers built in, Android's pixel formats in the sysfb drivers, and the symbols efidrm needs ([efidrm](#efidrm-and-the-26-kmi-symbols-it-needs-anal-546-2026-12-09)) |
 | `kernel/patches/build-kernel/0001` | commit on `build/kernel` | the deny-list exception NVIDIA's modules need (below) |
 | `kernel/patches/nouveau/`, `kernel/patches/nvidia-open/` | the external module trees | pins and patches for nouveau and NVIDIA's open modules |
 | `kernel/devices/anybook/BUILD.bazel` | `devices/anybook/` | Kleaf mixed build: `kernel_build` with `base_kernel = //common:kernel_x86_64`, plus `kernel_abi`, `kernel_modules_install`, the G14 images and dist |
@@ -329,19 +330,20 @@ backport. So the patched SHA, and with it the `-g<sha>` release string, is the s
 ### Deviations from GKI
 
 The GKI rules allow vendor modules and partner symbol lists. Anything else in vmlinux is a deviation. OpenBook has
-three, all bool options that upstream does not offer as modules:
+four, all bool options that upstream does not offer as modules:
 
 | Change | Why it cannot be a module | Effect on the GKI |
 |---|---|---|
 | `CONFIG_AMD_IOMMU=y` | bool. DMA and interrupt remapping on AMD; `DRM_ACCEL_AMDXDNA` depends on it; USB4/Thunderbolt DMA protection needs an IOMMU. The x86 GKI already has `INTEL_IOMMU=y` | Adds `IOMMU_IO_PGTABLE=y`. Everything else it selects (`PCI_MSI`, `PCI_ATS/PRI/PASID`, `IOMMU_SVA/IOPF`, `MMU_NOTIFIER`, `IRQ_MSI_LIB`) was already `y` |
 | `CONFIG_PINCTRL_AMD=y` | bool upstream. The AMD GPIO controller (AMDI0030) supplies the I2C HID touchpad interrupt and many ACPI GPIO events | GPIO driver only |
 | `CONFIG_X86_AMD_PLATFORM_DEVICE=y` | bool. Adds the AMD ACPI IDs (AMDI0010 I2C, AMDI0020 UART, …) to `drivers/acpi/acpi_apd.c`, which gives the DesignWare I2C controller its clock. The Intel counterpart `X86_INTEL_LPSS=y` is already set | Table entries and clock setup in `acpi_apd.c` |
+| `CONFIG_GKI_HIDDEN_SYSFB_CONFIGS=y` (since ANAL-546) | A new hidden option, like the GKI's other `GKI_HIDDEN_*` ones: it selects `SYSFB` and `APERTURE_HELPERS`, which are bool without a prompt. `efidrm.ko` selects both, and a vendor module cannot bring built-in code | `SYSFB=y`, `APERTURE_HELPERS=y`, `BOOT_VESA_SUPPORT=y`. The firmware's framebuffer becomes the platform device `efi-framebuffer.0` at boot, and amdgpu, virtio-gpu and nouveau remove it when they bind ([efidrm](#efidrm-and-the-26-kmi-symbols-it-needs-anal-546-2026-12-09)) |
 | `anybook_amd` KMI list | Part of the normal GKI process: partners send symbol lists to ACK. OpenBook keeps it local | +214 KMI entries at this stage, 199 of them new vmlinux exports; no existing CRC changes |
 
 `gki_defconfig` also loses its explicit `CONFIG_PCI_MSI=y` and `CONFIG_GPIOLIB=y` lines. AMD_IOMMU and PINCTRL_AMD now
 select them, so `savedefconfig` drops the lines, which Kleaf requires. Both values stay `y`. The resulting `.config`
-differs from the shipped one in 5 symbols: the 3 options above, `IOMMU_IO_PGTABLE`, and `DRM_ACCEL_AMDXDNA` going from
-absent to visible-but-unset.
+differs from the shipped one in 5 symbols: the 3 AMD options above, `IOMMU_IO_PGTABLE`, and `DRM_ACCEL_AMDXDNA` going
+from absent to visible-but-unset. Since ANAL-546 there are 4 more: `GKI_HIDDEN_SYSFB_CONFIGS` and the three it brings.
 
 Since ANAL-297 there is one owner-approved exception outside vmlinux: `kernel/patches/build-kernel/0001` lets vendor
 modules use three symbols on Google's deny list ([NVIDIA](#nvidias-open-kernel-modules-and-the-61-kmi-symbols-they-need-anal-297-in-openbook-since-anal-319)).
@@ -355,6 +357,7 @@ Everything below is `=m` unless stated otherwise.
 | GPU | `DRM_AMDGPU`, `DRM_AMD_DC=y`, `DRM_AMDGPU_USERPTR=y`; SI, CIK, ACP, secure display off; `HSA_AMD` (KFD) off | Radeon 890M (gfx1150, DCN 3.5) and other RDNA 2/3 APUs. DC is needed for the display. Android does not use KFD, and `HSA_AMD_SVM` would need `ZONE_DEVICE` in vmlinux. amdgpu selects `HWMON`, so `hwmon.ko` becomes a vendor module (Google's Intel build has no HWMON); `k10temp` is added for CPU temperatures |
 | NPU | `DRM_ACCEL_AMDXDNA` | XDNA 2 on Ryzen AI 300 |
 | VM | `DRM_VIRTIO_GPU`, `VIRTIO_INPUT` | QEMU/crosvm test target |
+| Basic display | `DRM_EFIDRM` | The UEFI firmware's framebuffer as a KMS device, for a PC whose GPU has no driver here. Adds `efidrm.ko` and `drm_sysfb_helper.ko`, both blocklisted ([efidrm](#efidrm-and-the-26-kmi-symbols-it-needs-anal-546-2026-12-09)) |
 | Power | `AMD_PMC`, `AMD_SFH_HID`, `ACPI_PLATFORM_PROFILE`, `ACPI_AC`, `ACPI_BATTERY`, `ACPI_FAN`, `ACPI_THERMAL` | s2idle (amd_pmc), sensor hub, battery, AC adapter, fan, thermal zones. `X86_AMD_PSTATE=y` is already in the GKI. **amd-pmf is off**, see Blocked |
 | Input | `I2C_DESIGNWARE_CORE`/`_PLATFORM`, `I2C_HID_ACPI`, `I2C_PIIX4`, `SPI_AMD`, `HID_ASUS` | I2C HID touchpad on AMDI0010; SMBus; the ASUS N-KEY keyboard. `HID_MULTITOUCH=y` is already in the GKI |
 | Platform | `ACPI_WMI`, `ACPI_VIDEO`, `NVIDIA_WMI_EC_BACKLIGHT`, `ASUS_WMI`, `ASUS_NB_WMI`, `INPUT_SPARSEKMAP`, `SERIAL_MULTI_INSTANTIATE` | ASUS hotkeys, fan profiles, `dgpu_disable`, `gpu_mux_mode`, `ppt_*` limits. serial-multi-instantiate creates the two CS35L56 I2C devices. Backlight: on MUX laptops, the built-in `acpi/video_detect.c` picks `nvidia_wmi_ec` when the EC owns brightness, and then only nvidia-wmi-ec-backlight provides a backlight device |
@@ -454,7 +457,7 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 - **Not built yet:** the `android17-6.18` tip (6.18.32) with this fragment, and an ABI definition update
   (`//common:kernel_x86_64_abi_update`). Kleaf's strict-mode and symbol-violation checks pass. `abi.stg` is not
   regenerated.
-- **Left out on purpose:** KFD (`HSA_AMD`); `AMD_WBRF` (bool, Wi-Fi/GPU RF-band mitigation, would be a fourth built-in
+- **Left out on purpose:** KFD (`HSA_AMD`); `AMD_WBRF` (bool, Wi-Fi/GPU RF-band mitigation, would be another built-in
   deviation); `X86_MCE_AMD` (the GKI has no `X86_MCE`); the camera ISP (the G14 webcam is UVC).
 - **Unsigned vendor modules leave the taint flag at 0 on this kernel.** Upstream would set `E`. **HYPOTHESIS:**
   Android's `MODULE_SIG_PROTECT` change skips that taint. The same holds inside Android: in the Cuttlefish boot, no
@@ -491,6 +494,33 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 - **Firmware:** `kernel/firmware/anybook-nvidia-open.tsv` pins the GSP firmware (85.3 MB), which
   `scripts/g14-stage-kernel.sh` stages next to the kernel.
 - Details, hardening and the G14 results: [`nvidia-open.md`](nvidia-open.md).
+
+### efidrm and the 26 KMI symbols it needs (ANAL-546, 2026-12-09)
+
+The basic display: a desktop on the framebuffer the UEFI firmware set up, for a PC whose GPU has no driver here
+([`HARDWARE.md`](HARDWARE.md), "PCs without a Radeon GPU"; the Android side is in
+[`graphics-amd.md`](graphics-amd.md), "The basic display").
+
+- **Patch 0006** adds `GKI_HIDDEN_SYSFB_CONFIGS` and sets it in the x86 `gki_defconfig`
+  ([Deviations](#deviations-from-gki)). With `SYSFB`, the kernel registers `efi-framebuffer.0` from the boot
+  loader's `screen_info`. With `APERTURE_HELPERS`, a native driver that binds the same GPU removes that device
+  first, so the framebuffer's memory has one owner. amdgpu, virtio-gpu and nouveau ask for this. NVIDIA's open
+  modules do not, unless their fbdev support is on, which it is not here.
+- **Patch 0007** is in `drm_sysfb_helper.ko`. The sysfb drivers offer the firmware's own format and emulate XRGB8888
+  only, and Android has no XRGB8888 path: SurfaceFlinger composes into RGBA_8888 buffers, which drm_hwcomposer
+  presents as ABGR8888. On a 32-bit device the plane now also lists XBGR8888 and ABGR8888 and converts in the plane
+  update: a copy to a native XBGR8888 framebuffer, a red/blue swap to a native XRGB8888 one. Alpha is not blended.
+  16, 24 and 30-bit framebuffers get no new format. Mainline says XRGB8888 should stay the only emulated format, so
+  this is not a backport.
+- **Patch 0008** adds 27 symbols to `anybook_amd`. 26 are for the two modules: 12 new vmlinux exports and 14 that
+  other x86_64 lists had. The last is `aperture_remove_conflicting_pci_devices`: with `APERTURE_HELPERS` built in
+  it is a function and no longer an inline stub, and amdgpu, virtio-gpu and nouveau call it when they bind. That
+  makes 13 new exports. No existing export or CRC changes. Release string `6.18.21-android17-5-g80d224e85bfa`.
+- **The modules** are `efidrm.ko` and its helper `drm_sysfb_helper.ko`, in `vendor_dlkm` and blocklisted in both
+  variants. init loads `efidrm` only after the GPU probe found no GPU the image can drive, so it never sits next to
+  a native driver.
+- **Not built:** `simpledrm` and `vesadrm`. OpenBook boots through UEFI, where the firmware's framebuffer is the
+  EFI one.
 
 ## Booting in Cuttlefish with our AOSP 17 userspace (ANAL-172)
 
@@ -689,10 +719,9 @@ into the GKI:
   before Android's input stack, which starts after `vendor_dlkm` has loaded. `hid-asus` only adds hotkeys and the
   keyboard backlight.
 - **amdgpu loads in second stage, from `vendor_dlkm`.**
-  - There is nothing to show earlier: the GKI has no `efifb`, `simpledrm` or `efidrm` (and no VT or fbcon). Adding one
-    would be a fourth built-in deviation, because `SYSFB` is bool. So the firmware or bootloader splash simply stays
-    on the GOP framebuffer until amdgpu takes over, and bootanimation needs SurfaceFlinger, which starts after the
-    `vendor_dlkm` load anyway.
+  - There is nothing to show earlier: the kernel has no VT or fbcon, and `efidrm` is blocklisted, loaded only for
+    the basic display. So the firmware or bootloader splash simply stays on the GOP framebuffer until amdgpu takes
+    over, and bootanimation needs SurfaceFlinger, which starts after the `vendor_dlkm` load anyway.
   - In first stage it would cost about 27 MB of module plus 14 firmware files (3.2 MB) inside `vendor_boot`, because
     `/vendor/firmware` is not mounted yet. Also, any first-stage module failure is fatal.
   - Googlebook does the same: ruby's vendor ramdisk carries `xe.ko`, but lists it only in `modules.load.recovery`,
@@ -711,6 +740,10 @@ into the GKI:
 | First stage | none | `virtio_pci_legacy_dev`, `virtio_pci_modern_dev`, `virtio_pci`, `virtio_blk` (GKI) and `virtio_dma_buf`, `virtio-gpu`, `virtio_input` |
 | `vendor_dlkm` `modules.load` | everything except the VM drivers | the same minus the virtio ones (first stage) and `asus-nb-wmi` |
 | `modules.blocklist` | `virtio-gpu`, `virtio_dma_buf`, `virtio_input` | `asus-nb-wmi` (-ENODEV without the ASUS WMI GUID) |
+
+Both variants also blocklist the modules that init or the lab load on purpose: nouveau and NVIDIA's
+(`docs/nvidia-open.md`), and `efidrm` with `drm_sysfb_helper`, which init loads only after the GPU probe chose the
+basic display.
 
 ### How the images are built
 
@@ -924,7 +957,7 @@ The product checks ran in QEMU/OVMF on the G14 product (`anybook_g14_x86_64`); t
   - Because the GKI was rebuilt, the module-signing key changed. The whole dist is new and must ship together, as
     always.
 - **Alternatives, both owner decisions:**
-  - `CONFIG_EFIVAR_FS=y` in `gki_defconfig`, as the `android17-6.18` tip has it. That would be a fourth built-in
+  - `CONFIG_EFIVAR_FS=y` in `gki_defconfig`, as the `android17-6.18` tip has it. That would be another built-in
     deviation from Google's 16302624 configuration.
   - Moving the base to the tip (6.18.32). That switches bases.
 - **What works (QEMU/OVMF):**
