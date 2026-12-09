@@ -19,10 +19,11 @@ ESP (FAT32 "OPENBOOK", systemd-boot at the removable-media path, Boot Loader Spe
   openbook/a/{kernel, vendor_ramdisk.img, ramdisk.img, live.img, bootconfig*.img}
       live.img is a cpio with /openbook-live-init (scripts/installer/live-init.c), started as rdinit=.
   Entries: "OpenBook" (default), "OpenBook - save logs to this USB stick", "OpenBook - safe graphics" and
-      "OpenBook - safe graphics, save logs", "OpenBook - start fresh", "OpenBook - serial console (virtual
-      machines)". Bootconfig per entry = vendor_boot's static values + the loader's runtime values (slot _a, orange
-      AVB state, vbmeta digest/size, boot_part_uuid = this disk's ESP, serialno) + androidboot.openbook.live=1
-      (+ live_reset=1, or logs=1 and selinux=permissive, or hardware.egl=mesa).
+      "OpenBook - safe graphics, save logs", "OpenBook - show boot messages", "OpenBook - start fresh", "OpenBook -
+      serial console (virtual machines)". Bootconfig per entry = vendor_boot's static values + the loader's runtime
+      values (slot _a, orange AVB state, vbmeta digest/size, boot_part_uuid = this disk's ESP, serialno) +
+      androidboot.openbook.live=1 (+ live_reset=1, or logs=1 and selinux=permissive, or hardware.egl=mesa).
+      "show boot messages" changes the kernel's options instead (BOOT_MESSAGES_OPTIONS).
   LICENSES/: the firmware licence files taken from the vendor image itself, systemd-boot's and the kernel's licence
       texts and a README naming each component, its licence and where its source is.
   openbook/README.txt, openbook/MANIFEST.json (image identity and partition hashes), openbook/logs/.
@@ -55,6 +56,12 @@ MiB = proto.MiB
 SDBOOT = "/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
 SPDX = "/usr/share/licenses/spdx"
 VM_OPTIONS = "console=ttyS0,115200 8250.nr_uarts=1 printk.devkmsg=on"
+# "OpenBook - show boot messages": the kernel's early console on the firmware's framebuffer (CONFIG_EFI_EARLYCON),
+# kept when the real console (ttynull) registers. The kernel and init log then scroll on the screen the firmware set
+# up, whatever GPU the PC has: on a PC with no display driver it is the only thing OpenBook can show, and its last
+# lines say why (anybook_gpu_probe --none). Never on the default entry: the early console goes on writing to that
+# framebuffer's address after a GPU driver has taken the memory over, and every line it scrolls is slow.
+BOOT_MESSAGES_OPTIONS = "earlycon=efifb keep_bootcon"
 
 
 def mib(n):
@@ -408,11 +415,12 @@ def main():
         "safe": ({**base, **safe}, "", "OpenBook - safe graphics (Mesa GL, no ANGLE)", "openbook-3", True),
         "safe-logs": ({**base, **safe, **logs}, "", "OpenBook - safe graphics, save logs to this USB stick",
                       "openbook-4", True),
-        "reset": ({**base, **reset}, "", "OpenBook - start fresh (erase this stick's saved data)", "openbook-5", True),
-        "vm": ({**base, **vm}, VM_OPTIONS, "OpenBook - serial console (virtual machines)", "openbook-6", True),
-        "vm-reset": ({**base, **vm, **reset}, VM_OPTIONS, "OpenBook - VM test: start fresh", "openbook-7", False),
+        "messages": (base, BOOT_MESSAGES_OPTIONS, "OpenBook - show boot messages", "openbook-5", True),
+        "reset": ({**base, **reset}, "", "OpenBook - start fresh (erase this stick's saved data)", "openbook-6", True),
+        "vm": ({**base, **vm}, VM_OPTIONS, "OpenBook - serial console (virtual machines)", "openbook-7", True),
+        "vm-reset": ({**base, **vm, **reset}, VM_OPTIONS, "OpenBook - VM test: start fresh", "openbook-8", False),
         "vm-logs": ({**base, **vm, **logs, "androidboot.openbook.logs_timeout": "300"}, VM_OPTIONS,
-                    "OpenBook - VM test: save logs", "openbook-8", False),
+                    "OpenBook - VM test: save logs", "openbook-9", False),
     }
 
     # ---- ESP
@@ -493,6 +501,10 @@ Start a computer from this stick (UEFI, Secure Boot off). Hold a key while it st
                                             (within about 10 minutes). For bug reports.
   OpenBook - safe graphics                  draws with Mesa's OpenGL ES driver directly instead of ANGLE. Try it
                                             if the screen stays black; "safe graphics, save logs" saves logs too.
+  OpenBook - show boot messages             the same as "OpenBook", with the kernel's messages on the screen while it
+                                            starts. If OpenBook has no display driver for this computer's graphics
+                                            card, nothing else appears, and lines that begin "anybook_gpu_probe:" say
+                                            so. For finding out why the screen stays black, not for normal use.
   OpenBook - start fresh                    erases what the live system saved on this stick, then starts it.
   OpenBook - serial console                 for virtual machines (the console is on the first serial port).
 Nothing on the computer's own disks is changed by this stick.

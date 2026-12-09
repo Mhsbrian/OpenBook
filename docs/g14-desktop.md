@@ -86,6 +86,7 @@ The G14 needs policy that QEMU never exercises: real GPU, backlight, keyboard an
 | OpenBook - save logs to this USB stick | `+ openbook.logs=1`, `selinux=permissive` | saves logs to the stick, then shuts down |
 | OpenBook - safe graphics (Mesa GL, no ANGLE) | `+ hardware.egl=mesa` | GLES on radeonsi directly; Vulkan stays RADV |
 | OpenBook - safe graphics, save logs to this USB stick | both | the same, with logs |
+| OpenBook - show boot messages | nothing; `earlycon=efifb keep_bootcon` on the kernel's cmdline | the kernel and init log on the firmware's screen, for a PC that shows no picture (`docs/HARDWARE.md`) |
 | OpenBook - start fresh | `+ openbook.live_reset=1` | erase the stick's saved data |
 | OpenBook - serial console | console, density 160 | VMs |
 
