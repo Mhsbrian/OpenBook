@@ -49,9 +49,18 @@ struct PciFn {
     std::string driver;
 };
 
+// The picture the firmware left on the screen (ANAL-546), which the kernel keeps as a device until a GPU driver
+// takes the display over.
+struct FirmwareFb {
+    bool device = false;   // that device exists: efi-framebuffer.0 on the platform bus
+    bool console = false;  // the kernel's early console writes the boot messages to it (earlycon=efifb)
+    std::string pci;       // the display controller it belongs to, when the kernel knows one
+};
+
 struct Selection {
-    std::string hal = "none";   // amdgpu, nouveau, virtio, none
-    std::string source;         // drm (a bound DRM card) or pci (a display controller whose driver has not bound)
+    std::string hal = "none";   // amdgpu, nouveau, virtio, efifb, none
+    std::string source;         // drm (a bound DRM card), pci (a display controller whose driver has not bound) or
+                                // firmware (the firmware's framebuffer, hal efifb)
     std::string display_card;   // card1, or empty when no card was chosen
     std::string render_node;    // renderD128, or empty
     std::string pci;            // the chosen GPU's PCI function, or empty
@@ -69,11 +78,20 @@ std::string VendorName(unsigned vendor);
 // Follow the panel, not the intent. In Ultimate the display GPU is nouveau's card with a connected panel; otherwise
 // the card whose panel is connected wins. A fallback is named in note. Without a bound card, a PCI display
 // controller amdgpu (or virtio-gpu) has not bound yet is chosen, as anybook_gpu_probe always did.
+// Last of all, outside Ultimate, comes the firmware's framebuffer (hal efifb): a basic, software-rendered desktop
+// for a PC no driver in the image can drive. Not while the boot messages are being written to that framebuffer,
+// and not while some other driver holds its display controller. The caller still has to load the framebuffer's
+// driver and check the card (anybook_gpu_probe --pin).
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci);
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb = {});
 
 // sysfs readers: <sysfs>/class/drm/card* (with connectors) or renderD*, and <sysfs>/bus/pci/devices/*.
 std::vector<Card> ReadCards(const std::string& sysfs, bool render);
 std::vector<PciFn> ReadPci(const std::string& sysfs);
+// <sysfs>/bus/platform/devices/efi-framebuffer.0, and CMDLINE (/proc/cmdline) for the early console.
+FirmwareFb ReadFirmwareFb(const std::string& sysfs, const std::string& cmdline);
+// The name of that device, which is also the name of the platform driver that binds it (the DRM driver is efidrm).
+extern const char kFirmwareFbDevice[];  // "efi-framebuffer.0"
+extern const char kFirmwareFbDriver[];  // "efi-framebuffer"
 
 }  // namespace openbook::gfx

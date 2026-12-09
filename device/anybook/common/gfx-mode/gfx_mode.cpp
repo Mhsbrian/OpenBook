@@ -805,7 +805,8 @@ int Controller::Boot() {
 int Controller::SelectStack() {
     Firmware fw = ReadFirmware(paths_.fw);
     Mode mode = ModeOf(fw);
-    Selection sel = Select(mode, ReadCards(paths_.sysfs, false), ReadCards(paths_.sysfs, true), ReadPci(paths_.sysfs));
+    Selection sel = Select(mode, ReadCards(paths_.sysfs, false), ReadCards(paths_.sysfs, true), ReadPci(paths_.sysfs),
+                           ReadFirmwareFb(paths_.sysfs, paths_.cmdline));
     Log(std::string("select: mode ") + ModeName(mode) + " -> hal " + sel.hal + " card " +
         (sel.display_card.empty() ? "-" : sel.display_card) + " render " +
         (sel.render_node.empty() ? "-" : sel.render_node) + " dgpu " + sel.dgpu +

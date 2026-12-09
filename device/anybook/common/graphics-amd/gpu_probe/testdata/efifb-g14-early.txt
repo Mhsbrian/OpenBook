@@ -1,0 +1,4 @@
+# g14-ga403wr-early.txt with the firmware's framebuffer: what the G14 shows at early-init, before amdgpu binds, on a
+# kernel that keeps that framebuffer as a device (synthetic until the laptop is read). amdgpu wins and takes it over.
+fb efi-framebuffer.0 pci=0000:65:00.0 console=0
+pci 0000:65:00.0 driver=- vendor=0x1002 device=0x150e class=0x038000

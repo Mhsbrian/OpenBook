@@ -18,3 +18,9 @@ allow anybook_gpu_probe kmsg_debug_device:chr_file { w_file_perms getattr ioctl 
 allow anybook_gpu_probe gpu_device:dir r_dir_perms;
 allow anybook_gpu_probe { graphics_device gpu_device }:chr_file getattr;
 set_prop(anybook_gpu_probe, vendor_anybook_gpu_pin_prop)
+
+# The firmware's framebuffer (hal=efifb, ANAL-546). At early-init: is the kernel's early console on it
+# (earlycon=efifb on the command line)? At --pin: open the card its driver made and ask it, with DRM ioctls, for
+# its connector, mode and plane formats. No graphics service runs yet, and the node is closed again.
+allow anybook_gpu_probe proc_cmdline:file r_file_perms;
+allow anybook_gpu_probe graphics_device:chr_file rw_file_perms;

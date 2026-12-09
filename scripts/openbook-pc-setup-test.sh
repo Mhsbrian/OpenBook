@@ -555,6 +555,28 @@ if [ "$(tail -n 1 "$P/.log")" = vendor.openbook.nvk.offer=1 ]; then echo "ok   d
 else echo "FAIL dgpu-driver boot: offered last: $(cat "$P/.log")"; fails=$((fails + 1)); fi
 has "dgpu-driver boot: said so" "$r.log" 'dgpu-driver: NVIDIA.s driver drives 0000:64:00.0; OpenBook NVK \(org.openbook.nvk\) is offered'
 has "dgpu-driver boot: report after" "$r.log" 'dgpu-report: '
+# The basic display (ANAL-546): the firmware's framebuffer is the screen, so no GPU driver is loaded, by the boot load
+# or by the lab.
+fresh; echo efifb > "$P/vendor.anybook.gpu.hal"; r2=$T/drv-efifb; lab_root "$r2"
+drv "$r2" boot
+check "dgpu-driver on the basic display: exit 0" "$r2.rc" 0
+has "dgpu-driver on the basic display: said why" "$r2.log" "dgpu-driver: the screen is the firmware.s framebuffer \(basic display\)"
+nothing_asked "dgpu-driver on the basic display: nothing asked"
+check "dgpu-driver on the basic display: guard untouched" "$P/persist.vendor.openbook.dgpu_driver" ""
+w "$P/persist.vendor.openbook.lab" 1
+for a in nvidia-load nouveau-load; do
+  labrun "$r2" lab $a
+  check "lab $a on the basic display: refused (exit 4)" "$r2.rc" 4
+  has "lab $a on the basic display: said why" "$r2.log" "lab: $a refused: the screen is the firmware.s framebuffer"
+  grep -q "=$a\$" "$P/.log" && { echo "FAIL lab $a on the basic display: init was asked"; fails=$((fails + 1)); } ||
+    echo "ok   lab $a on the basic display: init not asked"
+done
+labrun "$r2" lab diag-snapshot
+grep -q "firmware.s framebuffer" "$r2.log" && { echo "FAIL lab diag-snapshot on the basic display: refused for the screen"; fails=$((fails + 1)); } ||
+  echo "ok   lab diag-snapshot on the basic display: not a GPU driver, not refused for the screen"
+rm -f "$P/vendor.anybook.gpu.hal" "$P/persist.vendor.openbook.lab"
+fresh; r=$T/drv-load2; lab_root "$r"; drv "$r" boot
+
 # Already loaded (the lab, or a second start): no second load, offered.
 : > "$P/.log"
 drv "$r" boot

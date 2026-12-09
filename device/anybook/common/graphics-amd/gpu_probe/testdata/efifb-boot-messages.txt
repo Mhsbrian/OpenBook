@@ -1,0 +1,4 @@
+# The same machine started from the stick's "show boot messages" entry (earlycon=efifb keep_bootcon): the early
+# console writes to the firmware's framebuffer, so no desktop is drawn on it.
+fb efi-framebuffer.0 pci=0000:00:01.0 console=1
+pci 0000:00:01.0 driver=- vendor=0x1234 device=0x1111 class=0x030000

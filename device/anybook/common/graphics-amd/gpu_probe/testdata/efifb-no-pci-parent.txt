@@ -1,0 +1,4 @@
+# Synthetic: the kernel found no PCI function for the firmware's framebuffer, so its device sits on the platform bus
+# alone. Still usable while no driver holds any display controller.
+fb efi-framebuffer.0 pci=- console=0
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000

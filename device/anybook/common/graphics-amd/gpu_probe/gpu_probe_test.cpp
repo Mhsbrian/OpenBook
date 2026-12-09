@@ -16,6 +16,7 @@ namespace {
 struct Fixture {
     std::vector<Device> devices;
     openbook::gfx::Firmware fw;
+    openbook::gfx::FirmwareFb fb;
 };
 
 Fixture LoadFixture(const std::string& name) {
@@ -31,6 +32,15 @@ Fixture LoadFixture(const std::string& name) {
             if (fw) {
                 EXPECT_EQ(FormatFirmware(*fw), line) << "FormatFirmware(ParseFirmware(line)) round trip";
                 f.fw = *fw;
+            }
+            continue;
+        }
+        if (line.rfind("fb ", 0) == 0) {
+            auto fb = ParseFirmwareFb(line);
+            EXPECT_TRUE(fb) << name << ": " << line;
+            if (fb) {
+                EXPECT_EQ(FormatFirmwareFb(*fb), line) << "FormatFirmwareFb(ParseFirmwareFb(line)) round trip";
+                f.fb = *fb;
             }
             continue;
         }
@@ -87,13 +97,30 @@ const Expectation kExpectations[] = {
         {"g14-ultimate-panel-on-amdgpu.txt",
          {"amdgpu", "1002:150e", "amdgpu", "drm", "nvidia", "0000:65:00.0", "card0", "renderD128", "ultimate",
           "display", "ultimate-but-panel-on-amdgpu"}},
+        // The firmware's framebuffer (ANAL-546): the last resort, outside Ultimate, for a display nothing else drives.
+        {"efifb-vm-std-vga.txt",
+         {"efifb", "1234:1111", "unbound", "firmware", "", "0000:00:01.0", "", "", "unknown", "absent", ""}},
+        {"efifb-vm-std-vga-bound.txt",
+         {"efifb", "1234:1111", "unbound", "firmware", "", "0000:00:01.0", "", "", "unknown", "absent", ""}},
+        {"efifb-intel-nvidia-laptop.txt",
+         {"efifb", "8086:7d55", "unbound", "firmware", "nvidia", "0000:00:02.0", "", "", "unknown", "present", ""}},
+        {"efifb-no-pci-parent.txt", {"efifb", "", "unbound", "firmware", "nvidia", "", "", "", "unknown", "present", ""}},
+        {"efifb-boot-messages.txt",
+         {"none", "", "", "", "0x1234", "", "", "", "unknown", "absent", "boot-messages-on-firmware-screen"}},
+        {"efifb-held-by-a-driver.txt",
+         {"none", "", "", "", "nvidia", "", "", "", "unknown", "present", "firmware-screen-held-by-a-driver"}},
+        // A supported GPU always wins: the G14 before amdgpu binds, with the firmware's framebuffer still there.
+        {"efifb-g14-early.txt",
+         {"amdgpu", "1002:150e", "unbound", "pci", "", "0000:65:00.0", "", "", "unknown", "absent", ""}},
+        {"efifb-g14-ultimate-no-nouveau.txt",
+         {"none", "", "", "", "amd,nvidia", "", "", "", "ultimate", "display", "no-display-gpu"}},
 };
 
 TEST(GpuProbe, Fixtures) {
     for (const auto& e : kExpectations) {
         SCOPED_TRACE(e.fixture);
         const Fixture f = LoadFixture(e.fixture);
-        const Result r = Decide(f.devices, f.fw);
+        const Result r = Decide(f.devices, f.fw, f.fb);
         EXPECT_EQ(r.hal, e.want.hal);
         EXPECT_EQ(r.pci_id, e.want.pci_id);
         EXPECT_EQ(r.driver, e.want.driver);
@@ -112,8 +139,9 @@ TEST(GpuProbe, Fixtures) {
 // drawn, names each display controller by PCI ID and driver, and carries the decision's others, dgpu and note.
 TEST(GpuProbe, NoDisplayLine) {
     const std::string lead =
-            "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, and found none it can use. "
-            "Nothing will be drawn on the screen. Display controllers: ";
+            "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, or on the picture the "
+            "firmware left on the screen, and found none it can use. Nothing will be drawn on the screen. Display "
+            "controllers: ";
     const struct {
         const char* fixture;
         const char* tail;
@@ -124,11 +152,16 @@ TEST(GpuProbe, NoDisplayLine) {
             {"radeon-legacy.txt", "1002:6779 (driver radeon). others=amd dgpu=absent note=no-display-gpu"},
             {"g14-ultimate-no-nouveau.txt",
              "10de:2f58 (no driver), 1002:150e (driver amdgpu). others=amd,nvidia dgpu=display note=no-display-gpu"},
+            // The firmware's framebuffer is there, and why it was not used is in the note.
+            {"efifb-boot-messages.txt",
+             "1234:1111 (no driver). others=0x1234 dgpu=absent note=boot-messages-on-firmware-screen"},
+            {"efifb-held-by-a-driver.txt",
+             "10de:2684 (driver nvidia). others=nvidia dgpu=present note=firmware-screen-held-by-a-driver"},
     };
     for (const auto& c : cases) {
         SCOPED_TRACE(c.fixture);
         const Fixture f = LoadFixture(c.fixture);
-        const Result r = Decide(f.devices, f.fw);
+        const Result r = Decide(f.devices, f.fw, f.fb);
         ASSERT_EQ(r.hal, "none");
         EXPECT_EQ(NoDisplayLine(f.devices, r.others, r.dgpu, r.note), lead + c.tail);
     }
@@ -252,6 +285,62 @@ TEST(GpuProbe, CollectFromSysfs) {
     const Pins v = FindPins(s.root(), dev.path, "0000:00:02.0", 0);  // card1 is not under /dev/dri here
     EXPECT_EQ(v.card, "");
     EXPECT_EQ(v.render, "");
+}
+
+// hal=efifb is only a candidate until the framebuffer's driver has made a card Android can draw on.
+TEST(GpuProbe, FirmwareKms) {
+    constexpr uint32_t kXrgb = 0x34325258, kXbgr = 0x34324258, kAbgr = 0x34324241, kRgb565 = 0x36314752;
+    KmsFacts good{.driver = "efidrm", .crtcs = 1, .connectors = 1, .connected = true, .modes = 1, .width = 1280,
+                  .height = 800, .formats = {kXrgb, kXbgr, kAbgr}};
+    EXPECT_EQ(CheckFirmwareKms(good), "");
+
+    KmsFacts k = good;
+    k.error = "open-Permission denied";
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-open-Permission denied");
+    k = good;
+    k.connectors = 2;
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-not-one-output");
+    k = good;
+    k.connected = false;
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-not-connected");
+    k = good;
+    k.modes = 0;
+    k.width = k.height = 0;
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-no-mode");
+    // Mainline's plane: the firmware's own format and XRGB8888. And a 16-bit firmware framebuffer.
+    k = good;
+    k.formats = {kXrgb};
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-no-abgr8888");
+    k.formats = {kRgb565, kXrgb};
+    EXPECT_EQ(CheckFirmwareKms(k), "firmware-fb-no-abgr8888");
+}
+
+TEST(GpuProbe, FirmwareDensity) {
+    EXPECT_EQ(FirmwareDensity(640, 480), 120);
+    EXPECT_EQ(FirmwareDensity(800, 600), 120);
+    EXPECT_EQ(FirmwareDensity(1024, 768), 160);
+    EXPECT_EQ(FirmwareDensity(1280, 800), 160);
+    EXPECT_EQ(FirmwareDensity(1920, 1080), 160);
+    EXPECT_EQ(FirmwareDensity(1920, 1200), 160);
+    EXPECT_EQ(FirmwareDensity(2560, 1440), 240);
+    EXPECT_EQ(FirmwareDensity(2880, 1800), 240);  // the G14's panel, as its product sets it
+    EXPECT_EQ(FirmwareDensity(3840, 2160), 320);
+    EXPECT_EQ(FirmwareDensity(1080, 1920), 160);  // a rotated panel counts by its long side
+}
+
+TEST(GpuProbe, FirmwareFbLine) {
+    EXPECT_EQ(FormatFirmwareFb({}), "fb absent");
+    ASSERT_TRUE(ParseFirmwareFb("fb absent"));
+    EXPECT_FALSE(ParseFirmwareFb("fb absent")->device);
+    const auto fb = ParseFirmwareFb("fb efi-framebuffer.0 pci=- console=1");
+    ASSERT_TRUE(fb);
+    EXPECT_TRUE(fb->device);
+    EXPECT_TRUE(fb->console);
+    EXPECT_EQ(fb->pci, "");
+    for (const char* bad : {"fb", "fb vesa-framebuffer.0 pci=- console=0", "fb efi-framebuffer.0 console=0",
+                            "fb efi-framebuffer.0 pci=- console=2", "fb efi-framebuffer.0 pci=- console=0 more"}) {
+        EXPECT_FALSE(ParseFirmwareFb(bad)) << bad;
+    }
 }
 
 }  // namespace

@@ -1,0 +1,5 @@
+# QEMU q35 with its standard VGA (-vga std) under OVMF and a kernel that keeps the firmware's framebuffer as a
+# device, 2026-12-09 (ANAL-546): vm-std-vga.txt's machine, now with something to draw on. At early-init, before
+# efidrm is loaded.
+fb efi-framebuffer.0 pci=0000:00:01.0 console=0
+pci 0000:00:01.0 driver=- vendor=0x1234 device=0x1111 class=0x030000

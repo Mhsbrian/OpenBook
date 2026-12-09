@@ -1,3 +1,6 @@
 set_prop(vendor_init, vendor_openbook_prop)
+# hal=efifb (ANAL-546, init.openbook.rc): the density for the firmware's screen, which has no size to derive one
+# from. ro.sf.lcd_density is set earlier in the boot; this is the property SurfaceFlinger reads before it.
+set_prop(vendor_init, qemu_sf_lcd_density_prop)
 # ro.vendor.openbook.* from /vendor/build.prop.
 set_prop(vendor_init, vendor_openbook_config_prop)

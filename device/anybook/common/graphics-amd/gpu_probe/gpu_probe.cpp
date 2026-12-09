@@ -5,6 +5,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <sstream>
@@ -12,6 +13,8 @@
 
 #include <android-base/parseint.h>
 #include <android-base/strings.h>
+
+#include "gfx_util.h"
 
 namespace anybook::gpu_probe {
 namespace {
@@ -115,6 +118,25 @@ std::string FormatFirmware(const gfx::Firmware& fw) {
     return fw.present ? "fw mux=" + std::to_string(fw.mux) + " dgpu=" + std::to_string(fw.dgpu) : "fw absent";
 }
 
+std::string FormatFirmwareFb(const gfx::FirmwareFb& fb) {
+    if (!fb.device) return "fb absent";
+    return std::string("fb ") + gfx::kFirmwareFbDevice + " pci=" + (fb.pci.empty() ? "-" : fb.pci) +
+           " console=" + (fb.console ? "1" : "0");
+}
+
+std::optional<gfx::FirmwareFb> ParseFirmwareFb(const std::string& line) {
+    if (line == "fb absent") return gfx::FirmwareFb{};
+    std::istringstream in(line);
+    std::string word, name, pci, console;
+    if (!(in >> word >> name >> pci >> console) || word != "fb" || name != gfx::kFirmwareFbDevice ||
+        pci.rfind("pci=", 0) != 0 || (console != "console=0" && console != "console=1") || (in >> word)) {
+        return std::nullopt;
+    }
+    gfx::FirmwareFb fb{.device = true, .console = console == "console=1", .pci = pci.substr(4)};
+    if (fb.pci == "-") fb.pci.clear();
+    return fb;
+}
+
 std::optional<gfx::Firmware> ParseFirmware(const std::string& line) {
     if (line == "fw absent") return gfx::Firmware{};
     int mux = -1, dgpu = -1;
@@ -152,7 +174,45 @@ Pins FindPins(const std::string& sysfs, const std::string& dev, const std::strin
     }
 }
 
-Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw) {
+std::string FindFirmwareCard(const std::string& sysfs, const std::string& dev, int wait_ms) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+    for (;;) {
+        for (const auto& c : gfx::ReadCards(sysfs, false)) {
+            struct stat st;
+            // ReadCards() falls back to the PCI function's driver when the card's own device has none, so read the
+            // card's device itself: only the firmware framebuffer's platform driver counts.
+            if (openbook::gfx::util::LinkBasename(sysfs + "/class/drm/" + c.node + "/device/driver") ==
+                        gfx::kFirmwareFbDriver &&
+                stat((dev + "/" + c.node).c_str(), &st) == 0) {
+                return c.node;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline) return "";
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+std::string CheckFirmwareKms(const KmsFacts& k) {
+    constexpr uint32_t kAbgr8888 = 0x34324241;  // DRM_FORMAT_ABGR8888, 'AB24'
+    if (!k.error.empty()) return "firmware-fb-" + k.error;
+    if (k.crtcs != 1 || k.connectors != 1) return "firmware-fb-not-one-output";
+    if (!k.connected) return "firmware-fb-not-connected";
+    if (k.modes < 1 || k.width < 1 || k.height < 1) return "firmware-fb-no-mode";
+    for (uint32_t f : k.formats) {
+        if (f == kAbgr8888) return "";
+    }
+    // A 16, 24 or 30-bit framebuffer, or a kernel without OpenBook's sysfb patch.
+    return "firmware-fb-no-abgr8888";
+}
+
+int FirmwareDensity(int width, int height) {
+    const int longer = std::max(width, height), shorter = std::min(width, height);
+    if (shorter < 720) return 120;
+    if (longer <= 2048) return 160;
+    return longer <= 3200 ? 240 : 320;
+}
+
+Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb) {
     std::vector<gfx::Card> cards, renders;
     std::vector<gfx::PciFn> pci;
     for (const auto& d : devices) {
@@ -164,7 +224,7 @@ Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw) {
         }
     }
     const gfx::Mode mode = gfx::ModeOf(fw);
-    const gfx::Selection s = gfx::Select(mode, cards, renders, pci);
+    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb);
     char id[16] = "";
     if (s.vendor) snprintf(id, sizeof(id), "%04x:%04x", s.vendor, s.device);
     return {.hal = s.hal, .pci_id = id, .driver = s.driver, .source = s.source, .others = s.others,
@@ -189,8 +249,9 @@ std::string NoDisplayLine(const std::vector<Device>& devices, const std::string&
         found.push_back(std::string(id) + (d.driver.empty() ? " (no driver)" : " (driver " + d.driver + ")"));
     }
     auto dash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
-    return "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, and found none it can use. "
-           "Nothing will be drawn on the screen. Display controllers: " +
+    return "No usable GPU: this system draws only on AMD Radeon (amdgpu) and virtio GPUs, or on the picture the "
+           "firmware left on the screen, and found none it can use. Nothing will be drawn on the screen. Display "
+           "controllers: " +
            (found.empty() ? std::string("none") : android::base::Join(found, ", ")) +
            (more ? " and " + std::to_string(more) + " more" : "") + ". others=" + dash(others) + " dgpu=" + dash(dgpu) +
            " note=" + dash(note);

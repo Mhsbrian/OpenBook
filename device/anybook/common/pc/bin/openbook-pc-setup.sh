@@ -57,7 +57,8 @@
 #            vendor.openbook.dgpu.ready=nvidia. Only when the image also has the OpenBook NVK driver package
 #            (/vendor/app/OpenBookNvk, docs/nvk-openbook.md) and the Radeon's Vulkan name is radv (the package's
 #            library is vulkan.radv.so, the name Android's loader asks for) does it set vendor.openbook.nvk.offer=1,
-#            on which init offers the package to apps (ro.gfx.driver.0). Without an NVIDIA GPU, with nouveau
+#            on which init offers the package to apps (ro.gfx.driver.0). Never on the basic display (hal=efifb,
+#            ANAL-546), whose screen a GPU driver could take away. Without an NVIDIA GPU, with nouveau
 #            loaded, with the boot load off or without the package it offers nothing, and every app keeps the
 #            system driver. persist.vendor.openbook.dgpu_driver
 #            keeps the choice and a guard: "loading" while a load runs, cleared OPENBOOK_DRIVER_SETTLE_S (30) seconds
@@ -471,6 +472,9 @@ lab() {
       if [ $want = present ] && [ -n "$other" ] && [ -d "$SYS/module/$other" ]; then
         log "lab: $act refused: $other is loaded and drives the same GPU (unload it first)"; lab_report "$req"; return 4
       fi
+      if [ $want = present ] && [ -n "$other" ] && firmware_screen; then
+        log "lab: $act refused: $FIRMWARE_SCREEN"; lab_report "$req"; return 4
+      fi
       # init runs the fixed command for this value (init.openbook.rc); idle first, so a repeat is a change too.
       if [ "$act" = nvidia-unload ] && [ "$(getp vendor.openbook.nvk.offer)" = 1 ]; then
         log "lab: note: OpenBook NVK is offered to apps this boot; apps opted in to it fail to start until NVIDIA's driver is loaded again or the laptop restarts"
@@ -504,6 +508,12 @@ dgpu_driver_shutdown() {
   return 0
 }
 
+# The basic display (hal=efifb, ANAL-546): the screen is the picture the firmware set up, drawn through efidrm. A
+# GPU driver that binds the card behind that picture can reprogram or blank it, and nothing here would bring it back,
+# so no GPU driver is loaded in such a boot: neither the Hybrid boot load nor the lab's.
+firmware_screen() { [ "$(getp vendor.anybook.gpu.hal)" = efifb ]; }
+FIRMWARE_SCREEN="the screen is the firmware's framebuffer (basic display), and a GPU driver could take it away; no GPU driver is loaded in this boot"
+
 dgpu_driver() {
   case ${1:-} in
     on|off) setp $DRIVER_STATE "$1" && log "dgpu-driver: boot load $1 ($DRIVER_STATE=$1, kept across reboots)"; return 0 ;;
@@ -522,6 +532,7 @@ dgpu_driver() {
     failed) log "dgpu-driver: an earlier boot load failed ($DRIVER_STATE=failed); 'setprop debug.openbook.dgpu_driver on' retries at the next boot"; return 0 ;;
     *) log "dgpu-driver: unknown $DRIVER_STATE '$state'; not loading"; return 2 ;;
   esac
+  if firmware_screen; then log "dgpu-driver: $FIRMWARE_SCREEN"; return 0; fi
   gpu=
   for d in "$SYS"/bus/pci/devices/*; do
     [ "$(rd "$d/vendor")" = 0x10de ] || continue

@@ -68,6 +68,29 @@ on vendor-anybook-gpu-virtio
     # The virtio card exists now: pin the composer and gralloc to it (ANAL-246).
     exec_start vendor.anybook-gpu-pin
 
+# A PC whose display no driver in the image drives, with the firmware's picture still on the screen (ANAL-546,
+# docs/HARDWARE.md): a basic desktop on that framebuffer. Load its driver, efidrm, which vendor_dlkm blocklists for
+# every other boot, then let the probe check the card it made: `--pin` pins the composer to that card and gralloc to
+# the system dma-buf heap, or puts vendor.anybook.gpu.hal back to none with the reason in vendor.anybook.gpu.note.
+on vendor-anybook-gpu-efifb
+    exec_start vendor.openbook.efifb-modules
+    exec_start vendor.anybook-gpu-pin
+
+# The HALs follow only once that check has passed. init takes early-fs after the event above has run, so the test
+# below sees the checked value; a failed check leaves a boot with hal=none, like any other PC it cannot draw on.
+# Rendering is the virtual machine's: SwiftShader Vulkan under ANGLE, with minigbm and drm_hwcomposer. Nothing else
+# can draw here, so the loader's androidboot.hardware.* choices (the "safe graphics" entry asks for Mesa's GL, which
+# needs a GPU) are not followed. The density is the probe's (the loader's androidboot.lcd_density, or by rule from
+# the mode: the firmware tells no screen size). ro.sf.lcd_density is already set by now, and qemu.sf.lcd_density is
+# what SurfaceFlinger and the framework read before it.
+on early-fs && property:vendor.anybook.gpu.hal=efifb
+    setprop ro.hardware.vulkan pastel
+    setprop ro.hardware.egl angle
+    setprop ro.hardware.gralloc minigbm
+    setprop ro.hardware.hwcomposer drm
+    setprop ro.opengles.version 196609
+    setprop qemu.sf.lcd_density ${vendor.anybook.gpu.density:-160}
+
 on post-fs-data
     mkdir /data/vendor/weaver 0700 system system
     # wpa_supplicant's configuration and control sockets (wifi/wifi.mk).
@@ -161,6 +184,15 @@ service vendor.openbook.dlkm /vendor/bin/modprobe -b -s -d /vendor/lib/modules -
 
 # virtio_pci (the transport) is a GKI module in system_dlkm; laptops never load it.
 service vendor.openbook.virtio-modules /vendor/bin/modprobe -s -d /system/lib/modules -d /vendor/lib/modules -a virtio_pci virtio-gpu virtio_input
+    user root
+    group root system
+    seclabel u:r:vendor_modprobe:s0
+    oneshot
+    disabled
+    stdio_to_kmsg
+
+# The firmware framebuffer's driver, for hal=efifb only. Its helper, drm_sysfb_helper, comes through modules.dep.
+service vendor.openbook.efifb-modules /vendor/bin/modprobe -s -d /vendor/lib/modules -a efidrm
     user root
     group root system
     seclabel u:r:vendor_modprobe:s0
