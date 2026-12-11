@@ -35,9 +35,9 @@ android_app {
     // Keep equal to app/build.gradle.kts (versionCode, versionName).
     aaptflags: [
         "--version-code",
-        "4",
+        "5",
         "--version-name",
-        "1.3",
+        "1.4",
     ],
     static_libs: [
         "androidx.annotation_annotation",

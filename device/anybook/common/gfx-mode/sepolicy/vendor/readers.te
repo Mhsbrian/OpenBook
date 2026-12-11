@@ -10,6 +10,10 @@ get_prop(shell, vendor_openbook_gfx_prop)
 # their own platform app domains, which this vendor policy cannot name: system apps may read the state, untrusted,
 # ephemeral and isolated apps may not.
 get_prop({ appdomain -isolated_app_all -untrusted_app_all -ephemeral_app }, vendor_openbook_gfx_prop)
+# The OpenBook Graphics app also says when the desktop is on the basic display, and whether a Radeon sits idle
+# beside it (ANAL-551): the selector's decision, vendor.anybook.gpu.hal and vendor.anybook.gpu.note. System apps
+# only, as above.
+get_prop({ appdomain -isolated_app_all -untrusted_app_all -ephemeral_app }, vendor_anybook_gpu_prop)
 # The lab helper's dGPU report shows both switches (read only).
 allow openbook_pc_setup sysfs_openbook_gfx_fw:file r_file_perms;
 # The stack selector (anybook_gpu_probe) follows the MUX.

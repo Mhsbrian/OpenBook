@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.openbook.graphics.data.Answer
 import org.openbook.graphics.data.Choice
+import org.openbook.graphics.data.Display
 import org.openbook.graphics.data.GfxBackend
 import org.openbook.graphics.data.GfxState
 import org.openbook.graphics.data.Mode
@@ -61,6 +62,45 @@ class GfxStateTest {
         assertEquals("2 ultimate boots without a healthy display", s.lastFailure)
         assertEquals(Answer("adb", "restart"), s.answer)
         assertNull(GfxState.fromGetprop("[ro.boot.slot_suffix]: [_a]\n"))  // an image without the switcher
+    }
+}
+
+class DisplayTest {
+    private fun props(hal: String?, note: String?) = listOfNotNull(
+        "[ro.boot.slot_suffix]: [_a]",
+        hal?.let { "[vendor.anybook.gpu.hal]: [$it]" },
+        note?.let { "[vendor.anybook.gpu.note]: [$it]" },
+        "[vendor.openbook.gfx.summary]: [1 unknown idle unknown none off unsupported -]",
+    ).joinToString("\n")
+
+    @Test
+    fun readsTheDecision() {
+        assertEquals(Display("amdgpu", "none"), Display.fromGetprop(props("amdgpu", "none")))
+        assertEquals(Display("efifb", ""), Display.fromGetprop(props("efifb", null)))
+        // An image that publishes no decision says nothing, and neither does this app.
+        assertNull(Display.fromGetprop(props(null, "none")))
+        assertNull(Display.fromGetprop(props("", "none")))
+        assertNull(Display.fromGetprop(""))
+    }
+
+    @Test
+    fun theBasicDisplayIsTheFirmwaresScreen() {
+        for (hal in listOf("amdgpu", "virtio", "nouveau", "none")) {
+            assertFalse(hal, Display(hal, "none").basic)
+            assertFalse(hal, Display(hal, "no-monitor-on-amdgpu").radeonIdle)
+        }
+        assertTrue(Display("efifb", "none").basic)
+    }
+
+    /** The motherboard's outputs are named only when the Radeon behind them is one OpenBook drives. */
+    @Test
+    fun theRadeonsOutputsAreNamedOnlyWhenItCanDrawTheDesktop() {
+        assertTrue(Display("efifb", "no-monitor-on-amdgpu").radeonIdle)
+        // No supported GPU at all, a Radeon amdgpu did not take, one with no outputs, a virtual GPU.
+        for (note in listOf("none", "", "amdgpu-did-not-bind", "no-outputs-on-amdgpu", "no-monitor-on-virtio",
+                            "no-outputs-on-virtio", "virtio-gpu-did-not-bind")) {
+            assertFalse(note, Display("efifb", note).radeonIdle)
+        }
     }
 }
 

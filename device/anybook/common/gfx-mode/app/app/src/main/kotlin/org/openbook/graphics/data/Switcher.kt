@@ -6,6 +6,9 @@ interface GfxBackend {
     /** The switcher's state; null on an image without it. Blocking: call off the main thread. */
     fun read(): GfxState?
 
+    /** What draws the desktop in this boot; null when the image does not say. Blocking, like read(). */
+    fun display(): Display? = null
+
     /** Sets openbook.gfx.request (init hands it to openbook-gfx-mode). False if the system refused it. */
     fun send(value: String): Boolean
 
