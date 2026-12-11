@@ -173,7 +173,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     struct dirent *e;
     struct gpu {
         unsigned v, d;
-        char drv[64], ps[16], path[PATH_MAX];
+        char drv[64], ps[16], path[PATH_MAX], card[16];
     } gpus[4];
     int ngpu = 0;
     while (dir && (e = readdir(dir))) {
@@ -234,11 +234,15 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         }
         int dup = 0;
         for (int i = 0; i < ngpu; i++)
-            if (!strcmp(gpus[i].path, real)) dup = 1;
+            if (!strcmp(gpus[i].path, real)) {
+                dup = 1;
+                snprintf(gpus[i].card, sizeof gpus[i].card, "%s", e->d_name);
+            }
         if (dup) continue;
         struct gpu *g = &gpus[ngpu++];
         memset(g, 0, sizeof *g);
         snprintf(g->path, sizeof g->path, "%s", real);
+        snprintf(g->card, sizeof g->card, "%s", e->d_name);
         snprintf(dp, sizeof dp, "%s/vendor", real);
         rd_abs(dp, ven, sizeof ven);
         snprintf(dp, sizeof dp, "%s/device", real);
@@ -271,12 +275,29 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         if (dg->drv[0]) set(&c[8], "ready", dg->drv);
         else set(&c[8], "off", !strcmp(dg->ps, "D3cold") ? "powered_down" : "no_driver");
     }
-    // The basic display: this PC's graphics chip has no driver here, and the desktop is drawn in software on the
-    // picture the firmware set up. It is enough to install with, and the check says what it is.
+    // The basic display: the graphics chip the monitor is on has no driver here, and the desktop is drawn in
+    // software on the picture the firmware set up. It is enough to install with, and the check says what it is.
+    // The row names the chip that picture is on. A GPU with a driver next to it is not what draws the screen.
     if (fwfb) {
         c[1].present = 1;
-        if (!c[1].value[0]) snprintf(c[1].value, sizeof c[1].value, "%s", fwfb_v ? gpu_name(fwfb_v, fwfb_d) : "Graphics");
-        set(&c[1], "limited", "firmware_display");
+        if (fwfb_v) snprintf(c[1].value, sizeof c[1].value, "%s", gpu_name(fwfb_v, fwfb_d));
+        else if (!c[1].value[0] || (ig && ig->drv[0])) snprintf(c[1].value, sizeof c[1].value, "Graphics");
+        // A Radeon that amdgpu drives and that has video outputs sits idle (ANAL-551): with the monitor on one of
+        // them this PC has full graphics, and the check says so. A writeback output is not one.
+        int radeon_idle = 0;
+        dir = opendir(base);
+        while (dir && (e = readdir(dir))) {
+            for (int i = 0; i < ngpu; i++) {
+                size_t n = strlen(gpus[i].card);
+                if (n && !strcmp(gpus[i].drv, "amdgpu") && !strncmp(e->d_name, gpus[i].card, n) && e->d_name[n] == '-' &&
+                    strncmp(e->d_name + n + 1, "Writeback-", 10))
+                    radeon_idle = 1;
+            }
+        }
+        if (dir) closedir(dir);
+        set(&c[1], "limited", radeon_idle ? "firmware_display_radeon_idle" : "firmware_display");
+        // The same chip is not also listed as a second GPU that is switched off.
+        if (dg && fwfb_v == dg->v && fwfb_d == dg->d) c[8].present = 0;
     }
     char p[32];
     prop_get("ro.hardware.vulkan", p, sizeof p);
@@ -465,7 +486,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     for (int i = 0; i < 10; i++) {
         if ((!strcmp(c[i].id, "dgpu") || !strcmp(c[i].id, "battery")) && !c[i].present) continue;
         if (!strcmp(c[i].state, "missing") || !strcmp(c[i].detail, "software_rendering") ||
-            !strcmp(c[i].detail, "firmware_display"))
+            !strncmp(c[i].detail, "firmware_display", 16))
             verdict = "limited";
     }
     if (!c[2].present || !c[5].present) verdict = "unsupported";

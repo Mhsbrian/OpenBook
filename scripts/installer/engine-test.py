@@ -74,11 +74,12 @@ def write_sys(root, rel, value):
 
 
 def make_root(run, name, stick_img, target_img, target_serial="internal0", mounted_target=False, power=None,
-              firmware_fb=None):
+              firmware_fb=None, radeon=None):
     """A fixture root: sysfs for a USB stick (sda) and an NVMe disk (nvme0n1); /dev/block links to the images.
     power: {supply: {attribute: value}} under /sys/class/power_supply (none by default, like a VM).
     firmware_fb: (vendor, device) of a graphics chip with no driver, whose picture the firmware's framebuffer
-    device (efi-framebuffer.0, bound to efidrm) shows as card0 with its one connector: the basic display."""
+    device (efi-framebuffer.0, bound to efidrm) shows as card0 with its one connector: the basic display.
+    radeon: the connectors of a Radeon GPU that amdgpu has bound, as card1 (none of them connected)."""
     root = f"{run}/roots/{name}"
     shutil.rmtree(root, ignore_errors=True)
     usb = "sys/devices/pci0000:00/0000:00:14.0/usb3/3-1"
@@ -136,6 +137,19 @@ def make_root(run, name, stick_img, target_img, target_serial="internal0", mount
         write_sys(root, f"{conn}/status", "connected")
         write_sys(root, f"{conn}/modes", "1280x800")
         os.symlink(f"../../../{conn}", f"{root}/sys/class/drm/card0-Unknown-1")
+    if radeon is not None:
+        chip = "sys/devices/pci0000:00/0000:00:08.1/0000:0b:00.0"
+        write_sys(root, f"{chip}/vendor", "0x1002")
+        write_sys(root, f"{chip}/device", "0x15bf")
+        os.makedirs(f"{root}/sys/bus/pci/drivers/amdgpu", exist_ok=True)
+        os.symlink("../../../../bus/pci/drivers/amdgpu", f"{root}/{chip}/driver")
+        os.makedirs(f"{root}/{chip}/drm/card1", exist_ok=True)
+        os.makedirs(f"{root}/sys/class/drm", exist_ok=True)
+        os.symlink(f"../../../{chip}/drm/card1", f"{root}/sys/class/drm/card1")
+        os.symlink("../../../0000:0b:00.0", f"{root}/{chip}/drm/card1/device")
+        for c in radeon:
+            write_sys(root, f"{chip}/drm/card1/card1-{c}/status", "disconnected")
+            os.symlink(f"../../../{chip}/drm/card1/card1-{c}", f"{root}/sys/class/drm/card1-{c}")
     return root
 
 
@@ -300,6 +314,19 @@ def main():
     check("hwinfo", "its screen counts, so the PC is limited, not unsupported",
           panel.get("state") == "ready" and panel.get("value") == "1280 × 800" and j["hw"]["verdict"] == "limited",
           [panel, j.get("hw", {}).get("verdict")])
+    # The same next to a Radeon that amdgpu drives and that has no monitor (ANAL-551): the row still names the chip
+    # the picture is on, and says the Radeon's outputs are there to use. A writeback output is not one of them.
+    for name, conns, detail in (("firmware-fb-radeon", ["DP-1", "HDMI-A-1", "Writeback-1"], "firmware_display_radeon_idle"),
+                                ("firmware-fb-radeon-headless", ["Writeback-1"], "firmware_display")):
+        F = Engine(a.engine, make_root(run, name, stick, t, firmware_fb=(0x10de, 0x1c8c), radeon=conns), uuid,
+                   f"{run}/{name}")
+        rc, j, _ = F.run("hwinfo")
+        comp = {c["id"]: c for c in j.get("hw", {}).get("components", [])}
+        gfx = comp.get("gpu", {})
+        check("hwinfo", f"{name}: the graphics row names the chip the firmware's picture is on, with {detail}",
+              gfx.get("state") == "limited" and gfx.get("detail") == detail and
+              gfx.get("value") == "NVIDIA GPU 10de:1c8c" and "dgpu" not in comp and j["hw"]["verdict"] == "limited",
+              [gfx, comp.get("dgpu"), j.get("hw", {}).get("verdict")])
 
     before = sha_file(t)
     target = "nvme-QEMU_NVMe_Ctrl_internal0"

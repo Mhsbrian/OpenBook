@@ -171,6 +171,7 @@
     <string name="reason_powered_down">Switched off to save power</string>
     <string name="reason_software_rendering">Drawn in software</string>
     <string name="reason_firmware_display">Basic display, drawn in software</string>
+    <string name="reason_firmware_display_radeon_idle">Basic display, drawn in software. This PC also has Radeon graphics with no monitor on it. For full graphics, connect the monitor to a video output on the motherboard, if it has one, and restart.</string>
     <string name="reason_no_driver">No driver for this part yet</string>
     <string name="reason_not_found">Not found on this laptop</string>
     <string name="reason_s0i3_not_reached">Sleeps, but not in the deepest state yet</string>

@@ -83,7 +83,7 @@ object LocalFacts {
             components.none { it.id == "display" && it.state != "missing" } ||
                 components.none { it.id == "storage" && it.state != "missing" } -> "unsupported"
             essential.any {
-                it.state == "missing" || it.detail == "software_rendering" || it.detail == "firmware_display"
+                it.state == "missing" || it.detail == "software_rendering" || it.detail.startsWith("firmware_display")
             } -> "limited"
             else -> "ready"
         }
