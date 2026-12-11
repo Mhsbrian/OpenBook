@@ -78,7 +78,8 @@ Don't delete `mirror/` while `src/` exists: the tree's source objects live there
 
 `tools/Dockerfile.aosp`:
 - Ubuntu 24.04, the AOSP host package list from source.android.com, ccache 4.9.1, git 2.43, Python 3.12.
-- The `repo` launcher v2.69 is pinned by sha256.
+- The `repo` launcher v2.71 is pinned by version and sha256, from Google's versioned download. `repo` prints "A new
+  version of repo is available" whenever git-repo is ahead of the pin; that notice is expected.
 - It runs as the host uid/gid (build args). The image's stock `ubuntu` user (uid 1000) is removed first.
 
 `scripts/aosp-docker.sh` mounts:

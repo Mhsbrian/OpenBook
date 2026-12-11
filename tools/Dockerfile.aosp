@@ -14,10 +14,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl1-mesa-dev libxml2-utils xsltproc fontconfig python3 python-is-python3 \
       ccache rsync procps time file bc cpio lz4 xz-utils zstd libssl-dev openssl less \
     && rm -rf /var/lib/apt/lists/*
-# repo launcher, pinned by sha256 (v2.69, fetched 2026-10-15). The launcher pulls git-repo itself at
-# `repo init`. To bump: download, review, update the hash.
-ARG REPO_SHA256=6ed2f6325705b6ea0af99466d6ebd04adec387a5b6a906cd77bc8c6da65123e5
-RUN curl -fsSL -o /usr/local/bin/repo https://storage.googleapis.com/git-repo-downloads/repo \
+# repo launcher, pinned by version and sha256 (v2.71, reviewed 2026-12-11). Google keeps every launcher version
+# at repo-<version>; the unversioned .../repo URL follows its current default, so a hash can't be pinned to it.
+# Only launcher versions get a file (2.69, 2.71, 2.74), not every git-repo release. The launcher pulls git-repo
+# itself at `repo init`. To bump: download the new version, review its diff against this one, update both values.
+ARG REPO_VERSION=2.71
+ARG REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a
+RUN curl -fsSL -o /usr/local/bin/repo "https://storage.googleapis.com/git-repo-downloads/repo-$REPO_VERSION" \
     && echo "$REPO_SHA256  /usr/local/bin/repo" | sha256sum -c - && chmod 0755 /usr/local/bin/repo
 # Ubuntu 24.04 ships a uid 1000 "ubuntu" user; replace it with one that matches the host.
 RUN userdel -r ubuntu 2>/dev/null || true; \
