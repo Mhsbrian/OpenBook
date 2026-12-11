@@ -12,8 +12,9 @@ ifeq ($(wildcard $(OPENBOOK_G14_KERNEL_DIR)/firmware/firmware.mk),)
 $(error G14 kernel and firmware not staged in $(OPENBOOK_G14_KERNEL_DIR): run scripts/g14-stage-kernel.sh)
 endif
 
-# linux-firmware subset for the GA403WR and the other AMD laptops the module set covers (ANAL-198): 137 files and
-# the 5 licence files WHENCE cites, into /vendor/firmware.
+# linux-firmware subset for the GA403WR and the other AMD laptops the module set covers (ANAL-198), Radeon firmware
+# for the Ryzen APU families back to Ryzen 2000 included (ANAL-564): the files of
+# kernel/firmware/anybook-amd-subset.tsv and the licence files WHENCE cites, into /vendor/firmware.
 ANYBOOK_G14_FIRMWARE_DIR := $(OPENBOOK_G14_KERNEL_DIR)/firmware/vendor/firmware
 include $(OPENBOOK_G14_KERNEL_DIR)/firmware/firmware.mk
 # GSP firmware for NVIDIA's open kernel modules in vendor_dlkm (ANAL-297): 85.3 MB under

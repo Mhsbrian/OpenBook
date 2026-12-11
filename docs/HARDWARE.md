@@ -78,9 +78,48 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 | IOMMU | amd_iommu | — | `AMD_IOMMU=y` in OpenBook GKI; starts with interrupt remapping on QEMU's emulated AMD-Vi |
 | Boot | UEFI, GPT; EFI loader with bootconfig | AVB orange | systemd-boot, GRUB and GBL boot our kernel and userspace from a USB GPT image in QEMU/OVMF. **On the G14:** systemd-boot boots our kernel from USB with Secure Boot off, and Android's first and second stage run from the stick. OpenBook has also run installed on the internal disk, first installed 2026-10-18 and updated A/B since (`docs/installer.md`) |
 
-## Other candidate devices
-- Zen 4 laptops (Ryzen 7040/8040, Radeon 780M), as a secondary target.
-- Desktop iGPUs, such as the build host's Radeon 610M, for early bring-up only.
+## Other AMD laptops
+
+OpenBook has run on one laptop, the G14. For other AMD laptops the image carries the Radeon firmware of the
+Ryzen APU families in the kernel's table, back to Ryzen 2000, so that amdgpu can start on them. **Only Strix Point
+has been run.** For every other row, "in the image" means that the files the driver asks for are in
+`/vendor/firmware` with linux-firmware's hashes, and nothing more: no such chip has started OpenBook yet.
+
+| APU family | Chips, by AMD's names | Graphics IP | Radeon firmware in the image | Run with OpenBook |
+|---|---|---|---|---|
+| Strix Point | Ryzen AI 300 | GC 11.5.0 | yes | **yes, the G14** |
+| Strix Halo | Ryzen AI Max 300 | GC 11.5.1 | yes | no |
+| Krackan Point | Ryzen AI 350; Ryzen AI 330 | GC 11.5.2; GC 11.5.3 | yes; for the AI 330 complete only after 0.1.0-preview.4, which lacks its display firmware (DCN 3.6) | no |
+| Phoenix, Hawk Point | Ryzen 7040, 8040 | GC 11.0.1, 11.0.4 | yes | no |
+| Dragon Range | Ryzen 7045 | GC 10.3.6 | after 0.1.0-preview.4 | no |
+| Mendocino | Ryzen 7020 | GC 10.3.7 | after 0.1.0-preview.4 | no |
+| Rembrandt | Ryzen 6000, 7035, 7036 | GC 10.3.3 | after 0.1.0-preview.4 | no |
+| Cezanne, Barcelo | Ryzen 5000, 7030 | GC 9.3 (Vega) | after 0.1.0-preview.4 | no |
+| Renoir, Lucienne | Ryzen 4000, and Ryzen 5000 with Zen 2 cores | GC 9.3 (Vega) | after 0.1.0-preview.4 | no |
+| Picasso, Raven, Raven2 | Ryzen 3000 and 2000, and the Ryzen 3 3250U and Athlon laptops of 2020 (Dali, Pollock) | GC 9.1, 9.2.2 (Vega) | after 0.1.0-preview.4 | no |
+
+- **Where the table comes from.** The families, their chip series and their IP versions are the kernel's own table
+  (`Documentation/gpu/amdgpu/apu-asic-info-table.csv` in the pinned tree). That table does not name Raven's
+  Ryzen 2000, Lucienne, Dali or Pollock: those are AMD's product names, matched to the driver's device IDs. The file
+  names are what the built `amdgpu.ko` declares, and each file's hash and licence come from linux-firmware
+  (`docs/kernel.md`, "Firmware subset").
+- **0.1.0-preview.4 and older** carry the firmware of the first four rows only. On the other chips amdgpu cannot
+  start without its files, so the laptop gets no desktop. Read from the driver's source, not run.
+- **Desktop chips of the same families** load the same files: Raphael and Granite Ridge (Ryzen 7000 and 9000 on AM5)
+  with Dragon Range, the Ryzen G processors with their laptop families.
+- **Chips newer than the kernel's table** have not been looked at. Fire Range (Ryzen 9000HX) is one.
+  **HYPOTHESIS:** it is Granite Ridge in a laptop and loads Dragon Range's files. The image has every APU file this
+  kernel's driver declares for the families above, so a chip that asks for another file needs a newer kernel too.
+- **Above the kernel,** Mesa's radeonsi and RADV cover these graphics generations, and nothing in the display stack
+  names the G14's GPU. Read from the source, not run. **HYPOTHESIS:** Vega graphics (GC 9.x) takes paths in Mesa
+  and minigbm that the G14 never runs, so faults would show there first.
+- **A picture is not a working laptop.** The kernel has Wi-Fi drivers for MediaTek MT7921, MT7922 and MT7925 and
+  Realtek rtw89 cards only. The screen density is the G14's, and sound and vendor keys were set up for the G14 and
+  are untested elsewhere.
+- **Discrete Radeon cards** have no firmware in the image, so amdgpu cannot start them. A laptop whose screen is
+  wired to one gets no desktop. **HYPOTHESIS:** beside a Radeon APU that drives the screen, such a card only stays
+  unused.
+- **Not covered:** the Steam Deck (Van Gogh) and the pre-Ryzen A-series APUs (Carrizo, Stoney).
 
 ## PCs without a Radeon GPU
 

@@ -2,9 +2,9 @@
 """Stage the AnyBook linux-firmware subset in Android's /vendor/firmware layout, with its licences and a manifest.
 
 usage: kernel-g14-firmware.py --subset TSV --src DIR --fw LINUX_FIRMWARE_GIT --out DIR
+       kernel-g14-firmware.py --subset TSV --check DIR
 
-  --subset  the subset list from scripts/kernel-firmware-subset.py (kernel/firmware/anybook-amd-subset.tsv,
-            137 files since ANAL-175 added the GA403WR speaker tuning):
+  --subset  the subset list from scripts/kernel-firmware-subset.py (kernel/firmware/anybook-amd-subset.tsv):
             file, WHENCE link target, size, sha256, requesting module, WHENCE driver and licence
   --src     that script's staging dir (~/anybook/kernel/firmware/anybook-amd): the files, LICENSES/ and WHENCE
   --fw      the linux-firmware clone the subset came from; used for the commit and to check every file's git blob
@@ -12,6 +12,10 @@ usage: kernel-g14-firmware.py --subset TSV --src DIR --fw LINUX_FIRMWARE_GIT --o
             PRODUCT_COPY_FILES copies files), OUT/vendor/firmware/LICENSES/ (every licence file the WHENCE
             entries cite), OUT/WHENCE, OUT/firmware.mk (PRODUCT_COPY_FILES for the product build) and
             OUT/firmware-manifest.{tsv,md,json}: each file's source, licence and whether the GA403WR uses it
+  --check   stage nothing: compare a staging made earlier (an OUT) with the list. Every listed file must be in
+            DIR/vendor/firmware with its sha256, with the licence files the list cites and nothing else. Says what
+            differs and exits 1. scripts/g14-stage-kernel.sh runs it, so that an image is never built from a staging
+            that is older than the list.
 
 The kernel loads these directly from /vendor/firmware (firmware_class.path in the G14 vendor_boot command line).
 Install them uncompressed: the GKI has FW_LOADER_COMPRESS off.
@@ -56,13 +60,42 @@ def git(fw, *args):
     return subprocess.run(["git", "-C", fw, *args], check=True, capture_output=True, text=True).stdout
 
 
+def check(subset, staged):
+    """What differs between the staging at `staged` and the list: files, their sha256 and the licence files."""
+    rows = [l.split("\t") for l in open(subset).read().splitlines()[2:] if l.strip()]
+    want = {r[0]: r[3] for r in rows if r[1] != "MISSING"}
+    cited = {m.group(1) for r in rows if r[1] != "MISSING" for m in [re.search(r"See (\S+) for details", r[6])] if m}
+    want_lic = {f"LICENSES/{l}" for l in cited}
+    vf = os.path.join(staged, "vendor/firmware")
+    have = {os.path.relpath(os.path.join(d, n), vf) for d, _, names in os.walk(vf) for n in names}
+    diff = [f"{n}: in the list, not staged" for n in sorted((want.keys() | want_lic) - have)]
+    diff += [f"{n}: staged, not in the list" for n in sorted(have - want.keys() - want_lic)]
+    for n in sorted(want.keys() & have):
+        got = sha256(os.path.join(vf, n))
+        if got != want[n]:
+            diff.append(f"{n}: sha256 {got}, the list says {want[n]}")
+    return len(want), diff
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--subset", required=True)
-    ap.add_argument("--src", required=True)
-    ap.add_argument("--fw", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--src")
+    ap.add_argument("--fw")
+    ap.add_argument("--out")
+    ap.add_argument("--check", metavar="DIR")
     a = ap.parse_args()
+    if a.check:
+        n, diff = check(a.subset, a.check)
+        for d in diff[:20]:
+            print("DIFFERS:", d)
+        if len(diff) > 20:
+            print(f"... and {len(diff) - 20} more")
+        print(f"{a.check}: " + (f"{len(diff)} differences from {a.subset}" if diff else
+                                f"the {n} files of {os.path.basename(a.subset)} and their licence files"))
+        raise SystemExit(1 if diff else 0)
+    if not (a.src and a.fw and a.out):
+        ap.error("staging needs --src, --fw and --out")
 
     lines = open(a.subset).read().splitlines()
     commit = lines[0].split()[2]
@@ -133,12 +166,14 @@ def main():
     used = [m for m in manifest if m["ga403wr"] == "yes"]
     md = [f"# Firmware manifest: AnyBook G14 (ANAL-198)", "",
           f"- Source: linux-firmware `{commit}` ({URL.format(path='WHENCE', commit=commit)})",
-          f"- Subset: `{os.path.basename(a.subset)}` (ANAL-171, 10431024 tuning added by ANAL-175), {len(manifest)} files, "
+          f"- Subset: `{os.path.basename(a.subset)}` (ANAL-171; 10431024 tuning added by ANAL-175, Radeon firmware "
+          f"for the older APU families by ANAL-564), {len(manifest)} files, "
           f"{sum(m['size'] for m in manifest) / 1e6:.1f} MB, staged as `/vendor/firmware/<linux-firmware path>`",
           f"- Every file's sha256 matches the subset list and its git blob matches linux-firmware at that commit: "
           f"{'yes' if not problems else 'NO, see problems'}",
           f"- Used by the GA403WR: {len(used)} files, {sum(m['size'] for m in used) / 1e6:.1f} MB. "
-          "The rest serves other Zen 4/Zen 5 laptops (Phoenix, Hawk Point, Strix Halo, Krackan; MT7921/MT7922; rtw89).",
+          "The rest serves other AMD laptops: the other Ryzen APU families from Raven (Ryzen 2000) to Strix Halo and "
+          "Krackan Point, MT7921/MT7922 and rtw89 Wi-Fi.",
           "", "| Licence file (all redistributable per WHENCE) | Files | MB |", "|---|---|---|"]
     md += [f"| `{l}` | {n} | {s / 1e6:.1f} |" for l, (n, s) in sorted(by_lic.items())]
     md += ["", "## Missing", "", "| File | Requested by | GA403WR | Note |", "|---|---|---|---|"]
