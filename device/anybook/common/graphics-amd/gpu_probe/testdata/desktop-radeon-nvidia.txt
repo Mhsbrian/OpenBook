@@ -1,0 +1,9 @@
+# Synthetic: a desktop PC with a Radeon built into the CPU (Ryzen 7 8700G, Radeon 780M) and an NVIDIA graphics card,
+# the monitor on the card, as --pin sees it: amdgpu has bound the Radeon and was asked for its outputs (kms=). Its
+# writeback output reads connected in sysfs and shows nothing to anyone. The firmware's picture is on the NVIDIA
+# card, which nothing drives, so its framebuffer outlives amdgpu.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=0
+drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000 conn=DP-1:unknown,HDMI-A-1:unknown,Writeback-1:connected kms=DP-1:disconnected,HDMI-A-1:disconnected
+render renderD128 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000
+pci 0000:0b:00.0 driver=amdgpu vendor=0x1002 device=0x15bf class=0x030000

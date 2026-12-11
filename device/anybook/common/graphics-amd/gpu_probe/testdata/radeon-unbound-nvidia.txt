@@ -1,0 +1,6 @@
+# Synthetic: a desktop PC with a Radeon that amdgpu did not take (Ryzen 9 7950X, Radeon 610M: the image has no
+# firmware for it) and an NVIDIA graphics card with the monitor, as --pin sees it once amdgpu has loaded. No card
+# will come for the Radeon. The firmware's picture is on the NVIDIA card.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=0
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000
+pci 0000:12:00.0 driver=- vendor=0x1002 device=0x164e class=0x030000

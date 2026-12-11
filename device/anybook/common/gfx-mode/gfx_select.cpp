@@ -28,6 +28,39 @@ std::string Hex4(unsigned v) {
     return buf;
 }
 
+std::string Kind(const Card& c) {
+    if (c.driver == "amdgpu" || c.driver == "nouveau") return c.driver;
+    return IsVirtioGpu(c.driver, c.vendor, c.device) ? "virtio" : "";
+}
+
+// A writeback output hands frames back to a program and shows them to no one. sysfs lists it with the others.
+bool IsWriteback(const std::string& c) { return c.rfind("Writeback-", 0) == 0; }
+
+// What a card shows, as far as it is known (the checked stage).
+struct Screens {
+    bool panel = false;      // a connected internal panel
+    bool connected = false;  // a connected display output
+    bool outputs = false;    // it has display outputs
+    bool known = true;       // every output's state is known, so "nothing connected" is a fact
+};
+
+Screens ScreensOf(const Card& c) {
+    Screens v;
+    if (c.outputs == Outputs::kFailed) v.known = false;
+    if (c.outputs == Outputs::kFailed || c.outputs == Outputs::kNoKms) return v;
+    for (const auto& k : c.outputs == Outputs::kRead ? c.displays : c.connectors) {
+        if (IsWriteback(k.name)) continue;
+        v.outputs = true;
+        if (k.status == "connected") {
+            v.connected = true;
+            v.panel |= IsPanel(k.name);
+        } else if (k.status != "disconnected") {
+            v.known = false;
+        }
+    }
+    return v;
+}
+
 }  // namespace
 
 const char kFirmwareFbDevice[] = "efi-framebuffer.0";
@@ -82,6 +115,11 @@ bool IsVirtioGpu(const std::string& driver, unsigned vendor, unsigned device) {
     return driver == "virtio_gpu" || (vendor == kVendorRedHat && device == kDeviceVirtioGpu && !driver.empty());
 }
 
+bool CanDrive(const Card& card) {
+    const std::string kind = Kind(card);
+    return kind == "amdgpu" || kind == "virtio";
+}
+
 std::string VendorName(unsigned vendor) {
     switch (vendor) {
         case kVendorAmd: return "amd";
@@ -93,21 +131,25 @@ std::string VendorName(unsigned vendor) {
 }
 
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci, const FirmwareFb& fb) {
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb, Stage stage) {
     auto panel = [](const Card& c) {
         return std::any_of(c.connectors.begin(), c.connectors.end(),
                            [](const Connector& k) { return IsPanel(k.name) && k.status == "connected"; });
     };
-    auto kind = [](const Card& c) -> std::string {
-        if (c.driver == "amdgpu" || c.driver == "nouveau") return c.driver;
-        return IsVirtioGpu(c.driver, c.vendor, c.device) ? "virtio" : "";
-    };
+    auto kind = [](const Card& c) { return Kind(c); };
     auto find = [&](const std::string& k, bool need_panel) -> const Card* {
         for (const auto& c : cards) {
             if (kind(c) == k && (!need_panel || panel(c))) return &c;
         }
         return nullptr;
     };
+    // The firmware's picture is there to draw on unless the early console writes to it, or a driver this system
+    // has no HALs for holds its display controller (any display controller, if the kernel does not say which one
+    // the picture is on).
+    bool held = false;
+    for (const auto& f : pci) {
+        held |= IsDisplay(f) && !f.driver.empty() && (fb.pci.empty() || f.slot == fb.pci);
+    }
     Selection s;
     const Card* chosen = nullptr;
     const PciFn* unbound = nullptr;
@@ -123,6 +165,72 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
             s.note = "no-connected-panel";
         } else {
             s.note = "no-display-gpu";
+        }
+    } else if (stage == Stage::kChecked) {
+        // The first card of KIND that WANTS: a connected panel, a connected output, any output, or anything.
+        enum { kPanel, kConnected, kOutputs, kAny };
+        auto pick = [&](const char* k, int wants) -> const Card* {
+            for (const auto& c : cards) {
+                if (kind(c) != k) continue;
+                const Screens v = ScreensOf(c);
+                if (wants == kAny || (wants == kPanel && v.panel) || (wants == kConnected && v.connected) ||
+                    (wants == kOutputs && (v.outputs || !v.known))) {
+                    return &c;
+                }
+            }
+            return nullptr;
+        };
+        if ((chosen = pick("amdgpu", kPanel))) {
+            s.hal = "amdgpu";
+        } else if ((chosen = find("nouveau", true))) {
+            s.hal = "nouveau";
+            s.note = "panel-on-nouveau-in-optimus";
+        } else if ((chosen = pick("amdgpu", kConnected))) {
+            s.hal = "amdgpu";
+        } else if ((chosen = pick("virtio", kConnected))) {
+            s.hal = "virtio";
+        } else {
+            // No screen on a GPU OpenBook drives. The supported GPU is the one a monitor could still be connected
+            // to: a card with outputs before one without, amdgpu's before virtio-gpu's.
+            const Card* supported = nullptr;
+            for (const char* k : {"amdgpu", "virtio"}) {
+                if (!supported) supported = pick(k, kOutputs);
+                if (!supported) supported = pick(k, kAny);
+            }
+            // Why it shows nothing. A state that is not known settles nothing, whichever card it is on.
+            std::string why, unknown;
+            for (const auto& c : cards) {
+                if (!CanDrive(c) || ScreensOf(c).known || !unknown.empty()) continue;
+                unknown = c.outputs == Outputs::kFailed ? "outputs-not-read" : "output-state-unknown";
+            }
+            if (supported) {
+                why = (ScreensOf(*supported).outputs ? "no-monitor-on-" : "no-outputs-on-") + kind(*supported);
+            } else {
+                for (const auto& f : pci) {
+                    if (!IsDisplay(f)) continue;
+                    if (f.vendor == kVendorAmd && (f.driver.empty() || f.driver == "amdgpu")) {
+                        why = "amdgpu-did-not-bind";
+                        break;
+                    }
+                    if (f.vendor == kVendorRedHat && f.device == kDeviceVirtioGpu) why = "virtio-gpu-did-not-bind";
+                }
+            }
+            const std::string blocked = !fb.device   ? (why.empty() ? "no-display-gpu" : why)
+                                        : fb.console ? "boot-messages-on-firmware-screen"
+                                        : held       ? "firmware-screen-held-by-a-driver"
+                                                     : "";
+            if (!unknown.empty()) {
+                chosen = supported;
+                s.note = unknown;
+            } else if (blocked.empty()) {
+                firmware = true;
+                s.hal = "efifb";
+                s.note = why;
+            } else {
+                chosen = supported;
+                s.note = blocked;
+            }
+            if (chosen) s.hal = kind(*chosen);
         }
     } else {
         if ((chosen = find("amdgpu", true))) {
@@ -153,12 +261,7 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
                 }
             }
             // Nothing in the image drives this display. The firmware's picture is still there to draw on, unless
-            // the early console writes to it, or a driver this system has no HALs for holds its display controller
-            // (any display controller, if the kernel does not say which one the picture is on).
-            bool held = false;
-            for (const auto& f : pci) {
-                held |= IsDisplay(f) && !f.driver.empty() && (fb.pci.empty() || f.slot == fb.pci);
-            }
+            // the early console writes to it or a driver holds its display controller (above).
             if (unbound) {
                 // amdgpu or virtio-gpu takes the firmware's framebuffer over when it binds.
             } else if (!fb.device) {

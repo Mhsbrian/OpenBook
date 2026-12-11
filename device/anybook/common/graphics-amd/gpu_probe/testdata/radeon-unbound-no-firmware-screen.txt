@@ -1,0 +1,3 @@
+# Synthetic: radeon-unbound.txt on a PC that started without a firmware framebuffer (legacy BIOS boot). Nothing is
+# left to draw on.
+pci 0000:01:00.0 driver=- vendor=0x1002 device=0x6779 class=0x030000

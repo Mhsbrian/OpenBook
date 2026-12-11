@@ -1,0 +1,6 @@
+# Synthetic: desktop-radeon-nvidia.txt with the monitor on the motherboard's HDMI output instead. The firmware's
+# picture was on the Radeon, and amdgpu took its framebuffer over when it bound.
+drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000 conn=DP-1:unknown,HDMI-A-1:unknown,Writeback-1:unknown kms=DP-1:disconnected,HDMI-A-1:connected
+render renderD128 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000
+pci 0000:0b:00.0 driver=amdgpu vendor=0x1002 device=0x15bf class=0x030000

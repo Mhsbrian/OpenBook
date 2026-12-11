@@ -5,8 +5,11 @@
 // virtio (gfxstream/virgl, configured by the VM product) on virtio-gpu, efifb (the firmware's framebuffer, a
 // basic software-rendered desktop, ANAL-546) on a PC with neither, none otherwise. On a laptop with an
 // ASUS MUX it follows the panel (ANAL-246, docs/nvidia-graphics-modes.md §3): the GPU whose card has the
-// connected internal panel wins, and nouveau's card only in Ultimate. The decision is openbook-gfx-mode's
-// selector (device/anybook/common/gfx-mode/gfx_select.h); this file reads and writes its inputs.
+// connected internal panel wins, and nouveau's card only in Ultimate. On a PC with more than one graphics card it
+// follows the screen (ANAL-551): once the drivers have loaded, --pin asks the cards OpenBook drives what is
+// connected and decides again, and a PC whose monitor is on a card nothing here drives gets the firmware's
+// framebuffer. The decision is openbook-gfx-mode's selector (device/anybook/common/gfx-mode/gfx_select.h); this
+// file reads and writes its inputs.
 
 #pragma once
 
@@ -29,6 +32,10 @@ struct Device {
     uint32_t device = 0;
     uint32_t pci_class = 0;
     std::vector<openbook::gfx::Connector> connectors;  // DRM cards: card1-eDP-1 -> {eDP-1, connected}
+    // DRM cards, once --pin has asked the card itself (ReadOutputs below): what it answered.
+    openbook::gfx::Outputs outputs = openbook::gfx::Outputs::kStored;
+    std::vector<openbook::gfx::Connector> displays;
+    std::string read_error;
 };
 
 // Reads <sysfs>/class/drm/card* (with their connectors), renderD*, and <sysfs>/bus/pci/devices/*.
@@ -42,6 +49,10 @@ std::vector<Device> Collect(const std::string& sysfs);
 //   fw mux=1 dgpu=0
 // and the firmware's framebuffer, while the kernel still keeps its device:
 //   fb efi-framebuffer.0 pci=0000:00:01.0 console=0
+// conn= is what sysfs has stored. A card that was asked for its outputs has kms= as well, the answer:
+//   kms=DP-1:disconnected,HDMI-A-1:connected   its display outputs now ("-" for none)
+//   kms=none                                   the driver offers no display on this card
+//   kms=failed:open-13                         the read failed, with the call and its errno
 std::string Format(const Device& d);
 std::optional<Device> Parse(const std::string& line);
 std::string FormatFirmware(const openbook::gfx::Firmware& fw);
@@ -66,16 +77,43 @@ struct Result {
 
 // The KMS card and render node of the PCI function SLOT, as they appear in sysfs and under DEV (/dev/dri), waiting
 // up to WAIT_MS for the driver to create both. kms: the card has connectors (a display drm_hwcomposer can drive).
+// The wait ends at once for a Radeon that amdgpu has loaded for and not taken: no card will come (PassedOver).
 struct Pins {
     std::string card, render;
     bool kms = false;
 };
 Pins FindPins(const std::string& sysfs, const std::string& dev, const std::string& slot, int wait_ms);
+// amdgpu has finished loading (its module reads "live") and the AMD display controller SLOT has no driver: it has
+// no firmware for this GPU in the image, or does not know it.
+bool PassedOver(const std::string& sysfs, const std::string& slot);
 
 // Bound DRM cards win over PCI devices whose driver has not bound yet; AMD wins over virtio-gpu; with a MUX the
-// card that drives the connected panel wins. The firmware's framebuffer comes last.
+// card that drives the connected panel wins. The firmware's framebuffer comes last. STAGE: gfx_select.h.
 Result Decide(const std::vector<Device>& devices, const openbook::gfx::Firmware& fw = {},
-              const openbook::gfx::FirmwareFb& fb = {});
+              const openbook::gfx::FirmwareFb& fb = {},
+              openbook::gfx::Stage stage = openbook::gfx::Stage::kEarly);
+
+// A DRM card OpenBook renders on and shows a desktop from: amdgpu's or virtio-gpu's (gfx_select.h).
+bool CanDrive(const Device& d);
+
+// --pin, once the driver of the GPU chosen at early-init (its PCI function SLOT) has had its turn (ANAL-551):
+// whether deciding again can change anything. Not in Ultimate, which has its own rule. Otherwise when the
+// firmware's framebuffer is still there, which is so only when it is on a display controller that driver did not
+// take; when OpenBook drives a second card; or when the chosen GPU has no card. A laptop with one Radeon and its
+// panel on it is none of these, and is pinned without another look.
+bool NeedsCheck(const std::vector<Device>& devices, const openbook::gfx::Firmware& fw,
+                const openbook::gfx::FirmwareFb& fb, const std::string& slot);
+
+// The display outputs of the KMS card NODE (/dev/dri/card0), asked now. sysfs has only what the last look found,
+// "unknown" at boot; the kernel looks again when the card's DRM master asks for a connector without room for its
+// modes, and the first program to open a card is its master. Writeback outputs are not asked for, so the kernel
+// leaves them out. kNoKms: the driver has no modesetting on this card. On the host it only reports that it cannot.
+struct OutputsRead {
+    openbook::gfx::Outputs state = openbook::gfx::Outputs::kFailed;
+    std::vector<openbook::gfx::Connector> displays;
+    std::string error;  // kFailed: the call that failed and its errno, e.g. open-13
+};
+OutputsRead ReadOutputs(const std::string& node);
 
 // hal=efifb, after init loaded the framebuffer's driver (ANAL-546). The decision above only saw the firmware's
 // device; the display is used only if all of this holds, and stays hal=none with the reason otherwise.
