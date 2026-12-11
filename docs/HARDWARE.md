@@ -113,9 +113,10 @@ has been run.** For every other row, "in the image" means that the files the dri
 - **Above the kernel,** Mesa's radeonsi and RADV cover these graphics generations, and nothing in the display stack
   names the G14's GPU. Read from the source, not run. **HYPOTHESIS:** Vega graphics (GC 9.x) takes paths in Mesa
   and minigbm that the G14 never runs, so faults would show there first.
-- **A picture is not a working laptop.** The kernel has Wi-Fi drivers for MediaTek MT7921, MT7922 and MT7925 and
-  Realtek rtw89 cards only. The screen density is the G14's, and sound and vendor keys were set up for the G14 and
-  are untested elsewhere.
+- **A picture is not a working laptop.** Wi-Fi has run on the G14's MediaTek MT7925 only. The image also has
+  drivers and firmware for MT7921 and MT7922, Realtek rtw89 and, after 0.1.0-preview.4, the Intel, Qualcomm and
+  older Realtek cards of "Network cards and pointers of other laptops" below; none of those has been run. The
+  screen density is the G14's, and sound and vendor keys were set up for the G14 and are untested elsewhere.
 - **Discrete Radeon cards** have no firmware in the image, so amdgpu cannot start them. A laptop whose screen is
   wired to one gets no accelerated desktop. **HYPOTHESIS:** beside a Radeon APU that drives the screen, such a card
   only stays unused.
@@ -249,6 +250,9 @@ OpenBook image has bound one, brought up an interface, scanned or held a link. N
   cards, Qualcomm `qca/rampatch_usb_*` and `nvm_usb_*`. Not run.
   - **Not covered:** Qualcomm Bluetooth on a serial port (QCA6390 in some laptops). It needs `hci_uart` and the
     DesignWare UART driver, which this kernel does not build.
+- **Some of the firmware is AOSP's copy.** 38 of these files (Intel Bluetooth, the Wi-Fi files of the AX201 on
+  QuZ, the AX211 and the BE200, the RTL8822CE's, r8152's) are the ones AOSP 17 imports itself, 16 of them older
+  builds than linux-firmware's of 2026-10 under the same names (`docs/kernel.md`, "Firmware staging").
 - **iwlwifi, ath10k_pci, ath11k_pci and ath12k also take older or other cards** whose firmware is not in the image
   (Intel 7260 to 9560; QCA988x, QCA99x0, QCN9074, QCN9274). Such a card gets its driver and stops at the firmware.
 - **A touchpad that wants SMBus stays a PS/2 touchpad.** psmouse hands Synaptics and Elantech touchpads to an SMBus

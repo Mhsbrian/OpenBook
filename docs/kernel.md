@@ -413,9 +413,8 @@ plus the cited licence files and `WHENCE` to `~/anybook/kernel/firmware/anybook-
 | `LICENCE.iwlwifi_firmware` (redistributable) | 11 | 13.1 | Intel Wi-Fi: one firmware per chip for the AX200, AX201, AX210, AX211 and BE200, and their `.pnvm` |
 | `LICENSE.r8169` (redistributable) | 32 | 0.1 | Realtek Ethernet (r8169) |
 
-**Network cards loaded by hardware ID (ANAL-557): 164 files, 71.2 MB.** Their drivers are not in every module set
-this list is built against, and most declare patterns or names linux-firmware does not have, so every rule is an
-`extra` with the reasoning next to it in the rules file.
+**Network cards loaded by hardware ID (ANAL-557): 164 files, 71.2 MB.** Most of these drivers declare patterns or
+names linux-firmware does not have, so every rule is an `extra` with the reasoning next to it in the rules file.
 - **One Wi-Fi firmware per Intel chip:** the newest file linux-firmware has inside the API range this 6.18 driver
   accepts: 77 for the AX200 and the AX201 on older platforms, 89 for the AX210, AX211 and the AX201 on newer ones,
   101 for the BE200. The names the driver declares (API 100, core 99) are above what linux-firmware carries for most
@@ -427,6 +426,8 @@ this list is built against, and most declare patterns or names linux-firmware do
 - **Checked against the drivers:** every name of `modinfo -F firmware` for `ath10k_pci`, the four `rtw88` chip
   modules, `r8169` and `r8152` that linux-firmware has for these chips is in the list, apart from the older
   firmware APIs left out on purpose.
+- **38 of them reach the image as AOSP's copy,** not as the listed bytes: see
+  [Firmware staging](#firmware-staging).
 
 **Radeon firmware, by line of the rules file.** Each line keeps what the built `amdgpu.ko` declares
 (`modinfo -F firmware`) for its families. The families and their IP versions are the kernel's own table,
@@ -949,6 +950,25 @@ size, sha256, source path and URL, WHENCE driver, licence, requesting module, us
 - **394 files, 138.1 MB.** The GA403WR uses 24 of them (6.9 MB): GC 11.5.0, PSP 14.0.0, DCN 3.5, SDMA 6.1.0, VCN 4.0.5,
   VPE 6.1.0, UMSCH 4.0.0, NPU `17f0_10`, MT7925 Wi-Fi and Bluetooth, and the CS35L56 `10431024-spkid1` set. The 93
   files ANAL-564 added are 14.3 MB on disk and made `vendor.img` 6.6 MB larger (erofs compresses them).
+- **What ANAL-557 added to the image,** measured on two builds of the same tree, with and without it:
+  `/vendor/firmware` 66.6 → 137.8 MB on disk; `vendor.img` 165.4 → 203.1 MB (+37.7 MB); `vendor_dlkm.img` 94.8 →
+  108.2 MB (+13.4 MB, the 31 modules); `system_dlkm.img` the same size; the sparse `super.img` 1489.6 → 1540.3 MB
+  (+50.6 MB).
+- **47 of the paths are AOSP's in the image.** AOSP 17 imports some linux-firmware files itself
+  (`external/linux-firmware`, linux-firmware `0d347a3f`, 2026-04-23), and Soong owns their `/vendor/firmware`
+  paths whether or not a product installs them: a `PRODUCT_COPY_FILES` entry for the same path stops the build.
+  The product (`device/anybook/g14/anybook_g14_x86_64.mk`) drops the staged copy of those paths and takes AOSP's
+  modules:
+  - 9 MediaTek files (ANAL-179), all different from the list's;
+  - 38 of ANAL-557's: Intel Bluetooth (22), iwlwifi for the AX201 on QuZ, the AX211 and the BE200 with their
+    `.pnvm` (5), RTL8822CU Bluetooth (2), r8152 (7) and rtw88's 8822C (2). 22 are the same bytes as the list's; 16
+    are older builds under the same names, so the same firmware API: the 11 Intel Bluetooth `.sfi`, 3 iwlwifi
+    files, `rtl_bt/rtl8822cu_fw.bin` and `rtl_nic/rtl8153a-4.fw`.
+
+  So the image has 369 files with the list's sha256 and 25 with AOSP's, plus what AOSP's layout adds: the five
+  iwlwifi files under `intel/iwlwifi/` with a link at the name the driver asks for, and `rtl_bt/rtl8761bu_config.bin`,
+  which `rtl8822cu_config.bin` links to. With the regulatory database that is 402 files in `/vendor/firmware`. The
+  live image's licence check (`scripts/installer/mklive.py`) knows these paths and found no file without a licence.
 - **The CS35L56 `10431024` tuning is not missing.** linux-firmware's git tree has no files by that name, but WHENCE
   (lines 9731–9736) creates them as links to the `10431044` tuning and `CS35L56_Rev3.11.16.wmfw`. They are staged. A
   fresh fetch of linux-firmware on 2026-10-16 still ended at `38c1a709`.
