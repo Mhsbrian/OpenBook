@@ -127,3 +127,50 @@ CONFIG_RTW89_8852CE=m
 CONFIG_RTW89_8922AE=m
 CONFIG_BT_HCIBTUSB=m
 CONFIG_BT_HCIBTUSB_MTK=y
+
+## Other AMD laptops (ANAL-557): the network cards and pointers the G14 does not have. None of these is in the
+## boot-time load list: the hardware-ID loader (docs/kernel.md, "Loading by hardware ID") loads the one a PC has.
+
+## Wi-Fi: Intel AX200/AX201/AX210/AX211/BE200. iwlwifi picks its second module (iwlmvm, or iwlmld for BE200 and
+## newer) after reading the firmware and asks for it with request_module, which is off here: modules.softdep loads
+## both after iwlwifi. iwlwifi's LED support cannot be turned off and selects MAC80211_LEDS, read by mac80211.ko only.
+CONFIG_WLAN_VENDOR_INTEL=y
+CONFIG_IWLWIFI=m
+CONFIG_IWLMVM=m
+CONFIG_IWLMLD=m
+# CONFIG_IWLDVM is not set
+
+## Wi-Fi: Qualcomm WCN6855/QCA6390/QCA2066 (ath11k), WCN7850 (ath12k), QCA6174/QCA9377 (ath10k). ath11k and ath12k
+## talk to the card's firmware over MHI and QRTR: mhi.ko, qrtr.ko, qrtr-mhi.ko, qmi_helpers.ko.
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_ATH10K=m
+CONFIG_ATH10K_PCI=m
+CONFIG_ATH11K=m
+CONFIG_ATH11K_PCI=m
+CONFIG_ATH12K=m
+
+## Wi-Fi: Realtek Wi-Fi 5 (rtw88)
+CONFIG_RTW88=m
+CONFIG_RTW88_8822BE=m
+CONFIG_RTW88_8822CE=m
+CONFIG_RTW88_8723DE=m
+CONFIG_RTW88_8821CE=m
+
+## Ethernet: Realtek RTL8111/RTL8125 (r8169) with its PHY driver. phylib would fetch the PHY driver with
+## request_module; r8169 declares it as a soft dependency instead, which the loader honours.
+CONFIG_R8169=m
+CONFIG_REALTEK_PHY=m
+
+## Pointers: PS/2 touchpads and TrackPoints (psmouse), and Synaptics touchpads that move to SMBus (RMI4)
+CONFIG_MOUSE_PS2=m
+CONFIG_MOUSE_PS2_ELANTECH=y
+CONFIG_RMI4_CORE=m
+CONFIG_RMI4_SMB=m
+CONFIG_RMI4_F03=y
+CONFIG_RMI4_F11=y
+CONFIG_RMI4_F12=y
+CONFIG_RMI4_F30=y
+CONFIG_RMI4_F3A=y
+
+## CPU frequency where the firmware has no CPPC (_CPC): the fallback to the built-in amd-pstate
+CONFIG_X86_ACPI_CPUFREQ=m

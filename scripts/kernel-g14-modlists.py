@@ -11,6 +11,8 @@ usage: kernel-g14-modlists.py gen   [--tsv TSV] [--out DIR]
            vendor_dlkm.modules.list           every AnyBook vendor module; both variants ship the same files
            vendor_dlkm.{bm,vm}.modules.load   second-stage load order
            modules.{bm,vm}.blocklist          "blocklist <name>.ko" lines, as Android's libmodprobe reads them
+           vendor_dlkm.hwid.list              the modules loaded by hardware ID (state `id`), vendor and GKI: their
+                                              aliases become the image's modules.hwid (g14/pack_vendor_dlkm.py)
   check  regenerates into a temporary directory and fails if DIR differs, then checks the plan against DIST
          (a dist from scripts/kernel-build.sh: the .ko files and system_dlkm.modules.load):
            - each AnyBook vendor module (the module_outs lists _ANYBOOK_*_MODULES in --build, default
@@ -22,6 +24,10 @@ usage: kernel-g14-modlists.py gen   [--tsv TSV] [--out DIR]
              which are not mounted yet
            - every second-stage dependency is in first stage, earlier in the load order, or a GKI module
            - no loaded module depends on a blocklisted one
+           - a module loaded by hardware ID has the same state in both variants, needs nothing blocklisted, and
+             every module it needs is loaded before the ID loader runs, a GKI module, or loaded by ID too
+           - g14/modules.softdep names only modules the image ships
+           - g14/modules.hwid, the committed copy of the alias table (tests/hwid uses it), is the one the dist built
          Dependencies come from `modinfo -F depends` (kmod; the anybook-kernel image has it).
 
 bm = bare metal (the GA403WR), vm = QEMU/Cuttlefish guests.
@@ -53,7 +59,7 @@ def read_tsv(path):
     rows = list(csv.DictReader(lines, delimiter="\t"))
     for r in rows:
         for v in VARIANTS:
-            if r[COLUMN[v]] not in ("first_stage", "load", "block", "-"):
+            if r[COLUMN[v]] not in ("first_stage", "load", "block", "id", "-"):
                 sys.exit(f"{path}: {r['module']}: bad {COLUMN[v]} value {r[COLUMN[v]]!r}")
         if r["source"] not in ("anybook", "gki"):
             sys.exit(f"{path}: {r['module']}: bad source {r['source']!r}")
@@ -66,6 +72,7 @@ def plan(rows, v):
         "first_stage": [r["module"] for r in rows if r[col] == "first_stage"],
         "load": [r["module"] for r in rows if r[col] == "load"],
         "block": [r["module"] for r in rows if r[col] == "block"],
+        "id": [r["module"] for r in rows if r[col] == "id"],
     }
 
 
@@ -88,6 +95,8 @@ def gen(rows, out, tsv_name):
         write(f"{out}/vendor_dlkm.{v}.modules.load", p["load"])
         write(f"{out}/modules.{v}.blocklist", [f"blocklist {m}" for m in p["block"]])
     write(f"{out}/vendor_dlkm.modules.list", [r["module"] for r in rows if r["source"] == "anybook"], hdr)
+    # One list for both variants (check() refuses a module that is `id` in one only).
+    write(f"{out}/vendor_dlkm.hwid.list", [r["module"] for r in rows if r[COLUMN["bm"]] == "id"], hdr)
 
 
 def modinfo_depends(path):
@@ -108,7 +117,17 @@ def external(path):
     return out.strip() != "Y"
 
 
-def check(rows, dist, build):
+def softdeps(path):
+    """(module, [modules it names]) for every softdep line of a modules.softdep file."""
+    out = []
+    for line in open(path):
+        w = line.split()
+        if w and w[0] == "softdep":
+            out.append((w[1], [x for x in w[2:] if x not in ("pre:", "post:")]))
+    return out
+
+
+def check(rows, dist, build, lists_dir):
     problems = []
     gki = {canon(l.strip()) for l in open(os.path.join(dist, "system_dlkm.modules.load")) if l.strip()}
     on_disk = {f for f in os.listdir(dist) if f.endswith(".ko")}
@@ -153,7 +172,32 @@ def check(rows, dist, build):
                 elif c not in seen:
                     problems.append(f"{v}: {m} needs {d}, which is not loaded before it")
             seen.add(canon(m))
+        # Loaded by hardware ID: after everything above, in any order, so `seen` is complete here.
+        ids = {canon(m) for m in p["id"]}
+        for m in p["id"]:
+            for d in deps.get(m, []):
+                c = canon(d)
+                if c in blocked:
+                    problems.append(f"{v}: ID-loaded {m} needs blocklisted {d}")
+                elif c not in seen and c not in ids and c not in gki:
+                    problems.append(f"{v}: ID-loaded {m} needs {d}, which nothing loads")
         summary[v] = {k: len(p[k]) for k in p}
+    if plan(rows, "bm")["id"] != plan(rows, "vm")["id"]:
+        problems.append("the `id` modules differ between bare_metal and vm; the image has one alias table")
+    shipped = {canon(r["module"]) for r in rows} | gki
+    softdep = os.path.join(lists_dir, "modules.softdep")
+    for mod, named in softdeps(softdep) if os.path.exists(softdep) else []:
+        for m in [mod] + named:
+            if canon(m) not in shipped:
+                problems.append(f"modules.softdep: {m} is not a module of the image")
+    # The alias table is built from the modules; the repository keeps a copy for the host test.
+    built = os.path.join(dist, "bm", "vendor_dlkm.modules.hwid")
+    kept = os.path.join(lists_dir, "modules.hwid")
+    if os.path.exists(built):
+        if not os.path.exists(kept) or not filecmp.cmp(built, kept, shallow=False):
+            problems.append(f"modules.hwid: not the table this dist built; copy {built} over it")
+        if not filecmp.cmp(built, os.path.join(dist, "vm", "vendor_dlkm.modules.hwid"), shallow=False):
+            problems.append("modules.hwid differs between the bm and vm images")
     return problems, summary, {k: sorted(s) for k, s in sorted(gki_needed.items())}
 
 
@@ -179,13 +223,13 @@ def main():
         gen(rows, t, os.path.basename(a.tsv))
         stale = [f for f in sorted(os.listdir(t)) if not os.path.exists(os.path.join(out, f))
                  or not filecmp.cmp(os.path.join(t, f), os.path.join(out, f), shallow=False)]
-    problems, summary, gki_needed = check(rows, a.dist, a.build)
+    problems, summary, gki_needed = check(rows, a.dist, a.build, out)
     problems = [f"{f}: out of date, rerun `{os.path.basename(sys.argv[0])} gen`" for f in stale] + problems
     lines = ["# G14 module lists: check", "",
              f"- plan: `{os.path.relpath(a.tsv, R)}`, {len(rows)} rows",
              f"- dist: `{a.dist}`", ""]
-    lines += ["| variant | first stage | vendor_dlkm load | blocklisted |", "|---|---|---|---|"]
-    lines += [f"| {v} | {s['first_stage']} | {s['load']} | {s['block']} |" for v, s in summary.items()]
+    lines += ["| variant | first stage | vendor_dlkm load | blocklisted | by hardware ID |", "|---|---|---|---|---|"]
+    lines += [f"| {v} | {s['first_stage']} | {s['load']} | {s['block']} | {s['id']} |" for v, s in summary.items()]
     lines += ["", "GKI modules (system_dlkm) that second-stage vendor modules link against:", ""]
     lines += [f"- `{g}`: {', '.join(m)}" for g, m in gki_needed.items()]
     lines += ["", f"**{len(problems)} problems**" + (":" if problems else ".")]

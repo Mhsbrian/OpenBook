@@ -16,7 +16,8 @@
 # Outputs: ~/anybook/kernel/dist/<label>/ (the Kleaf dist) and ~/anybook/kernel/g14/<label>/:
 #   images/   vendor_boot.img, vendor_boot-ramdisk.lz4 (its DLKM fragment), vendor_dlkm.img, system_dlkm.img,
 #             boot.img, bzImage, and vm/ with the VM variants
-#   lists/    vendor_boot and vendor_dlkm modules.load, modules.blocklist and modules.dep as built
+#   lists/    vendor_boot and vendor_dlkm modules.load, modules.blocklist, modules.dep, modules.softdep and modules.hwid
+#             as built
 #   firmware/ vendor/firmware/ tree, licences, firmware.mk and firmware-manifest.{md,tsv,json}
 #   qemu/     per-run serial logs and results
 #   images.{md,json}, modlists.{md,json}, sigcheck.{md,json}, results.json (all steps, machine-readable)
@@ -108,7 +109,7 @@ if want collect; then
     cp --reflink=auto "$D/$v/vendor_boot.img" "$D/$v/vendor_dlkm.img" "$dst/"
     cp --reflink=auto "$D/$v/initramfs.img" "$dst/vendor_boot-ramdisk.lz4"
     cp "$D/$v/modules.load" "$O/lists/vendor_boot.$v.modules.load"
-    for f in load blocklist dep; do cp "$D/$v/vendor_dlkm.modules.$f" "$O/lists/vendor_dlkm.$v.modules.$f"; done
+    for f in load blocklist dep softdep hwid; do cp "$D/$v/vendor_dlkm.modules.$f" "$O/lists/vendor_dlkm.$v.modules.$f"; done
   done
   cp --reflink=auto "$D/system_dlkm.flatten.erofs.img" "$O/images/system_dlkm.img"
   cp --reflink=auto "$D/boot.img" "$D/bzImage" "$O/images/"
