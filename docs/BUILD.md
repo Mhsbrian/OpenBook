@@ -686,8 +686,18 @@ docker run --rm -u $(id -u):$(id -g) -v $HOME/anybook:/a anybook-inspect \
 ```
 
 `isa-scan.py` lists instructions from extensions Zen 4 lacks: AVX-VNNI, AVX-IFMA, AVX-VNNI-INT8/16, AMX, CMPCCXADD,
-APX and others. For each one it notes whether Zen 5 adds it. The APX regex also matches register names, so check any
-APX hit by hand.
+APX and others. For each one it notes the first Zen core that has it. The APX regex also matches register names, so
+check any APX hit by hand.
+
+For an OpenBook image and older processors, name the core: `isa-scan.py --target zen2 OUT.json ROOT...` (Ryzen 4000)
+adds AVX-512, GFNI, VAES and VPCLMULQDQ to that list, and `--target zen3` (Ryzen 5000) adds AVX-512 and GFNI.
+
+- A hit is not a failure. Libraries such as BoringSSL and dav1d, and the kernel's crypto, carry such code and run
+  it only after asking the CPU. The report keeps each file's first hits with their function, so read the check
+  around them before counting a hit either way.
+- A file objdump could not read makes the result incomplete, not clean: it is listed and the exit status is 1.
+- Only ELF files under the roots are read. Unpack APKs and APEXes first, and give the kernel as `vmlinux`.
+- It reads files and runs nothing, so it does not show that an image starts on such a processor.
 
 **Google's kernel and init on this CPU:**
 
