@@ -25,6 +25,7 @@ if [ "${1:-}" = --again ]; then
 else
   IMG=$1; RUN=$2; EXPECT=${3:-$I/expect-g14.json}
 fi
+[[ $EXPECT = /* ]] || EXPECT=$PWD/$EXPECT  # qemu-run.py runs from another directory
 D=$A/installer/qemu/$RUN
 L=$A/logs/installer/$RUN
 if [ -n "$IMG" ]; then

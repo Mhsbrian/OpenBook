@@ -29,6 +29,7 @@ usb:v0B95p772Bd0001dc00dsc00dp00icFFiscFFip00in00	asix	ASIX AX88772B USB Etherne
 usb:v2ECApC101d0101dc00dsc00dp00icFFiscFFip00in00	aqc111	Aquantia AQC111 USB 5G Ethernet
 usb:v17EFp7205d3003dc00dsc00dp00ic02isc0Dip00in00	r8152,cdc_ncm	a Lenovo dock's RTL8153 in its NCM configuration: r8152 lists the dock, cdc_ncm the class; r8152 is first
 usb:v12D1p15C1d0100dcEFdsc02dp01ic02isc0Dip00in00	cdc_ncm	a CDC NCM adapter matched by class alone (example IDs)
+usb:v0525pA4A2d0000dc02dsc00dp00ic02isc06ip00in00	cdc_ether	QEMU's usb-net, read from the VM check (Linux gadget IDs, CDC Ethernet class)
 #
 # The G14 (GA403WR), rebuilt from its 2026-10-16 hardware inventory: every PCI function, platform and ACPI device and
 # I2C client. USB interfaces are not in the inventory. Its firmware has _PCT, so the kernel makes an acpi-cpufreq
