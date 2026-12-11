@@ -98,7 +98,11 @@ on early-init                                    # init.openbook.rc, in this ord
     exec_start vendor.openbook.gfx-kms           # modprobe --all=/vendor/etc/gfx/kms.${vendor.openbook.gfx.kms}.load
     exec_start vendor.openbook.dgpu-pm           # unchanged: leaves a bound dGPU to its driver
 # graphics-amd's early-init: the selector (folded into anybook_gpu_probe in ANAL-246), then
-#     trigger vendor-anybook-gpu-${vendor.anybook.gpu.hal}  -> ro.hardware.*, vendor.hwc.drm.device, minigbm's node
+#     trigger vendor-anybook-gpu-${vendor.anybook.gpu.hal}  -> anybook_gpu_probe --pin: vendor.hwc.drm.device,
+#                                                              minigbm's node, and outside Ultimate a second
+#                                                              decision that follows the connected screen
+#     trigger vendor-anybook-gpu-checked                    -> the basic display, if that is the decision now
+# early-fs: ro.hardware.* from the final vendor.anybook.gpu.hal
 ```
 
 1. **`boot`** reads `gpu_mux_mode` and `dgpu_disable`, reconciles them with the record in `/metadata/openbook/gfx`,
@@ -116,6 +120,11 @@ on early-init                                    # init.openbook.rc, in this ord
    |---|---|
    | Ultimate | nouveau's card with a connected `eDP`/`LVDS`/`DSI` connector; else amdgpu's card with a connected panel (logged `ultimate-but-panel-on-amdgpu`); else nouveau's card (the health check will fail and roll back) |
    | Eco, Hybrid | amdgpu's card with a connected panel; else nouveau's (logged); else any amdgpu card; else virtio-gpu (VMs) |
+
+   Outside Ultimate, `--pin` decides once more after the drivers have loaded, when there is a firmware framebuffer
+   or a second supported GPU to weigh: the panel first as above, then any connected output, then the basic display
+   (`docs/graphics-amd.md`, "Which GPU has the screen"). A laptop with one amdgpu card and no firmware framebuffer
+   left, the G14 in Eco and Hybrid, is pinned straight away.
 
    It publishes:
    - `vendor.anybook.gpu.hal`, `display_card` and `render_node`;
@@ -349,6 +358,11 @@ The screens:
 - **After a rollback.** A notification: "Ultimate graphics didn't start, so the laptop went back to Hybrid.
   Nothing was lost."
 - **Lock.** A "Keep this mode" switch.
+- **On the basic display** (`docs/graphics-amd.md`, "Which GPU has the screen"): a note at the top, on any PC,
+  with or without a MUX. It says that the desktop is drawn in software because OpenBook has no driver for the
+  graphics the monitor is on. When the selector passed over a Radeon with no monitor on it
+  (`vendor.anybook.gpu.note=no-monitor-on-amdgpu`), it adds that the monitor can go on a video output of the
+  motherboard, if it has one, for full graphics after a restart.
 
 Only the owner (an admin user) can switch; other users see the mode. The app restarts the laptop through
 `PowerManager.reboot`, its only privileged permission, as OpenBook Update does.
@@ -492,7 +506,7 @@ for the first real switch.
 | init steps | `openbook-gfx-mode.rc`; `init.openbook.rc` runs the early-init ones | after the modules load: `boot`, then the mode's KMS list (`gfx-kms.none.load` / `gfx-kms.nouveau.load`), then dgpu-pm; the selector runs after both. The frame report, boot completion, the app's and adb's requests start their commands |
 | Stack manifest | `/vendor/etc/openbook/gfx-stacks.conf` (`device/anybook/g14/gfx-stacks.conf`) | `board GA403WR`, `stack nouveau unverified`: Eco and Hybrid only |
 | The selector | `anybook_gpu_probe`, with `gfx_select.{h,cpp}` shared with the switcher | follows the connected panel and the MUX (§3); every earlier fixture decides as before, and seven G14 fixtures cover the MUX states |
-| The pins | `anybook_gpu_probe --pin` after each HAL event | `vendor.hwc.drm.device` (drm_hwcomposer opens only that card) and `vendor.minigbm.render_node` (minigbm tries it first: `aosp/patches/external/minigbm/0002`) |
+| The pins | `anybook_gpu_probe --pin` after each HAL event | `vendor.hwc.drm.device` (drm_hwcomposer opens only that card) and `vendor.minigbm.render_node` (minigbm tries it first: `aosp/patches/external/minigbm/0002`). They follow the second decision when there is one |
 | The frame report | `aosp/patches/external/drm_hwcomposer/0002` | the first frame on an internal display: `vendor.hwc.openbook.first_present=cardN:CONNECTOR` |
 | "Restore Hybrid graphics" | `openbook-bootsync` on the laptop; `config/stick-entries/restore-hybrid.json` and `stick-entries.py` for the stick | §6 ways 3 and 4 ([`installer.md`](installer.md) §2.5) |
 | The update interlock | `openbook-bootsync activate`; `g14-ota.sh` | no slot switch while the panel is on the dGPU or a switch is under way (§5.4) |

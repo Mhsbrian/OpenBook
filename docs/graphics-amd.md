@@ -4,9 +4,9 @@
 builds on the NDK build of Mesa (`docs/mesa.md`, ANAL-173) and the `anybook_cf_x86_64_pc` desktop product
 (`docs/aosp-desktop.md`, ANAL-169). The bare-metal G14 product (ANAL-199) inherits it.
 
-This page covers the stack itself (ANAL-174), the basic display for PCs it has no driver for (ANAL-546), the dEQP
-and CTS check on the G14 (ANAL-177), background blur and the renderer properties (ANAL-203), the refresh rate on the
-G14's panel (ANAL-212) and YV12 buffers (ANAL-210).
+This page covers the stack itself (ANAL-174), the basic display for PCs it has no driver for (ANAL-546) and for a
+monitor on a GPU it has no driver for (ANAL-551), the dEQP and CTS check on the G14 (ANAL-177), background blur and
+the renderer properties (ANAL-203), the refresh rate on the G14's panel (ANAL-212) and YV12 buffers (ANAL-210).
 
 ## What it is
 
@@ -17,8 +17,9 @@ G14's panel (ANAL-212) and YV12 buffers (ANAL-210).
 - **drm_hwcomposer** and **ANGLE**.
 - The four `ro.hardware.*` properties, SELinux policy and an init `.rc`.
 - **HAL selection happens at boot, not per product.** `anybook_gpu_probe` reads the DRM drivers and PCI IDs at
-  early-init. On an AMD GPU it switches to radv/angle/minigbm/drm. minigbm picks its backend from the DRM driver name,
-  `amdgpu` or `virtio_gpu`, inside one allocator.
+  early-init, and looks again once the drivers have loaded: the GPU with a screen on it wins. On an AMD GPU it
+  switches to radv/angle/minigbm/drm. minigbm picks its backend from the DRM driver name, `amdgpu` or `virtio_gpu`,
+  inside one allocator.
 - **Vulkan 1.4.** RADV is built without android-strict, so it reports Vulkan 1.4 on Android (decided in ANAL-177; see
   "Vulkan 1.1 or 1.4" below).
 
@@ -68,16 +69,24 @@ vendor/anybook/mesa/         (AOSP tree only, never committed) Mesa prebuilts, s
 ```mermaid title="Graphics HAL selection at boot"
 flowchart TD
   A[early-init: exec anybook_gpu_probe] --> B{bound DRM card or PCI display controller}
-  B -->|amdgpu driver, or AMD 0x1002 not yet bound| C[vendor.anybook.gpu.hal=amdgpu]
-  B -->|virtio_gpu, or 1af4:1050| D[vendor.anybook.gpu.hal=virtio]
-  B -->|neither, and the firmware's framebuffer is free| L[vendor.anybook.gpu.hal=efifb]
-  B -->|nothing usable| E[vendor.anybook.gpu.hal=none]
+  B -->|amdgpu driver, or AMD 0x1002 not yet bound| C[hal=amdgpu]
+  B -->|virtio_gpu, or 1af4:1050| D[hal=virtio]
+  B -->|neither, and the firmware's framebuffer is free| L[hal=efifb]
+  B -->|nothing usable| E[hal=none]
+  C --> P["init: the driver is loaded, then anybook_gpu_probe --pin"]
+  D --> P
+  P -->|one supported GPU, no firmware framebuffer left| Q[pins that GPU]
+  P -->|otherwise: asks each supported GPU's outputs through KMS| R{second decision}
+  R -->|a connected output, or nothing known for sure| Q
+  R -->|no GPU has one, and the firmware's framebuffer is free| L
+  R -->|no GPU has one, and no framebuffer to use| Q
+  R -->|the driver bound nothing, and no framebuffer to use| E
   L --> M["init: load efidrm, then anybook_gpu_probe --pin<br/>checks the card it made"]
-  M -->|usable| N["init: ro.hardware.vulkan=pastel, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm<br/>minigbm on the system dma-buf heap"]
-  M -->|not usable| E
-  E --> K["init: anybook_gpu_probe --none<br/>one line in the kernel log and logcat, no HAL"]
-  C --> F["init: ro.hardware.vulkan=radv, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm, ro.opengles.version=196610<br/>(androidboot.hardware.* still wins)"]
-  D --> G[nothing: the VM product configures its GPU<br/>Cuttlefish: bootconfig + init_graphics.vendor.rc]
+  M -->|usable| N["early-fs: ro.hardware.vulkan=pastel, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm<br/>minigbm on the system dma-buf heap"]
+  M -->|not usable: decides again without the framebuffer| R
+  E --> K["early-fs: anybook_gpu_probe --none<br/>one line in the kernel log and logcat, no HAL"]
+  Q -->|amdgpu| F["early-fs: ro.hardware.vulkan=radv, egl=angle,<br/>gralloc=minigbm, hwcomposer=drm, ro.opengles.version=196610<br/>(androidboot.hardware.* still wins)"]
+  Q -->|virtio| G["early-fs: the PC product's virtio values<br/>Cuttlefish: bootconfig + init_graphics.vendor.rc"]
   F --> H[minigbm allocator/mapper: backend from DRM driver name]
   G --> H
   H -->|amdgpu| I[amdgpu.c + dri_gbm.c: GBM tiled, GEM linear]
@@ -86,38 +95,99 @@ flowchart TD
 
 - **The probe** (`gpu_probe/`) lists `/sys/class/drm/card*`, following each card's `device` link up to its PCI
   function, and `/sys/bus/pci/devices/*` with class `0x03xxxx`.
-  - A bound DRM card wins over a PCI device whose driver has not bound yet, and AMD wins over virtio-gpu. An AMD GPU
-    claimed by `radeon` or `vfio-pci` does not count. On a laptop with an ASUS MUX it follows the panel
-    (`docs/nvidia-graphics-modes.md` §3).
-  - It publishes `vendor.anybook.gpu.{pci_id,driver,source,others,hal}`, with `hal` last.
+  - **The first decision,** at early-init, picks the driver to wait for. A bound DRM card wins over a PCI device
+    whose driver has not bound yet, and AMD wins over virtio-gpu. An AMD GPU claimed by `radeon` or `vfio-pci` does
+    not count. On a laptop with an ASUS MUX it follows the panel (`docs/nvidia-graphics-modes.md` §3).
+  - **The second decision** follows the screen ("Which GPU has the screen" below). `--pin` makes it once the driver
+    has loaded, and it is the one the HALs follow.
+  - It publishes `vendor.anybook.gpu.{note,pci_id,driver,source,others,hal}`, with `hal` last. A second decision
+    writes them all again.
   - **Where the decision is logged.** The early-init run reaches no log: it runs as user `system`, which may not
     open `/dev/kmsg` (mode 0600, root), and logd is not up yet. Later runs say it:
-    - `--pin`, after the `amdgpu`, `virtio` and `efifb` events, logs `early init chose hal=… mode=… source=…
-      note=…` and the pins to logcat;
-    - `--none`, after the `none` event, logs one line to the kernel log and to logcat ("Unknown GPUs" below).
+    - `--pin` logs `decided so far: hal=… mode=… source=… note=…`, each GPU it asked with what the outputs
+      answered (`kms=…`), `checked: hal=… note=…` when it decided again, and the pins, all to logcat;
+    - `--none`, at `early-fs` with `hal=none`, logs one line to the kernel log and to logcat ("Unknown GPUs" below).
   - It takes about 6 ms. In Cuttlefish it decides `hal=virtio pci_id=1af4:1050 driver=virtio-pci source=drm`:
     Cuttlefish's 6.12 kernel parents `card0` on the PCI function, so the driver reads `virtio-pci`, and the
     `1af4:1050` IDs still identify it.
-- **Timing.** Property triggers run from `queue_property_triggers` onward, which is right after `late-init`'s own
-  commands and before `early-fs`. The `ro.hardware.*` values are therefore in place before any HAL or SurfaceFlinger
-  starts.
-  - Cuttlefish sets the same properties at early-init from bootconfig, so in the VM the `hal=amdgpu` actions never
-    fire. Forced to fire, init refuses them with "Read-only property was already set".
+- **Timing.** early-init queues two events: `vendor-anybook-gpu-<hal>` for the first decision, then
+  `vendor-anybook-gpu-checked`. init takes both after `late-init`'s own commands and before `early-fs`, and picks
+  the second one's action by the property's value at that moment, so a decision changed to `efifb` loads `efidrm`
+  there. The `ro.hardware.*` values are set at `early-fs` from the final `hal`: they can be set once, and no HAL or
+  SurfaceFlinger starts before.
+  - Cuttlefish sets the same properties at early-init from bootconfig, and its probe says `hal=virtio`, so in that
+    VM the `hal=amdgpu` action never fires. Forced to fire, init refuses it with "Read-only property was already
+    set".
 - **Fallback GL.** ANGLE on RADV is the default, as on Google's desktop builds. radeonsi stays installed:
   `setprop persist.graphics.egl mesa` (read first by libEGL) or `androidboot.hardware.egl=mesa` switches to it.
 - **Unknown GPUs** (for example NVIDIA-only or Intel) get the basic display when the firmware's framebuffer can be
   used ("The basic display" below). Otherwise they get `hal=none` and no HAL, so such a machine gets no picture
   (`docs/HARDWARE.md`, "PCs without a Radeon GPU"). Products may add their own handling
   (`docs/nvidia-graphics-modes.md` for NVIDIA); none drives a display through such a GPU yet.
-  - **It says why.** The `none` event starts `anybook_gpu_probe --none`, which writes one line at error level to the
-    kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
-    and the decision's `others`, `dgpu` and `note`.
+  - **It says why.** At `early-fs` with `hal=none`, and when the early probe published nothing at all, init starts
+    `anybook_gpu_probe --none`, which writes one line at error level to the kernel log and to logcat: that nothing
+    will be drawn, each PCI display controller with the driver bound to it, and the decision's `others`, `dgpu` and
+    `note`.
   - The service runs as root, because only root may open `/dev/kmsg`, and with every capability dropped. It needs
     no new SELinux rule: the probe's domain could already write `kmsg_device`.
   - init starts it again each time `vendor.graphics.allocator` goes to `restarting` while `hal=none`, about every
     5 s. The restart loop's own messages would otherwise push a single line off the screen of the stick's "show boot
     messages" entry within seconds, and in time out of the kernel log. Each run is a new process with its own
     `/dev/kmsg` descriptor, so the kernel's per-descriptor rate limit never drops the line.
+
+## Which GPU has the screen (ANAL-551)
+
+A desktop PC often has its monitor on a card OpenBook has no driver for, while the Radeon in its processor has
+nothing connected. The first decision cannot tell: before a driver has looked, every output reads `unknown`. So
+`anybook_gpu_probe --pin` decides once more after the driver has loaded (`Stage::kChecked` in
+`gfx-mode/gfx_select.cpp`), outside Ultimate. What a person gets is in `docs/HARDWARE.md`, "A monitor on a GPU
+OpenBook has no driver for". Shown in a VM only: no PC with two GPUs has run it.
+
+- **When it looks.** Only when there is something to weigh: a firmware framebuffer is still there, more than one
+  amdgpu or virtio-gpu card is, or the driver that was waited for bound nothing. One supported GPU with no
+  framebuffer beside it, the G14 among them, is pinned as before, and none of its outputs is asked.
+- **How it asks.** It opens each amdgpu and virtio-gpu card and reads every display output through KMS
+  (`ReadOutputs()` in `gpu_probe/kms.cpp`). It is the card's first opener, so the read makes the driver detect.
+  sysfs only has what the driver stored, `unknown` until then. Writeback connectors are no screen and are not
+  counted: the list is read without asking for them, and what sysfs says about one is not used.
+- **The rule,** in order:
+  1. amdgpu's card with a connected panel (`eDP`, `LVDS`, `DSI`), then nouveau's in Optimus: a laptop as before;
+  2. a card with any connected output, amdgpu before virtio-gpu;
+  3. the firmware's framebuffer, when every such card is known to have nothing connected and the framebuffer can
+     be used ("The basic display" below). `note` says why the supported GPU was passed over;
+  4. the supported GPU, as before.
+- **Not knowing is not "nothing connected".** If a read fails or an output answers `unknown`, the supported GPU
+  stays chosen and `note` says so. The cases:
+
+  | The card's answer | Counts as | `note` |
+  |---|---|---|
+  | an output is connected | the screen is here | (empty) |
+  | outputs, all disconnected | nothing connected | `no-monitor-on-amdgpu`, `no-monitor-on-virtio` |
+  | the driver offers no display on this card (`EOPNOTSUPP`), or no outputs | nothing connected | `no-outputs-on-amdgpu`, `no-outputs-on-virtio` |
+  | an output answers `unknown` | not known | `output-state-unknown` |
+  | the card could not be opened or read | not known | `outputs-not-read` |
+- **A GPU its driver passed over.** When `amdgpu` has finished loading and an AMD display controller has no
+  driver, there is no card to wait for (`PassedOver()`): the wait ends at once and `note` is `amdgpu-did-not-bind`
+  (`virtio-gpu-did-not-bind` for a VM's). The firmware's framebuffer is then used if it can be; else `hal=none`.
+  That is a Radeon too old for amdgpu. **HYPOTHESIS,** from the driver's source and not run: also one the image
+  has no firmware for (`docs/kernel.md`, "Firmware subset"), which amdgpu gives up on before it touches the
+  firmware's framebuffer.
+- **When the framebuffer cannot be used,** the supported GPU keeps the desktop, without a screen, and `note` names
+  what stood in the way: `boot-messages-on-firmware-screen` or `firmware-screen-held-by-a-driver`. So does a
+  framebuffer that fails its check: `firmware-fb-…`.
+- **The pins follow the final decision.** A second decision publishes every property again, empty ones included,
+  and pins the card and render node of the GPU it chose. On the basic display the supported GPU's driver stays
+  bound next to `efidrm`: the framebuffer is on another GPU, so that driver never took it over.
+- **Limits.**
+  - The decision is made once, at boot. A monitor moved to another output afterwards is followed only when that
+    output is on the GPU already chosen; otherwise restart.
+  - With a monitor on both GPUs, the Radeon's has the desktop and the other card's stays on the firmware's picture.
+  - Two Radeons: the display goes to the one with the screen, and minigbm renders on it. ANGLE and RADV take the
+    GPU Vulkan lists first, which need not be the same one.
+  - Rendering on the Radeon and showing on the other GPU is not done: on the basic display everything is drawn in
+    software.
+  - A firmware framebuffer the kernel ties to no display controller is used only when no driver holds any display
+    controller, as before.
 
 ## The basic display (ANAL-546)
 
@@ -131,21 +201,24 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
   itself (`docs/kernel.md`, "efidrm").
 - **The decision** is the selector's last choice (`gfx-mode/gfx_select.cpp`), outside Ultimate. All of this holds:
   - `efi-framebuffer.0` exists. A driver that binds the display's GPU removes it, so it is gone once amdgpu or
-    virtio-gpu has bound.
-  - No AMD or virtio display controller is waiting for its driver: that driver takes the framebuffer over.
+    virtio-gpu has bound the GPU the picture is on.
+  - At early-init: no AMD or virtio display controller is there, bound or waiting for its driver. Such a driver
+    takes the framebuffer over if the picture is on its GPU. After the drivers have loaded: no such GPU has a
+    connected output ("Which GPU has the screen" above).
   - `earlycon=efifb` is not on the kernel's command line: the early console of "show boot messages" writes to the
     same memory (`note=boot-messages-on-firmware-screen`).
   - No other driver holds the display controller the framebuffer is on, or any display controller when the kernel
     names none (`note=firmware-screen-held-by-a-driver`).
-- **The check.** The early decision only saw the firmware's device. On the `efifb` event init loads `efidrm`, and
-  `anybook_gpu_probe --pin` looks at the result before any graphics service starts:
+- **The check.** The decision only saw the firmware's device. On the `checked` event with `hal=efifb` init loads
+  `efidrm`, and `anybook_gpu_probe --pin` looks at the result before any graphics service starts:
   - a DRM card whose device is bound to `efi-framebuffer`, within 5 s;
   - read with plain DRM ioctls: one CRTC and one connector, connected, with a mode, and ABGR8888 on the plane.
 
   If it holds, `--pin` sets `vendor.hwc.drm.device` to the card, `vendor.minigbm.dma_heap=system`,
-  `vendor.anybook.gpu.driver=efidrm` and `vendor.anybook.gpu.density`. If not, it puts `vendor.anybook.gpu.hal` back
-  to `none` with the reason in `note` (`firmware-fb-driver-not-bound`, `firmware-fb-not-connected`,
-  `firmware-fb-no-mode`, `firmware-fb-no-abgr8888`, …), and the boot goes on as for any `hal=none`.
+  `vendor.anybook.gpu.driver=efidrm` and `vendor.anybook.gpu.density`. If not, it decides again without the
+  framebuffer, with the reason in `note` (`firmware-fb-driver-not-bound`, `firmware-fb-not-connected`,
+  `firmware-fb-no-mode`, `firmware-fb-no-abgr8888`, …): a supported GPU that was passed over for the framebuffer
+  gets the desktop back with its pins, and with none the result is `hal=none`, as for any PC with no picture.
 - **The HALs** are set at `early-fs`, which init takes after that check: `ro.hardware.vulkan=pastel` (SwiftShader),
   `egl=angle`, `gralloc=minigbm`, `hwcomposer=drm`, `ro.opengles.version=196609` (GLES 3.1). They are fixed: nothing
   else can draw here, so `androidboot.hardware.*` from the loader is not followed.
@@ -166,9 +239,11 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
 - **No GPU driver next to it.** `openbook-pc-setup` loads neither NVIDIA's driver at boot nor the lab's
   `nvidia-load` and `nouveau-load` while `hal=efifb`: a driver that binds the GPU behind the picture could take it
   away.
-- **SELinux.** The probe may read `/proc/cmdline` and open the card (`graphics_device`) for that check.
-  `vendor.minigbm.dma_heap` is a pin property, like `vendor.minigbm.render_node`. `vendor_init` may set
-  `qemu.sf.lcd_density`, and `openbook_pc_setup` may read the probe's properties.
+- **SELinux.** The probe may read `/proc/cmdline` and open a card (`graphics_device`), for that check and to ask a
+  supported GPU's outputs. `vendor.minigbm.dma_heap` is a pin property, like `vendor.minigbm.render_node`.
+  `vendor_init` may set `qemu.sf.lcd_density`, and `openbook_pc_setup` may read the probe's properties. System apps
+  may read them too (`gfx-mode/sepolicy/vendor/readers.te`): the Graphics app says when the desktop is on the
+  basic display.
 
 ## Components and why
 
@@ -240,7 +315,8 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
 ### Composer and GLES
 
 - **drm_hwcomposer** (`android.hardware.composer.hwc3-service.drm`) drives amdgpu's DC on the KMS node. The kernel
-  has no simpledrm, and `efidrm` loads only for the basic display, so amdgpu's card is the only one.
+  has no simpledrm, and `efidrm` loads only for the basic display. The composer opens only the card the probe
+  pinned (`vendor.hwc.drm.device`).
   - VM products keep their own composer APEXes: Cuttlefish already ships drm_hwcomposer next to ranchu and picks one
     through bootconfig.
   - VINTF rejects two `IComposer/default` declarations ("Conflicting FqInstance"), so a non-APEX copy cannot sit
