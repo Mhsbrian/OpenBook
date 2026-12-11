@@ -3,8 +3,7 @@
 
 usage: kernel-g14-firmware.py --subset TSV --src DIR --fw LINUX_FIRMWARE_GIT --out DIR
 
-  --subset  the subset list from scripts/kernel-firmware-subset.py (kernel/firmware/anybook-amd-subset.tsv,
-            137 files since ANAL-175 added the GA403WR speaker tuning):
+  --subset  the subset list from scripts/kernel-firmware-subset.py (kernel/firmware/anybook-amd-subset.tsv):
             file, WHENCE link target, size, sha256, requesting module, WHENCE driver and licence
   --src     that script's staging dir (~/anybook/kernel/firmware/anybook-amd): the files, LICENSES/ and WHENCE
   --fw      the linux-firmware clone the subset came from; used for the commit and to check every file's git blob
@@ -133,12 +132,14 @@ def main():
     used = [m for m in manifest if m["ga403wr"] == "yes"]
     md = [f"# Firmware manifest: AnyBook G14 (ANAL-198)", "",
           f"- Source: linux-firmware `{commit}` ({URL.format(path='WHENCE', commit=commit)})",
-          f"- Subset: `{os.path.basename(a.subset)}` (ANAL-171, 10431024 tuning added by ANAL-175), {len(manifest)} files, "
+          f"- Subset: `{os.path.basename(a.subset)}` (ANAL-171; 10431024 tuning added by ANAL-175, Radeon firmware "
+          f"for the older APU families by ANAL-564), {len(manifest)} files, "
           f"{sum(m['size'] for m in manifest) / 1e6:.1f} MB, staged as `/vendor/firmware/<linux-firmware path>`",
           f"- Every file's sha256 matches the subset list and its git blob matches linux-firmware at that commit: "
           f"{'yes' if not problems else 'NO, see problems'}",
           f"- Used by the GA403WR: {len(used)} files, {sum(m['size'] for m in used) / 1e6:.1f} MB. "
-          "The rest serves other Zen 4/Zen 5 laptops (Phoenix, Hawk Point, Strix Halo, Krackan; MT7921/MT7922; rtw89).",
+          "The rest serves other AMD laptops: every other APU family from Raven (Ryzen 2000) to Strix Halo and Krackan, "
+          "MT7921/MT7922 and rtw89 Wi-Fi.",
           "", "| Licence file (all redistributable per WHENCE) | Files | MB |", "|---|---|---|"]
     md += [f"| `{l}` | {n} | {s / 1e6:.1f} |" for l, (n, s) in sorted(by_lic.items())]
     md += ["", "## Missing", "", "| File | Requested by | GA403WR | Note |", "|---|---|---|---|"]
