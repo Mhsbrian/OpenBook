@@ -44,8 +44,9 @@ folder.
 - **Title:** [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) form,
   `type(scope): summary`. Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `build`, `ci`, `test`, `chore`.
   Example: `feat(graphics): per-app NVIDIA GPU choice`.
-- **Description:** what changes, why, how it was tested (commands and results), and any risk. Link the issue.
-  Use the template.
+- **Description:** what changes and why, the image or release impact, the limits that matter (for example
+  "checked in VMs only"), the port to or from the sibling repository, and any risk. Link the issue, which holds
+  the checks and their results; the description doesn't repeat them. Use the template.
 - **Keep it reviewable.** Split large changes. An imported third-party tree goes in its own commit and says so.
 - **Docs change with the code they describe.** `docs/STATUS.md` changes at release time, not in every pull request.
 - **Merging:** CI green and one independent approving review, then squash-merge. Nothing is pushed to `main`
@@ -58,7 +59,8 @@ Each test runs once, at the level where it decides something. Don't rerun a test
 
 1. **CI, every pull request:** repository hygiene, script syntax, unit tests. Fast, no hardware.
 2. **The author, before review:** the checks for what the change touches, such as a component build, its unit
-   tests, or the VM test for that area. Put the commands and results in the pull request.
+   tests, or the VM test for that area. Put the commands and results on the issue. The pull request says only
+   what they didn't cover.
 3. **The release, once per release:** on the release build itself, the VM boot, install, update and rollback
    suite, then a smoke test on the reference laptop. Results go on the release issue.
 
