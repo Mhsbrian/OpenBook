@@ -104,7 +104,7 @@ has been run.** For every other row, "in the image" means that the files the dri
   names are what the built `amdgpu.ko` declares, and each file's hash and licence come from linux-firmware
   (`docs/kernel.md`, "Firmware subset").
 - **0.1.0-preview.4 and older** carry the firmware of the first four rows only. On the other chips amdgpu cannot
-  start without its files, so the laptop gets no desktop. Read from the driver's source, not run.
+  start without its files, so the laptop gets no accelerated desktop. Read from the driver's source, not run.
 - **Desktop chips of the same families** load the same files: Raphael and Granite Ridge (Ryzen 7000 and 9000 on AM5)
   with Dragon Range, the Ryzen G processors with their laptop families.
 - **Chips newer than the kernel's table** have not been looked at. Fire Range (Ryzen 9000HX) is one.
@@ -117,8 +117,8 @@ has been run.** For every other row, "in the image" means that the files the dri
   Realtek rtw89 cards only. The screen density is the G14's, and sound and vendor keys were set up for the G14 and
   are untested elsewhere.
 - **Discrete Radeon cards** have no firmware in the image, so amdgpu cannot start them. A laptop whose screen is
-  wired to one gets no desktop. **HYPOTHESIS:** beside a Radeon APU that drives the screen, such a card only stays
-  unused.
+  wired to one gets no accelerated desktop. **HYPOTHESIS:** beside a Radeon APU that drives the screen, such a card
+  only stays unused.
 - **Not covered:** the Steam Deck (Van Gogh) and the pre-Ryzen A-series APUs (Carrizo, Stoney).
 
 ## PCs without a Radeon GPU
