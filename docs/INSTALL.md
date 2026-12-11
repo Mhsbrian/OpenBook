@@ -194,10 +194,10 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
      in the image, not yet on an NVIDIA-only PC.
    - **A desktop with a Radeon in the processor and the monitor on a graphics card** (NVIDIA, Intel Arc) gets the
      same basic display, on the card's monitor: OpenBook follows the screen, and has no driver for that card. For
-     full graphics, connect the monitor to a video output on the motherboard, if it has one, and restart. The
-     hardware check says so under Graphics, and so does Settings › Display › OpenBook Graphics. Older images
-     start the desktop on the Radeon instead, where no monitor is, so the screen stays on the firmware's picture
-     (`docs/HARDWARE.md`, "A monitor on a GPU OpenBook has no driver for"). Shown in a VM, not yet on such a PC.
+     full graphics, connect the monitor to a video output on the motherboard, if it has one, and restart.
+     Settings › Display › OpenBook Graphics says so. Older images start the desktop on the Radeon instead, where
+     no monitor is, so the screen stays on the firmware's picture (`docs/HARDWARE.md`, "A monitor on a GPU
+     OpenBook has no driver for"). Shown in a VM, not yet on such a PC.
 
 ## 9. Release checklist (the owner approves before anything is published)
 

@@ -63,7 +63,7 @@ and `docs/COMPAT-MATRIX.md` the ARM app matrix.
   Radeon GPU", has the limits (ANAL-546).
 - A desktop with a Radeon in the processor and the monitor on a graphics card OpenBook has no driver for (NVIDIA,
   Intel Arc) gets that basic display too, on the card's monitor. For full graphics the monitor has to be on the
-  motherboard's video output; the hardware check and OpenBook Graphics say so. The GPU is chosen once, at boot.
+  motherboard's video output; Settings › Display › OpenBook Graphics says so. The GPU is chosen once, at boot.
   Shown in a VM, not on such a PC. `docs/HARDWARE.md`, "A monitor on a GPU OpenBook has no driver for" (ANAL-551).
 - No release includes OpenBook's Linux environment image yet, so Quire's agents need it installed from a build host.
 - After an update from preview.3, Themes says your desk isn't one of your themes until a theme is applied (seen in a VM).

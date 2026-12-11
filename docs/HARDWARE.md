@@ -156,9 +156,9 @@ adapters, not yet on such a PC.
 - **What you get.** The basic display of the section above, on the card's monitor, with the same limits. The
   Radeon's driver is loaded, but nothing is drawn with it.
 - **The better option:** connect the monitor to a video output on the motherboard, if it has one, and restart. The
-  Radeon then drives it, with full graphics. Setup's hardware check and Settings › Display › OpenBook Graphics say
-  so. They offer it only when the Radeon's driver is running and has an output to connect to; some boards have
-  none, and some processors no Radeon.
+  Radeon then drives it, with full graphics. Settings › Display › OpenBook Graphics says so, and only when the
+  Radeon's driver is running and has an output to connect to; some boards have none, and some processors no
+  Radeon.
 - **The rule** (`docs/graphics-amd.md`, "Which GPU has the screen"). After the drivers have loaded, OpenBook asks
   each GPU it can drive what is connected:
   1. a GPU with a connected screen gets the desktop, a laptop's panel first;
