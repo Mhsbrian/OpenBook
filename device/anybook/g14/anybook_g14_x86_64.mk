@@ -25,10 +25,17 @@ ifneq ($(wildcard $(OPENBOOK_G14_KERNEL_DIR)/firmware-nvidia-open/firmware-nvidi
 ANYBOOK_G14_NVIDIA_FIRMWARE_DIR := $(OPENBOOK_G14_KERNEL_DIR)/firmware-nvidia-open/vendor/firmware
 include $(OPENBOOK_G14_KERNEL_DIR)/firmware-nvidia-open/firmware-nvidia-open.mk
 endif
-# AOSP 17 imports the MediaTek MT7921/MT7922/MT7925 Wi-Fi and Bluetooth files itself (external/linux-firmware, at
-# linux-firmware 0d347a3f, 2026-04-23), and Soong owns their /vendor/firmware paths. Those 9 come from AOSP's
-# modules; ANAL-198's copies (38c1a709, 2026-10) of the same names differ and are dropped. ANAL-179 keeps AOSP's
-# (firmware build 20260414, the one the G14 loaded in live-001): docs/g14-audio-net.md.
+# AOSP 17 imports some linux-firmware files itself (external/linux-firmware, at linux-firmware 0d347a3f, 2026-04-23),
+# and Soong owns their /vendor/firmware paths whether or not a product installs them: a PRODUCT_COPY_FILES entry for
+# the same path stops the build. For those paths the product takes AOSP's modules and drops the subset's copy
+# (38c1a709, 2026-10):
+# - 9 MediaTek MT7921/MT7922/MT7925 Wi-Fi and Bluetooth files; the subset's copies differ. ANAL-179 keeps AOSP's
+#   (firmware build 20260414, the one the G14 loaded in live-001): docs/g14-audio-net.md.
+# - 38 files of the cards loaded by hardware ID (ANAL-557): Intel Bluetooth (AX200/AX201, AX210/AX211, BE200),
+#   iwlwifi for AX201 on QuZ, AX211 and BE200, RTL8822CU Bluetooth, r8152 and rtw88's 8822C. 16 of AOSP's copies
+#   are older builds of the same file names, 22 are the same bytes. AOSP installs the iwlwifi files under
+#   intel/iwlwifi/ with a link at the name the driver asks for, and rtl8822cu_config.bin as a link to
+#   rtl8761bu_config.bin.
 OPENBOOK_AOSP_FIRMWARE := \
     mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin \
     mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin \
@@ -38,7 +45,19 @@ OPENBOOK_AOSP_FIRMWARE := \
     mediatek/WIFI_RAM_CODE_MT7961_1.bin \
     mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin \
     mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin \
-    mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin
+    mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin \
+    $(foreach n,0040-0041 0291-0291 19-0-0 19-0-1 19-0-4 19-16-4 19-240-1 19-240-4 19-32-0 19-32-1 19-32-4, \
+        intel/ibt-$(n).sfi intel/ibt-$(n).ddc) \
+    iwlwifi-QuZ-a0-hr-b0-77.ucode \
+    iwlwifi-so-a0-gf-a0-89.ucode \
+    iwlwifi-so-a0-gf-a0.pnvm \
+    iwlwifi-gl-c0-fm-c0-101.ucode \
+    iwlwifi-gl-c0-fm-c0.pnvm \
+    rtl_bt/rtl8822cu_fw.bin \
+    rtl_bt/rtl8822cu_config.bin \
+    $(foreach n,8153a-2 8153a-3 8153a-4 8153b-2 8153c-1 8156a-2 8156b-2,rtl_nic/rtl$(n).fw) \
+    rtw88/rtw8822c_fw.bin \
+    rtw88/rtw8822c_wow_fw.bin
 PRODUCT_COPY_FILES := $(filter-out $(addprefix %:$(TARGET_COPY_OUT_VENDOR)/firmware/,$(OPENBOOK_AOSP_FIRMWARE)),$(PRODUCT_COPY_FILES))
 PRODUCT_PACKAGES += \
     linux_firmware_mt7921 \
@@ -46,7 +65,18 @@ PRODUCT_PACKAGES += \
     linux_firmware_mt7922 \
     linux_firmware_mt7922-bt \
     linux_firmware_mt7925 \
-    linux_firmware_mt7925-bt
+    linux_firmware_mt7925-bt \
+    linux_firmware_btusb-ibt_ax201 \
+    linux_firmware_btusb-ibt_ax211 \
+    linux_firmware_btusb-ibt_be200 \
+    linux_firmware_iwlwifi-QuZ-a0-hr-b0-77 \
+    linux_firmware_iwlwifi-so-a0-gf-a0-89 \
+    linux_firmware_iwlwifi-so-a0-gf-a0-pnvm \
+    linux_firmware_iwlwifi-gl-c0-fm-c0-101 \
+    linux_firmware_iwlwifi-gl-c0-fm-c0-pnvm \
+    linux_firmware_btusb-r8822cu \
+    linux_firmware_r8152 \
+    linux_firmware_rtw88-rtw8822c
 PRODUCT_COPY_FILES += $(OPENBOOK_G14_KERNEL_DIR)/bzImage:kernel
 
 # Built-in keyboard (ASUS N-KEY, USB 0b05:19b6) and touchpad (ELAN 04f3:3315, I2C HID). Marking them internal is

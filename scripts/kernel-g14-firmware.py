@@ -60,12 +60,17 @@ def git(fw, *args):
     return subprocess.run(["git", "-C", fw, *args], check=True, capture_output=True, text=True).stdout
 
 
+def cited(licence):
+    """The licence files a WHENCE licence line names: "See A for details", "See A and NOTICE.b for details"."""
+    m = re.search(r"See (\S+(?: and \S+)*) for details", licence)
+    return m.group(1).split(" and ") if m else []
+
+
 def check(subset, staged):
     """What differs between the staging at `staged` and the list: files, their sha256 and the licence files."""
     rows = [l.split("\t") for l in open(subset).read().splitlines()[2:] if l.strip()]
     want = {r[0]: r[3] for r in rows if r[1] != "MISSING"}
-    cited = {m.group(1) for r in rows if r[1] != "MISSING" for m in [re.search(r"See (\S+) for details", r[6])] if m}
-    want_lic = {f"LICENSES/{l}" for l in cited}
+    want_lic = {f"LICENSES/{l}" for r in rows if r[1] != "MISSING" for l in cited(r[6])}
     vf = os.path.join(staged, "vendor/firmware")
     have = {os.path.relpath(os.path.join(d, n), vf) for d, _, names in os.walk(vf) for n in names}
     diff = [f"{n}: in the list, not staged" for n in sorted((want.keys() | want_lic) - have)]
@@ -124,18 +129,17 @@ def main():
             problems.append(f"{name}: sha256 {got} differs from the subset list")
         if blobs.get(source) != blob:
             problems.append(f"{name}: git blob {blob} differs from {source} at {commit[:12]} ({blobs.get(source)})")
-        m = re.search(r"See (\S+) for details", licence)
         manifest.append({
             "path": f"vendor/firmware/{name}", "size": int(size), "sha256": got,
             "source": f"linux-firmware {commit[:12]}:{source}" + (f" (WHENCE link {name})" if link else ""),
             "source_url": URL.format(path=source, commit=commit), "git_blob": blob,
-            "driver": driver, "licence": licence, "licence_file": m.group(1) if m else "",
+            "driver": driver, "licence": licence, "licence_file": " ".join(cited(licence)),
             "requested_by": module, "ga403wr": "yes" if GA403WR.match(name) else "no",
         })
 
     lic_dir = os.path.join(vf, "LICENSES")
     os.makedirs(lic_dir)
-    licences = sorted({m["licence_file"] for m in manifest if m["licence_file"]})
+    licences = sorted({l for m in manifest for l in m["licence_file"].split()})
     for lf in licences:
         if not os.path.exists(os.path.join(a.src, "LICENSES", lf)):
             problems.append(f"licence file {lf} is cited by WHENCE but missing from {a.src}/LICENSES")
@@ -167,13 +171,14 @@ def main():
     md = [f"# Firmware manifest: AnyBook G14 (ANAL-198)", "",
           f"- Source: linux-firmware `{commit}` ({URL.format(path='WHENCE', commit=commit)})",
           f"- Subset: `{os.path.basename(a.subset)}` (ANAL-171; 10431024 tuning added by ANAL-175, Radeon firmware "
-          f"for the older APU families by ANAL-564), {len(manifest)} files, "
+          f"for the older APU families by ANAL-564, other laptops' network cards by ANAL-557), {len(manifest)} files, "
           f"{sum(m['size'] for m in manifest) / 1e6:.1f} MB, staged as `/vendor/firmware/<linux-firmware path>`",
           f"- Every file's sha256 matches the subset list and its git blob matches linux-firmware at that commit: "
           f"{'yes' if not problems else 'NO, see problems'}",
           f"- Used by the GA403WR: {len(used)} files, {sum(m['size'] for m in used) / 1e6:.1f} MB. "
           "The rest serves other AMD laptops: the other Ryzen APU families from Raven (Ryzen 2000) to Strix Halo and "
-          "Krackan Point, MT7921/MT7922 and rtw89 Wi-Fi.",
+          "Krackan Point, MT7921/MT7922 and rtw89 Wi-Fi, and the Intel, Qualcomm and Realtek network cards whose "
+          "drivers load by hardware ID.",
           "", "| Licence file (all redistributable per WHENCE) | Files | MB |", "|---|---|---|"]
     md += [f"| `{l}` | {n} | {s / 1e6:.1f} |" for l, (n, s) in sorted(by_lic.items())]
     md += ["", "## Missing", "", "| File | Requested by | GA403WR | Note |", "|---|---|---|---|"]
