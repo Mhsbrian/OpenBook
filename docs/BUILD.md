@@ -695,7 +695,9 @@ adds AVX-512, GFNI, VAES and VPCLMULQDQ to that list, and `--target zen3` (Ryzen
 - A hit is not a failure. Libraries such as BoringSSL and dav1d, and the kernel's crypto, carry such code and run
   it only after asking the CPU. The report keeps each file's first hits with their function, so read the check
   around them before counting a hit either way.
-- A file objdump could not read makes the result incomplete, not clean: it is listed and the exit status is 1.
+- AVX-512 is read from each instruction's bytes (the EVEX encoding), not from a list of names.
+- Whatever could not be read makes the result incomplete, not clean: a missing directory, a directory or file
+  without permission, a file objdump fails on. Each is listed and the exit status is 1.
 - Only ELF files under the roots are read. Unpack APKs and APEXes first, and give the kernel as `vmlinux`.
 - It reads files and runs nothing, so it does not show that an image starts on such a processor.
 
