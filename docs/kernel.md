@@ -266,8 +266,9 @@ topic docs (`graphics-amd.md`, `g14-audio-net.md`, `power-input.md`). The curren
   - The 5 vmlinux differences are listed in [Equivalence differences](#equivalence-differences). Adding the card
     reader and backlight modules added no new ones. Each is the same pattern Google's own Intel vendor build has,
     since that build ships `i2c-smbus.ko`, `snd-ctl-led.ko`, `snd-hda-intel.ko` and HID vendor modules too.
-- **Firmware subset: 137 files, 52.6 MB, all redistributable** (131 files before ANAL-175 added the GA403WR speaker
-  tuning). Source: linux-firmware `38c1a709` (2026-10-16). Each file's licence is recorded from WHENCE. Details are in
+- **Firmware subset: 230 files, 66.9 MB, all redistributable.** It began with 131 files; ANAL-175 added the GA403WR
+  speaker tuning (137), and ANAL-564 the Radeon firmware of every APU family back to Ryzen 2000 (230). Source:
+  linux-firmware `38c1a709` (2026-10-16). Each file's licence is recorded from WHENCE. Details are in
   [Firmware](#firmware-subset).
 
 ### Checked against the GA403WR inventory
@@ -395,12 +396,36 @@ plus the cited licence files and `WHENCE` to `~/anybook/kernel/firmware/anybook-
 
 | Licence (WHENCE) | Files | MB | For |
 |---|---|---|---|
-| `LICENSE.amdgpu` (redistributable) | 72 | 15.3 | Phoenix/Hawk Point (GC 11.0.1/11.0.4), Strix Point (GC 11.5.0), Strix Halo and Krackan (GC 11.5.1–11.5.3) |
+| `LICENSE.amdgpu` (redistributable) | 165 | 29.6 | Radeon graphics of every APU family from Raven (Ryzen 2000) to Strix Halo and Krackan Point: the table below |
 | `LICENCE.rtlwifi_firmware.txt` (redistributable) | 30 | 26.7 | rtw89 Wi-Fi and the matching `rtl_bt` Bluetooth files |
 | `LICENSE.amdnpu` (redistributable) | 12 | 4.2 | XDNA NPU (1502_00, 17f0_10, 17f0_11) |
 | `LICENCE.mediatek` (redistributable) | 11 | 6.2 | MT7925, MT7921, MT7922 Wi-Fi and BT |
 | `LICENSE.cirrus` (redistributable) | 12 | 0.2 | CS35L56 tuning for SSIDs 1043:1b13 (GA403U) and 1043:1024 (GA403WR, WHENCE links to the 10431044 files) |
 
+**Radeon firmware, by line of the rules file.** Each line keeps what the built `amdgpu.ko` declares
+(`modinfo -F firmware`) for its families. The families and their IP versions are the kernel's own table,
+`Documentation/gpu/amdgpu/apu-asic-info-table.csv` in the pinned tree. A family's laptop and desktop chips load the
+same files.
+
+| Families (AMD's names for the chips) | Files the driver asks for | Files | MB |
+|---|---|---|---|
+| Phoenix and Hawk Point (Ryzen 7040, 8040), Strix Point (Ryzen AI 300), Strix Halo (Ryzen AI Max 300), Krackan Point (Ryzen AI 350, 330) | by IP version: `gc_11_0_{1,4}`, `gc_11_5_{0..3}`, `psp_13_0_{4,11}`, `psp_14_0_{0,1,4,5}`, `sdma_6_0_1`, `sdma_6_1_{0..3}`, `vcn_4_0_{2,5,6}`, `dcn_3_1_4`, `dcn_3_5`, `dcn_3_5_1`, `dcn_3_6`, `vpe_6_1_*`, `umsch_mm_4_0_0` | 73 | 15.8 |
+| Raphael, Granite Ridge and Dragon Range (Ryzen 7045); Mendocino (Ryzen 7020) | `gc_10_3_6`, `psp_13_0_5`, `sdma_5_2_6`, `dcn_3_1_5`, `vcn_3_1_2`; `gc_10_3_7`, `psp_13_0_8`, `sdma_5_2_7`, `dcn_3_1_6` | 21 | 4.6 |
+| Rembrandt (Ryzen 6000, 7035, 7036) | `yellow_carp_*`. Mendocino's VCN 3.1.1 takes `yellow_carp_vcn.bin` too | 11 | 2.6 |
+| Cezanne and Barcelo (Ryzen 5000, 7030); Renoir and Lucienne (Ryzen 4000, and Ryzen 5000 with Zen 2 cores) | `green_sardine_*`; `renoir_*` | 21 | 2.7 |
+| Picasso (Ryzen 3000), Raven (Ryzen 2000), Raven2 (Dali and Pollock: the Ryzen 3 3250U and Athlon laptops of 2020) | `picasso_*`, `raven_*`, `raven2_*` | 39 | 3.8 |
+
+- **Only Strix Point has been run,** on the G14. For every other family the files are in the image and nothing more is
+  known (`HARDWARE.md`, "Other AMD laptops").
+- **`dcn_3_6_dmcub.bin` was missing until ANAL-564.** Krackan Point with GC 11.5.3 (Ryzen AI 330) has DCN 3.6, and the
+  driver requires that file in early init (`dm_init_microcode`). The image carried the chip's other firmware but not
+  this one.
+- **Raven and Picasso are in,** although they are older than 2020: Raven2 chips were still put into new laptops in 2020,
+  and the three families cost 3.8 MB.
+- **Left out,** of the 583 names `amdgpu.ko` declares (575 exist in linux-firmware, 103.9 MB): discrete Radeon cards,
+  RX 5000 to RX 9000 (172 files, 43.2 MB) and older (159 files, 17.5 MB); server and special-purpose chips, MI100 to
+  MI300 and Cyan Skillfish (50 files, 9.4 MB); the Steam Deck's Van Gogh (11 files, 2.4 MB); the pre-Ryzen APUs
+  Carrizo and Stoney (18 files, 1.8 MB). amdgpu cannot start a GPU whose firmware is not there.
 - **GA403WR set (Strix Point), all present:** `gc_11_5_0_{imu,pfp,me,mec,rlc,mes_2,mes1}`, `psp_14_0_0_{toc,ta}`,
   `dcn_3_5_dmcub`, `sdma_6_1_0`, `vcn_4_0_5`, `vpe_6_1_0`, `umsch_mm_4_0_0`, `mediatek/mt7925/*`, `amdnpu/17f0_1x/*`.
 - **amdxdna declares `amdnpu/17f0_20/npu.sbin`, which linux-firmware does not have.** It is not needed here: the
@@ -431,6 +456,10 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 
 - The Python checks need `modinfo`/`modprobe` (kmod) and `nm`. The `anybook-kernel` image has them:
   `scripts/kernel-docker.sh python3 scripts/…`.
+- **Changing the firmware set.** Edit `kernel/firmware/anybook-amd.rules`, then rerun the last command with
+  `--list kernel/firmware/anybook-amd-subset.tsv`, which rewrites the list. `git diff` should show the earlier rows
+  untouched. The staging directory then has the new files, which `kernel-g14-package.sh`'s firmware step copies
+  and checks.
 - **Changing the module set.** Edit the fragment, then:
   1. Build once with `--notrim --allow_undeclared_modules`. Kleaf prints the module list for `module_outs`.
   2. Reset `anybook_amd` to its `[abi_symbol_list]` header.
@@ -694,7 +723,7 @@ modules and OpenBook's own; `kernel/devices/anybook/g14/modules.tsv` is the curr
   the "Build time autogenerated kernel key". That certificate's DER bytes are in `vmlinux`, and the kernel logs it at
   boot (`Loaded X.509 cert '…'`). The vendor modules are unsigned, as they must be under `MODULE_SIG_PROTECT` (they may
   use only KMI-listed symbols). The `bzImage` and `system_dlkm` come from the same Kleaf action.
-- **Firmware: 137 files in the `/vendor/firmware` layout, plus the 5 licence files WHENCE cites**
+- **Firmware: 230 files in the `/vendor/firmware` layout, plus the 5 licence files WHENCE cites**
   (`firmware/firmware-manifest.md`). See [Firmware staging](#firmware-staging).
 
 ### Module set
@@ -780,8 +809,9 @@ git blob against linux-firmware `38c1a709`, copies the 5 licence files the WHENC
 `vendor/firmware/LICENSES/`, and writes `firmware.mk` and the manifest (`firmware-manifest.{md,tsv,json}`: path,
 size, sha256, source path and URL, WHENCE driver, licence, requesting module, used by the GA403WR or not).
 
-- **137 files, 52.6 MB.** The GA403WR uses 24 of them (6.9 MB): GC 11.5.0, PSP 14.0.0, DCN 3.5, SDMA 6.1.0, VCN 4.0.5,
-  VPE 6.1.0, UMSCH 4.0.0, NPU `17f0_10`, MT7925 Wi-Fi and Bluetooth, and the CS35L56 `10431024-spkid1` set.
+- **230 files, 66.9 MB.** The GA403WR uses 24 of them (6.9 MB): GC 11.5.0, PSP 14.0.0, DCN 3.5, SDMA 6.1.0, VCN 4.0.5,
+  VPE 6.1.0, UMSCH 4.0.0, NPU `17f0_10`, MT7925 Wi-Fi and Bluetooth, and the CS35L56 `10431024-spkid1` set. The 93
+  files ANAL-564 added are 14.3 MB on disk and made `vendor.img` 6.6 MB larger (erofs compresses them).
 - **The CS35L56 `10431024` tuning is not missing.** linux-firmware's git tree has no files by that name, but WHENCE
   (lines 9731–9736) creates them as links to the `10431044` tuning and `CS35L56_Rev3.11.16.wmfw`. They are staged. A
   fresh fetch of linux-firmware on 2026-10-16 still ended at `38c1a709`.
