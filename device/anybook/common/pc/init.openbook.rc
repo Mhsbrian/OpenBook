@@ -10,6 +10,13 @@ on early-init
     # /system/lib/modules through vendor_dlkm's modules.dep. -b applies modules.blocklist, which keeps the
     # VM-only virtio modules out on real hardware.
     exec_start vendor.openbook.dlkm
+    # The modules this PC's hardware IDs ask for (ANAL-557, hwid/main.cpp): the network cards and pointers the fixed
+    # list above has no driver for. Only now, with that list loaded and its service gone, so no ID reorders it. The
+    # cold pass reads every device once and blocks like the list does: the driver of hardware that is present is in
+    # before any HAL starts. The watcher then stays for what appears later: a USB adapter plugged in, and devices
+    # that exist only once another driver has started.
+    exec_start vendor.openbook.hwid-cold
+    start vendor.openbook.hwid
     # snd_hda_intel, loaded above, holds the dGPU's HDMI audio: release it before the switcher's boot step, whose
     # deferred Eco (dgpu_disable=1) cuts the dGPU's power and is written only when no driver holds any of its
     # functions (ANAL-322). dgpu-pm below would release it anyway; this only moves that step first.
@@ -186,6 +193,24 @@ service vendor.openbook.dlkm /vendor/bin/modprobe -b -s -d /vendor/lib/modules -
     group root system
     seclabel u:r:vendor_modprobe:s0
     oneshot
+    disabled
+    stdio_to_kmsg
+
+# The hardware-ID loader, in its own domain (sepolicy/vendor/openbook_hwid.te). It keeps SYS_MODULE, and NET_ADMIN
+# for one module: qrtr (ath11k and ath12k need it) binds its control port while it loads, in the loader's name.
+# Its lines are in the kernel log as "openbook-hwid: ...", after modprobe's for the list above.
+service vendor.openbook.hwid-cold /vendor/bin/openbook-hwid cold
+    user root
+    group root system
+    capabilities SYS_MODULE NET_ADMIN
+    oneshot
+    disabled
+    stdio_to_kmsg
+
+service vendor.openbook.hwid /vendor/bin/openbook-hwid watch
+    user root
+    group root system
+    capabilities SYS_MODULE NET_ADMIN
     disabled
     stdio_to_kmsg
 

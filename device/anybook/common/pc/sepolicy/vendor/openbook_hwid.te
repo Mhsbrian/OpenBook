@@ -1,0 +1,37 @@
+# /vendor/bin/openbook-hwid (hwid/main.cpp), run as root by init after the fixed module list: it loads the modules
+# this PC's hardware IDs ask for (docs/kernel.md, "Loading by hardware ID"). It may load modules, read the devices'
+# modalias files and listen for the kernel's device events. Nothing more, but for one capability a module's own
+# start needs (net_admin, below).
+type openbook_hwid, domain;
+type openbook_hwid_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(openbook_hwid)
+
+# Load modules from vendor_dlkm, and the GKI modules they need from system_dlkm (USB network adapters are GKI
+# modules themselves), as vendor_modprobe does for the fixed list.
+allow openbook_hwid self:global_capability_class_set sys_module;
+allow openbook_hwid vendor_file:system module_load;
+r_dir_file(openbook_hwid, vendor_file)
+allow openbook_hwid system_dlkm_file:dir r_dir_perms;
+allow openbook_hwid system_dlkm_file:file r_file_perms;
+allow openbook_hwid system_dlkm_file:system module_load;
+allow openbook_hwid kernel:key search;
+allow openbook_hwid self:key write;
+# A module's init runs as the process that loads it. qrtr's (net/qrtr/ns.c, for ath11k and ath12k) binds the
+# QRTR control port, which the kernel gives only to CAP_NET_ADMIN: without it qrtr.ko fails with EACCES and
+# those cards never reach their firmware. The loader itself opens no network socket.
+allow openbook_hwid self:global_capability_class_set net_admin;
+# libmodprobe reads module options from the kernel command line and bootconfig.
+allow openbook_hwid proc_cmdline:file r_file_perms;
+allow openbook_hwid proc_bootconfig:file r_file_perms;
+
+# Every device's modalias file under /sys/devices, whatever label its directory has, and /sys/module/<name> to see
+# whether a module is loaded already. Read only.
+allow openbook_hwid sysfs_type:dir r_dir_perms;
+allow openbook_hwid sysfs_type:file r_file_perms;
+
+# The kernel's device events ("add" with a MODALIAS), for hardware that appears after the first pass.
+allow openbook_hwid self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+
+# Its lines go to the kernel log, next to modprobe's; stdio_to_kmsg on userdebug.
+allow openbook_hwid kmsg_device:chr_file w_file_perms;
+userdebug_or_eng(`allow openbook_hwid kmsg_debug_device:chr_file { getattr ioctl w_file_perms };')
