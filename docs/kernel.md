@@ -459,7 +459,8 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 - **Changing the firmware set.** Edit `kernel/firmware/anybook-amd.rules`, then rerun the last command with
   `--list kernel/firmware/anybook-amd-subset.tsv`, which rewrites the list. `git diff` should show the earlier rows
   untouched. The staging directory then has the new files, which `kernel-g14-package.sh`'s firmware step copies
-  and checks.
+  and checks. A packaging made before the change still has the old set, and `g14-stage-kernel.sh` refuses it: make
+  its firmware again with `G14_LABEL=<label> scripts/kernel-g14-package.sh --only firmware`.
 - **Changing the module set.** Edit the fragment, then:
   1. Build once with `--notrim --allow_undeclared_modules`. Kleaf prints the module list for `module_outs`.
   2. Reset `anybook_amd` to its `[abi_symbol_list]` header.
