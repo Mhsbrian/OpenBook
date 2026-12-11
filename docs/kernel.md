@@ -267,8 +267,8 @@ topic docs (`graphics-amd.md`, `g14-audio-net.md`, `power-input.md`). The curren
     reader and backlight modules added no new ones. Each is the same pattern Google's own Intel vendor build has,
     since that build ships `i2c-smbus.ko`, `snd-ctl-led.ko`, `snd-hda-intel.ko` and HID vendor modules too.
 - **Firmware subset: 230 files, 66.9 MB, all redistributable.** It began with 131 files; ANAL-175 added the GA403WR
-  speaker tuning (137), and ANAL-564 the Radeon firmware of every APU family back to Ryzen 2000 (230). Source:
-  linux-firmware `38c1a709` (2026-10-16). Each file's licence is recorded from WHENCE. Details are in
+  speaker tuning (137), and ANAL-564 the Radeon firmware of the other Ryzen APU families back to Ryzen 2000 (230).
+  Source: linux-firmware `38c1a709` (2026-10-16). Each file's licence is recorded from WHENCE. Details are in
   [Firmware](#firmware-subset).
 
 ### Checked against the GA403WR inventory
@@ -396,7 +396,7 @@ plus the cited licence files and `WHENCE` to `~/anybook/kernel/firmware/anybook-
 
 | Licence (WHENCE) | Files | MB | For |
 |---|---|---|---|
-| `LICENSE.amdgpu` (redistributable) | 165 | 29.6 | Radeon graphics of every APU family from Raven (Ryzen 2000) to Strix Halo and Krackan Point: the table below |
+| `LICENSE.amdgpu` (redistributable) | 165 | 29.6 | Radeon graphics of the Ryzen APU families from Raven (Ryzen 2000) to Strix Halo and Krackan Point: the table below |
 | `LICENCE.rtlwifi_firmware.txt` (redistributable) | 30 | 26.7 | rtw89 Wi-Fi and the matching `rtl_bt` Bluetooth files |
 | `LICENSE.amdnpu` (redistributable) | 12 | 4.2 | XDNA NPU (1502_00, 17f0_10, 17f0_11) |
 | `LICENCE.mediatek` (redistributable) | 11 | 6.2 | MT7925, MT7921, MT7922 Wi-Fi and BT |

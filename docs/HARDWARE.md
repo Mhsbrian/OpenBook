@@ -80,10 +80,10 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 
 ## Other AMD laptops
 
-OpenBook has run on one laptop, the G14. For other AMD laptops the image carries the Radeon firmware of every
-Ryzen laptop APU family, back to Ryzen 2000, so that amdgpu can start on them. **Only Strix Point has been run.**
-For every other row, "in the image" means that the files the driver asks for are in `/vendor/firmware` with
-linux-firmware's hashes, and nothing more: no such chip has started OpenBook yet.
+OpenBook has run on one laptop, the G14. For other AMD laptops the image carries the Radeon firmware of the
+Ryzen APU families in the kernel's table, back to Ryzen 2000, so that amdgpu can start on them. **Only Strix Point
+has been run.** For every other row, "in the image" means that the files the driver asks for are in
+`/vendor/firmware` with linux-firmware's hashes, and nothing more: no such chip has started OpenBook yet.
 
 | APU family | Chips, by AMD's names | Graphics IP | Radeon firmware in the image | Run with OpenBook |
 |---|---|---|---|---|
@@ -107,8 +107,9 @@ linux-firmware's hashes, and nothing more: no such chip has started OpenBook yet
   start without its files, so the laptop gets no desktop. Read from the driver's source, not run.
 - **Desktop chips of the same families** load the same files: Raphael and Granite Ridge (Ryzen 7000 and 9000 on AM5)
   with Dragon Range, the Ryzen G processors with their laptop families.
-- **Fire Range** (Ryzen 9000HX) is not in the kernel's table. **HYPOTHESIS:** it is Granite Ridge in a laptop and
-  loads Dragon Range's files.
+- **Chips newer than the kernel's table** have not been looked at. Fire Range (Ryzen 9000HX) is one.
+  **HYPOTHESIS:** it is Granite Ridge in a laptop and loads Dragon Range's files. The image has every APU file this
+  kernel's driver declares for the families above, so a chip that asks for another file needs a newer kernel too.
 - **Above the kernel,** Mesa's radeonsi and RADV cover these graphics generations, and nothing in the display stack
   names the G14's GPU. Read from the source, not run. **HYPOTHESIS:** Vega graphics (GC 9.x) takes paths in Mesa
   and minigbm that the G14 never runs, so faults would show there first.

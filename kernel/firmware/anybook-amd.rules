@@ -1,12 +1,14 @@
 # linux-firmware subset for the AnyBook AMD vendor modules (scripts/kernel-firmware-subset.py).
-# First target: ASUS ROG Zephyrus G14 2025 (GA403WR). The Radeon firmware covers every AMD laptop APU since 2018.
+# First target: ASUS ROG Zephyrus G14 2025 (GA403WR). The Radeon firmware covers the Ryzen APU families since
+# Ryzen 2000 (2018).
 #
 # module <module> <regex>   keep that module's MODULE_FIRMWARE names matching <regex>
 # extra  <driver> <regex>   linux-firmware files (or WHENCE links) loaded by a runtime-built name
 
-# amdgpu: every APU family since Ryzen 2000, newest first. Discrete Radeon cards are left out. The IP versions are
-# the kernel's own table (Documentation/gpu/amdgpu/apu-asic-info-table.csv); a family's laptop and desktop chips
-# share their files. Check a change against `modinfo -F firmware amdgpu.ko`. docs/kernel.md, "Firmware subset".
+# amdgpu: the Ryzen APU families since Ryzen 2000, newest first. Left out: discrete Radeon cards, server chips, the
+# Steam Deck's Van Gogh and the pre-Ryzen APUs. The IP versions are the kernel's own table
+# (Documentation/gpu/amdgpu/apu-asic-info-table.csv); a family's laptop and desktop chips share their files. Check a
+# change against `modinfo -F firmware amdgpu.ko`. docs/kernel.md, "Firmware subset".
 #   Strix Point (Ryzen AI 300; GA403WR): GC 11.5.0, PSP 14.0.0, SDMA 6.1.0, VCN 4.0.5, DCN 3.5, VPE 6.1.0
 #   Strix Halo (Ryzen AI Max 300):       GC 11.5.1, PSP 14.0.1, SDMA 6.1.1, VCN 4.0.6, DCN 3.5.1, VPE 6.1.1
 #   Krackan Point (Ryzen AI 350, 330):   GC 11.5.2/11.5.3, PSP 14.0.4/14.0.5, SDMA 6.1.2/6.1.3, VCN 4.0.5, DCN 3.5/3.6

@@ -138,7 +138,7 @@ def main():
           f"- Every file's sha256 matches the subset list and its git blob matches linux-firmware at that commit: "
           f"{'yes' if not problems else 'NO, see problems'}",
           f"- Used by the GA403WR: {len(used)} files, {sum(m['size'] for m in used) / 1e6:.1f} MB. "
-          "The rest serves other AMD laptops: every other APU family from Raven (Ryzen 2000) to Strix Halo and Krackan, "
+          "The rest serves other AMD laptops: the other Ryzen APU families from Raven (Ryzen 2000) to Strix Halo and Krackan Point, "
           "MT7921/MT7922 and rtw89 Wi-Fi.",
           "", "| Licence file (all redistributable per WHENCE) | Files | MB |", "|---|---|---|"]
     md += [f"| `{l}` | {n} | {s / 1e6:.1f} |" for l, (n, s) in sorted(by_lic.items())]
