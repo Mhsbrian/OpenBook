@@ -88,13 +88,15 @@ They get a **basic display**: a desktop drawn in software on the picture the fir
 and to install. The GPU itself stays unused. New after 0.1.0-preview.4, where such a PC shows no picture. Checked in
 a VM whose display adapter has no driver in the image (QEMU's standard VGA under OVMF), not yet on such a PC.
 
+A PC that has a Radeon too, with the monitor on the other GPU, is the next section.
+
 - **What draws.**
   - The kernel keeps the firmware's framebuffer as a device, and its `efidrm` driver makes a display of it
     (`docs/kernel.md`, "efidrm").
   - Android renders on the CPU, with ANGLE on SwiftShader. minigbm takes its buffers from the system dma-buf heap
     and drm_hwcomposer puts the result on that one screen.
-  - `anybook_gpu_probe` chooses this, `hal=efifb`, only when nothing else in the image can drive the display
-    (`docs/graphics-amd.md`, "The basic display").
+  - `anybook_gpu_probe` chooses this, `hal=efifb`, only when nothing else in the image can drive a connected
+    screen (`docs/graphics-amd.md`, "The basic display").
   - Setup's hardware check says so: Graphics is "Limited", with "Basic display, drawn in software".
 - **Limits.**
   - **Resolution:** the one mode the firmware set. It cannot be changed.
@@ -114,7 +116,7 @@ a VM whose display adapter has no driver in the image (QEMU's standard VGA under
   - **The rest of the machine** depends on the drivers in the image, which were chosen for AMD laptops: an Intel
     laptop's touchpad or Wi-Fi may have none.
 - **When it is not used,** and the PC shows no picture as before:
-  - a GPU the image has a driver for is present: an AMD GPU always waits for amdgpu, also one too old for it;
+  - a GPU the image has a driver for has a screen connected, or cannot say whether it has (next section);
   - another driver holds the display's GPU;
   - the stick's "show boot messages" entry is in use: the early console writes to the same framebuffer;
   - Ultimate mode on a laptop with an ASUS MUX (`docs/nvidia-graphics-modes.md`);
@@ -124,7 +126,7 @@ a VM whose display adapter has no driver in the image (QEMU's standard VGA under
 - **No GPU driver is loaded on the basic display.** A driver that binds the GPU behind the firmware's picture can
   reprogram or blank it, and nothing would bring it back. So NVIDIA's driver is not loaded at boot, and the lab's
   `nvidia-load` and `nouveau-load` refuse (`openbook-pc-setup`). "Safe graphics" makes no difference here: it picks
-  Mesa's GL, which needs a GPU.
+  Mesa's GL, which needs a GPU. A Radeon with no monitor on it keeps its driver: the picture is not on that GPU.
 - **With no picture, it says why.** With `hal=none`, init runs `anybook_gpu_probe --none`, which writes one line to
   the kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
   and the probe's `others`, `dgpu` and `note`. init repeats it after each failed start of the allocator, about every
@@ -144,6 +146,39 @@ a VM whose display adapter has no driver in the image (QEMU's standard VGA under
   - On an older card it refuses to bind, because the card has no GSP. NVIDIA supports those cards only in its closed
     580, 470 and 390 branches.
 - **Intel.** The kernel builds no i915 or xe module.
+
+## A monitor on a GPU OpenBook has no driver for
+
+Most Ryzen desktops with a graphics card are this PC: the monitor is on the card (NVIDIA, Intel Arc), and the
+Radeon in the processor has nothing connected. OpenBook follows the screen. Shown in a VM with two display
+adapters, not yet on such a PC.
+
+- **What you get.** The basic display of the section above, on the card's monitor, with the same limits. The
+  Radeon's driver is loaded, but nothing is drawn with it.
+- **The better option:** connect the monitor to a video output on the motherboard, if it has one, and restart. The
+  Radeon then drives it, with full graphics. Settings › Display › OpenBook Graphics says so, and only when the
+  Radeon's driver is running and has an output to connect to; some boards have none, and some processors no
+  Radeon.
+- **The rule** (`docs/graphics-amd.md`, "Which GPU has the screen"). After the drivers have loaded, OpenBook asks
+  each GPU it can drive what is connected:
+  1. a GPU with a connected screen gets the desktop, a laptop's panel first;
+  2. if none has one, and the firmware's picture is on a GPU no driver holds: the basic display, on that picture;
+  3. otherwise the GPU it can drive, as before.
+
+  When a GPU cannot say what is connected, it keeps the desktop: not knowing is not taken for "nothing connected".
+- **A Radeon amdgpu does not start** (too old for it; **HYPOTHESIS,** not run: or without firmware in the image)
+  no longer keeps the screen dark while OpenBook waits for it: the firmware's picture is used instead, where there
+  is one.
+- **Limits.**
+  - Decided once, at boot. After moving the monitor from one GPU to the other, restart.
+  - A monitor on both: the Radeon's gets the desktop, and the other card's keeps the firmware's last picture.
+  - No rendering on the Radeon for a monitor on the other card.
+  - "Show boot messages" and a GPU held by another driver rule the basic display out, as above. The Radeon then
+    keeps the desktop, and the monitor on the other card shows none.
+  - Laptops with an ASUS MUX in Ultimate mode are not part of this (`docs/nvidia-graphics-modes.md`).
+- **Where it says so.** `vendor.anybook.gpu.note`: `no-monitor-on-amdgpu`, `no-outputs-on-amdgpu`,
+  `amdgpu-did-not-bind`, and when it could not tell, `output-state-unknown` or `outputs-not-read`. `logcat -s
+  anybook_gpu_probe` has each GPU's answer.
 
 ## Reference build host
 

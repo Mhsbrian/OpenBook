@@ -36,12 +36,23 @@ struct Connector {
     std::string name;    // eDP-1, HDMI-A-1
     std::string status;  // connected, disconnected, unknown
 };
+// How much is known about a card's outputs. sysfs only stores what the last look at the hardware found, and reads
+// "unknown" until someone has looked; the kernel looks when the card's DRM master asks for a connector.
+enum class Outputs {
+    kStored,  // not asked: `connectors` is all there is
+    kRead,    // asked through KMS: `displays` has every display output and its state now
+    kNoKms,   // asked: the driver offers no display on this card (a GPU with no outputs)
+    kFailed,  // asked, and the read failed: nothing is known
+};
 struct Card {
     std::string node;    // card0, renderD128
     std::string driver;  // amdgpu, nouveau, virtio_gpu (the kernel may parent a virtio card on virtio-pci)
     std::string pci;     // 0000:65:00.0
     unsigned vendor = 0, device = 0, pci_class = 0;  // PCI IDs and class of that function
-    std::vector<Connector> connectors;
+    std::vector<Connector> connectors;  // as sysfs has them, writeback outputs included
+    Outputs outputs = Outputs::kStored;
+    std::vector<Connector> displays;  // kRead: the outputs a screen can be on (the kernel hides the writeback ones)
+    std::string read_error;           // kFailed: what failed
 };
 struct PciFn {
     std::string slot;
@@ -74,6 +85,14 @@ struct Selection {
 bool IsPanel(const std::string& connector);  // eDP, LVDS, DSI
 bool IsVirtioGpu(const std::string& driver, unsigned vendor, unsigned device);
 std::string VendorName(unsigned vendor);
+// A card OpenBook renders on and shows a desktop from: amdgpu's or virtio-gpu's.
+bool CanDrive(const Card& card);
+
+// When the decision is made.
+enum class Stage {
+    kEarly,    // at early-init, from sysfs: a driver may not have bound yet, and no output has been asked
+    kChecked,  // once the drivers have loaded and the outputs of the cards OpenBook drives were read
+};
 
 // Follow the panel, not the intent. In Ultimate the display GPU is nouveau's card with a connected panel; otherwise
 // the card whose panel is connected wins. A fallback is named in note. Without a bound card, a PCI display
@@ -82,8 +101,26 @@ std::string VendorName(unsigned vendor);
 // for a PC no driver in the image can drive. Not while the boot messages are being written to that framebuffer,
 // and not while some other driver holds its display controller. The caller still has to load the framebuffer's
 // driver and check the card (anybook_gpu_probe --pin).
+//
+// Stage::kChecked, outside Ultimate (ANAL-551), follows the screen too. sysfs cannot tell at early-init whether
+// anything is connected, so the caller decides again once it can (anybook_gpu_probe --pin):
+//   1. a card with a connected panel, as above;
+//   2. else a card OpenBook can drive with any connected display output, amdgpu's before virtio-gpu's;
+//   3. else the firmware's framebuffer, on the same terms as above, when every such card is known to have nothing
+//      connected. That is the PC with the monitor on a graphics card nothing here drives;
+//   4. else the supported GPU, so that a monitor connected later has a desktop after a restart.
+// A display controller without a card no longer counts as waiting for its driver: the drivers have had their turn.
+// An output whose state is unknown, or a card that could not be read, is not taken for "nothing connected": the
+// supported GPU stays, and the note says which of the two it was. The notes of this stage:
+//   no-monitor-on-amdgpu, no-monitor-on-virtio    its outputs are all disconnected
+//   no-outputs-on-amdgpu, no-outputs-on-virtio    it has no display output
+//   amdgpu-did-not-bind, virtio-gpu-did-not-bind  the driver made no card for its display controller
+//   outputs-not-read, output-state-unknown        nothing was concluded
+// With hal efifb the note is why the supported GPU was passed over; with the supported GPU and a firmware
+// framebuffer that could not be used, it is why not (boot-messages-on-firmware-screen,
+// firmware-screen-held-by-a-driver).
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci, const FirmwareFb& fb = {});
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb = {}, Stage stage = Stage::kEarly);
 
 // sysfs readers: <sysfs>/class/drm/card* (with connectors) or renderD*, and <sysfs>/bus/pci/devices/*.
 std::vector<Card> ReadCards(const std::string& sysfs, bool render);

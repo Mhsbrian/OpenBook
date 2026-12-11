@@ -1,0 +1,7 @@
+# Synthetic: desktop-radeon-nvidia.txt started from the stick's "show boot messages" entry. The early console
+# writes to the firmware's framebuffer, so no desktop is drawn on it and the Radeon stays.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=1
+drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000 conn=DP-1:unknown,HDMI-A-1:unknown,Writeback-1:unknown kms=DP-1:disconnected,HDMI-A-1:disconnected
+render renderD128 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000
+pci 0000:0b:00.0 driver=amdgpu vendor=0x1002 device=0x15bf class=0x030000

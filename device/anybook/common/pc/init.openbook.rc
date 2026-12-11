@@ -53,31 +53,38 @@ on late-fs
     # /data: f2fs with metadata encryption, formatted on first boot.
     mount_all --late
 
-# Virtual machines: anybook_gpu_probe found virtio-gpu (unbound: its module is blocklisted for laptops). Load it
-# and render in software, SwiftShader Vulkan under ANGLE, with minigbm and drm_hwcomposer on the virtio-gpu KMS
-# device. This is what lets the PC image boot in QEMU, which has no AMD GPU. Real AMD GPUs take the
+# Virtual machines: anybook_gpu_probe found virtio-gpu (unbound: its module is blocklisted for laptops). Load it,
+# then let the probe pin the composer and gralloc to its card (ANAL-246). Real AMD GPUs take the
 # vendor-anybook-gpu-amdgpu event in init.anybook.graphics-amd.rc instead. Both events come from the probe at
-# early-init, so this runs before any HAL or SurfaceFlinger starts.
+# early-init, so this runs before any HAL or SurfaceFlinger starts. `--pin` also decides again where the screen may
+# be elsewhere (ANAL-551): a virtio GPU with no output next to a card the firmware draws on ends on hal=efifb.
 on vendor-anybook-gpu-virtio
     exec_start vendor.openbook.virtio-modules
+    exec_start vendor.anybook-gpu-pin
+
+# On the virtio GPU, render in software: SwiftShader Vulkan under ANGLE, with minigbm and drm_hwcomposer on the
+# virtio-gpu KMS device. This is what lets the PC image boot in QEMU, which has no AMD GPU. At early-fs, by the
+# final decision, like the HAL properties of every other hal.
+on early-fs && property:vendor.anybook.gpu.hal=virtio
     setprop ro.hardware.vulkan ${ro.boot.hardware.vulkan:-pastel}
     setprop ro.hardware.egl ${ro.boot.hardware.egl:-angle}
     setprop ro.hardware.gralloc ${ro.boot.hardware.gralloc:-minigbm}
     setprop ro.hardware.hwcomposer ${ro.boot.hardware.hwcomposer:-drm}
     setprop ro.opengles.version ${ro.boot.opengles.version:-196609}
-    # The virtio card exists now: pin the composer and gralloc to it (ANAL-246).
-    exec_start vendor.anybook-gpu-pin
 
-# A PC whose display no driver in the image drives, with the firmware's picture still on the screen (ANAL-546,
-# docs/HARDWARE.md): a basic desktop on that framebuffer. Load its driver, efidrm, which vendor_dlkm blocklists for
+# A PC with no screen on a GPU the image drives, and the firmware's picture still on the screen (ANAL-546,
+# docs/HARDWARE.md): a basic desktop on that framebuffer. That is the early decision on a PC with no supported GPU,
+# and `--pin`'s on one whose monitor is on a graphics card nothing here drives (ANAL-551), so this hangs on the
+# second event, which runs after either. Load the framebuffer's driver, efidrm, which vendor_dlkm blocklists for
 # every other boot, then let the probe check the card it made: `--pin` pins the composer to that card and gralloc to
-# the system dma-buf heap, or puts vendor.anybook.gpu.hal back to none with the reason in vendor.anybook.gpu.note.
-on vendor-anybook-gpu-efifb
+# the system dma-buf heap. If Android cannot draw on it, `--pin` goes back to the supported GPU and its pins, or to
+# hal=none, with the reason in vendor.anybook.gpu.note.
+on vendor-anybook-gpu-checked && property:vendor.anybook.gpu.hal=efifb
     exec_start vendor.openbook.efifb-modules
     exec_start vendor.anybook-gpu-pin
 
 # The HALs follow only once that check has passed. init takes early-fs after the event above has run, so the test
-# below sees the checked value; a failed check leaves a boot with hal=none, like any other PC it cannot draw on.
+# below sees the checked value; a failed check leaves a boot on the supported GPU or with hal=none.
 # Rendering is the virtual machine's: SwiftShader Vulkan under ANGLE, with minigbm and drm_hwcomposer. Nothing else
 # can draw here, so the loader's androidboot.hardware.* choices (the "safe graphics" entry asks for Mesa's GL, which
 # needs a GPU) are not followed. The density is the probe's (the loader's androidboot.lcd_density, or by rule from
