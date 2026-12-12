@@ -21,6 +21,9 @@ TESTS=(
   "python3 $R/tests/apps/native-builds-test.py"
   "python3 $R/tests/apps/chromium-desktop-test.py"
   "python3 $R/tests/g14-lock-test.py"
+  # anybook_gpu_probe's read of a card's display outputs, against a stand-in for the kernel: needs a C++ compiler
+  # and the kernel's DRM headers.
+  "bash $R/tests/graphics/kms-read-test.sh"
   # The firmware staging is compared with the list before an image is built from it (scripts/g14-stage-kernel.sh).
   "python3 $R/tests/kernel-firmware-check-test.py"
   # The Themes design's contrast pairs, on every palette its prototype holds (docs/themes-design.md §8).

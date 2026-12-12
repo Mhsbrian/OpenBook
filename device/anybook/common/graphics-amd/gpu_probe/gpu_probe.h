@@ -53,6 +53,7 @@ std::vector<Device> Collect(const std::string& sysfs);
 //   kms=DP-1:disconnected,HDMI-A-1:connected   its display outputs now ("-" for none)
 //   kms=none                                   the driver offers no display on this card
 //   kms=failed:open-13                         the read failed, with the call and its errno
+//   kms=failed:resources-changed               the card's list of outputs kept growing while it was read
 std::string Format(const Device& d);
 std::optional<Device> Parse(const std::string& line);
 std::string FormatFirmware(const openbook::gfx::Firmware& fw);
@@ -111,7 +112,7 @@ bool NeedsCheck(const std::vector<Device>& devices, const openbook::gfx::Firmwar
 struct OutputsRead {
     openbook::gfx::Outputs state = openbook::gfx::Outputs::kFailed;
     std::vector<openbook::gfx::Connector> displays;
-    std::string error;  // kFailed: the call that failed and its errno, e.g. open-13
+    std::string error;  // kFailed: the call that failed and its errno (open-13), or resources-changed
 };
 OutputsRead ReadOutputs(const std::string& node);
 

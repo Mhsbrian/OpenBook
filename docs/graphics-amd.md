@@ -165,7 +165,7 @@ OpenBook has no driver for". Shown in a VM only: no PC with two GPUs has run it.
   | outputs, all disconnected | nothing connected | `no-monitor-on-amdgpu`, `no-monitor-on-virtio` |
   | the driver offers no display on this card (`EOPNOTSUPP`), or no outputs | nothing connected | `no-outputs-on-amdgpu`, `no-outputs-on-virtio` |
   | an output answers `unknown` | not known | `output-state-unknown` |
-  | the card could not be opened or read | not known | `outputs-not-read` |
+  | the card could not be opened or read, or its list of outputs kept growing while it was read | not known | `outputs-not-read` |
 - **A GPU its driver passed over.** When `amdgpu` has finished loading and an AMD display controller has no
   driver, there is no card to wait for (`PassedOver()`): the wait ends at once and `note` is `amdgpu-did-not-bind`
   (`virtio-gpu-did-not-bind` for a VM's). The firmware's framebuffer is then used if it can be; else `hal=none`.

@@ -3,11 +3,12 @@
 //
 // ReadKms(): what a KMS card says about itself, for the check of the firmware's framebuffer (gpu_probe.h,
 // ANAL-546). ReadOutputs(): what is connected to a card OpenBook drives (ANAL-551). Plain DRM ioctls, so the probe
-// needs no libdrm. The host build, which only decides from captures, has no card to read.
+// needs no libdrm. The host build, which only decides from captures, has no card to read; the host test of
+// ReadOutputs() (kms_read_test.cpp) asks for this code with ANYBOOK_GPU_PROBE_KMS and answers its ioctls itself.
 
 #include "gpu_probe.h"
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(ANYBOOK_GPU_PROBE_KMS)
 
 #include <errno.h>
 #include <fcntl.h>
@@ -43,6 +44,9 @@ std::string ConnectorName(uint32_t type, uint32_t id) {
     return std::string(type < count ? kTypes[type] : "Unknown") + "-" + std::to_string(id);
 }
 
+// How often the list of connectors is asked for before a list that keeps growing counts as no answer.
+constexpr int kListReads = 4;
+
 }  // namespace
 
 OutputsRead ReadOutputs(const std::string& node) {
@@ -64,20 +68,28 @@ OutputsRead ReadOutputs(const std::string& node) {
     // The count first, then the list. DRM_CLIENT_CAP_WRITEBACK_CONNECTORS is not set, so no writeback output is
     // in it. A driver without modesetting on this card answers EOPNOTSUPP: it has no display, which is an answer
     // and not a failure.
-    drm_mode_card_res res = {};
-    if (Ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) {
-        if (errno != EOPNOTSUPP) return fail("resources");
-        r.state = gfx::Outputs::kNoKms;
-        close(fd);
-        return r;
-    }
-    std::vector<uint32_t> ids(res.count_connectors);
-    if (!ids.empty()) {
-        res = {};
+    // The kernel copies only as many IDs as there is room for, and returns how many there are. A list that grew
+    // since the count (a dock's outputs appearing) is asked for again with that room; a part of the list is never
+    // taken for the whole, and one that is still growing after kListReads is not an answer.
+    std::vector<uint32_t> ids;
+    bool whole = false;
+    for (int read = 0; read < kListReads && !whole; read++) {
+        drm_mode_card_res res = {};
         res.count_connectors = ids.size();
         res.connector_id_ptr = reinterpret_cast<uintptr_t>(ids.data());
-        if (Ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) return fail("resources");
-        if (res.count_connectors < ids.size()) ids.resize(res.count_connectors);
+        if (Ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) {
+            if (errno != EOPNOTSUPP) return fail("resources");
+            r.state = gfx::Outputs::kNoKms;
+            close(fd);
+            return r;
+        }
+        whole = res.count_connectors <= ids.size();
+        ids.resize(res.count_connectors);
+    }
+    if (!whole) {
+        r.error = "resources-changed";
+        close(fd);
+        return r;
     }
     for (const uint32_t id : ids) {
         // No room for modes: the master's call makes the driver detect the output, and returns its state.
