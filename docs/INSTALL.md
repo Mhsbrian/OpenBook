@@ -13,6 +13,9 @@ it, then install it onto a whole disk or into free space next to Windows.
   machines are untested.
 - **A Radeon GPU driving the screen**, for the full desktop. On a PC whose only GPU is NVIDIA or Intel, OpenBook
   shows a basic display, drawn in software: slow, but enough to try it and to install (§8, item 8).
+  - 0.1.0-preview.4 and older carry the Radeon firmware of the Ryzen 7040, 8040, AI 300 and AI Max 300 series only,
+    and the Radeon driver cannot start on another Ryzen chip there. Newer images carry the firmware for laptop chips
+    back to Ryzen 2000. Apart from the G14's chip, none has been run (`docs/HARDWARE.md`, "Other AMD laptops").
 - A USB stick of 4 GB or more. **Writing the image erases it.**
 - A target disk of **64 GB or more**. Smaller disks are refused.
 - Mains power during the install, or a battery at 50 % or more. The installer refuses to install otherwise.
