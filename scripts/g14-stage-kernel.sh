@@ -7,6 +7,8 @@
 #   -> <data dir>/aosp/src/vendor/anybook/g14-kernel/   (never committed; reflink copies)
 # Checks every image against the dist's images.json, so a bzImage and a system_dlkm from different builds
 # (MODULE_SIG_PROTECT rejects that at boot) cannot be staged together. Writes PROVENANCE.txt.
+# Checks the firmware staging against this checkout's list (kernel/firmware/anybook-amd-subset.tsv): a packaging made
+# before the list changed would give an image without the new files, and nothing later compares the two.
 # When the dist's vendor_dlkm carries NVIDIA's open modules (ANAL-297), their GSP firmware is staged too, from
 # scripts/kernel-nvidia-open-firmware.py's output (G14_NVIDIA_FIRMWARE, default <packaging>/firmware-nvidia-open),
 # into firmware-nvidia-open/; every file must match kernel/firmware/anybook-nvidia-open.tsv. nvidia.ko without its
@@ -28,6 +30,10 @@ if docker ps --format '{{.Names}}' | grep -qx anybook-aosp-build; then
 fi
 [ -f "$K/images.json" ] || { echo "no packaging at $K: run scripts/kernel-g14-package.sh" >&2; exit 1; }
 [ -f "$FW/firmware.mk" ] || { echo "no firmware staging at $FW: run scripts/kernel-g14-package.sh" >&2; exit 1; }
+fwcheck=$(python3 "$R/scripts/kernel-g14-firmware.py" --subset "$R/kernel/firmware/anybook-amd-subset.tsv" --check "$FW") || {
+  printf '%s\n' "$fwcheck" >&2
+  echo "the firmware staging of $DIST is not this checkout's list. Make it again:" >&2
+  echo "  G14_LABEL=$DIST scripts/kernel-g14-package.sh --only firmware" >&2; exit 1; }
 
 files=(bzImage vendor_dlkm.img system_dlkm.img vendor_boot-ramdisk.lz4)
 for f in "${files[@]}"; do

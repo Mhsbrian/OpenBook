@@ -21,6 +21,8 @@ TESTS=(
   "python3 $R/tests/apps/native-builds-test.py"
   "python3 $R/tests/apps/chromium-desktop-test.py"
   "python3 $R/tests/g14-lock-test.py"
+  # The firmware staging is compared with the list before an image is built from it (scripts/g14-stage-kernel.sh).
+  "python3 $R/tests/kernel-firmware-check-test.py"
   # The Themes design's contrast pairs, on every palette its prototype holds (docs/themes-design.md §8).
   "python3 $R/scripts/ui/themes-contrast.py"
   # OpenBook Themes's model, serializer and apply plan (ANAL-488): needs kotlinc (the runner's, or the AOSP tree's).
