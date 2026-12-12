@@ -71,6 +71,8 @@ PRODUCT_COPY_FILES += \
 # Boot-time sysfs setup (the runtime-PM fallback for a dGPU nobody drives, EPP files for the power HAL), and on
 # userdebug ANAL-187's dGPU check (scripts/dgpu-power-check.sh).
 PRODUCT_PACKAGES += openbook-pc-setup
+# The modules a PC's hardware IDs ask for, after the fixed list (hwid/, docs/kernel.md "Loading by hardware ID").
+PRODUCT_PACKAGES += openbook-hwid
 PRODUCT_PACKAGES_DEBUG += \
     dgpu-power-check \
     openbook-pc-setup-test

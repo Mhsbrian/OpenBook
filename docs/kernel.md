@@ -266,8 +266,9 @@ topic docs (`graphics-amd.md`, `g14-audio-net.md`, `power-input.md`). The curren
   - The 5 vmlinux differences are listed in [Equivalence differences](#equivalence-differences). Adding the card
     reader and backlight modules added no new ones. Each is the same pattern Google's own Intel vendor build has,
     since that build ships `i2c-smbus.ko`, `snd-ctl-led.ko`, `snd-hda-intel.ko` and HID vendor modules too.
-- **Firmware subset: 230 files, 66.9 MB, all redistributable.** It began with 131 files; ANAL-175 added the GA403WR
-  speaker tuning (137), and ANAL-564 the Radeon firmware of the other Ryzen APU families back to Ryzen 2000 (230).
+- **Firmware subset: 394 files, 138.1 MB, all redistributable.** It began with 131 files; ANAL-175 added the GA403WR
+  speaker tuning (137), ANAL-564 the Radeon firmware of the other Ryzen APU families back to Ryzen 2000 (230), and
+  ANAL-557 the firmware of the network cards whose drivers load by hardware ID (394).
   Source: linux-firmware `38c1a709` (2026-10-16). Each file's licence is recorded from WHENCE. Details are in
   [Firmware](#firmware-subset).
 
@@ -314,11 +315,12 @@ because `repo sync` resets `common` to the pin. `scripts/kernel-g14-package.sh` 
 | `kernel/patches/common/0003-…` | commit on `common` | `gki/x86_64/symbols/anybook_amd`, added to `x86_64_additional_kmi_symbol_lists` |
 | `kernel/patches/common/0004-…`, `0005-…` | commits on `common` | the symbols nouveau and NVIDIA's open modules need ([nouveau](#nouveau-and-the-33-kmi-symbols-it-needs-anal-239-2026-10-24), [NVIDIA](#nvidias-open-kernel-modules-and-the-61-kmi-symbols-they-need-anal-297-in-openbook-since-anal-319)) |
 | `kernel/patches/common/0006-…`, `0007-…`, `0008-…` | commits on `common` | the firmware framebuffer: its device and the aperture helpers built in, Android's pixel formats in the sysfb drivers, and the symbols efidrm needs ([efidrm](#efidrm-and-the-26-kmi-symbols-it-needs-anal-546-2026-12-09)) |
+| `kernel/patches/common/0009-…` | commit on `common` | the symbols the drivers loaded by hardware ID need ([below](#the-drivers-loaded-by-hardware-id-and-the-304-kmi-symbols-they-need-anal-557-2026-12-11)) |
 | `kernel/patches/build-kernel/0001` | commit on `build/kernel` | the deny-list exception NVIDIA's modules need (below) |
 | `kernel/patches/nouveau/`, `kernel/patches/nvidia-open/` | the external module trees | pins and patches for nouveau and NVIDIA's open modules |
 | `kernel/devices/anybook/BUILD.bazel` | `devices/anybook/` | Kleaf mixed build: `kernel_build` with `base_kernel = //common:kernel_x86_64`, plus `kernel_abi`, `kernel_modules_install`, the G14 images and dist |
 | `kernel/devices/anybook/anybook_amd.fragment`, `anybook_nvidia.fragment` | `devices/anybook/` | the vendor-module fragments (`post_defconfig_fragments`); Kleaf checks every line after `olddefconfig` |
-| `kernel/devices/anybook/g14/` | `devices/anybook/g14/` | the G14 module set (`modules.tsv`) and the lists generated from it, `vendor_dlkm` packing and labels ([Module set](#module-set-1)) |
+| `kernel/devices/anybook/g14/` | `devices/anybook/g14/` | the G14 module set (`modules.tsv`) and the lists generated from it, the soft dependencies (`modules.softdep`), a copy of the hardware-ID alias table (`modules.hwid`), `vendor_dlkm` packing and labels ([Module set](#module-set-1), [Loading by hardware ID](#loading-by-hardware-id)) |
 | `kernel/devices/anybook/nvidia/`, `nvidia_open/` | `devices/anybook/` | Kleaf build files for nouveau and NVIDIA's open modules |
 | `kernel/devices/anybook/lid_guard/` | `devices/anybook/` | `openbook_lid_guard`: keeps a closed laptop dark across suspend-to-idle resumes (ANAL-235) |
 | `kernel/devices/anybook/sleep_diag/` | `devices/anybook/` | `openbook_sleep_diag`: S0i3 diagnostics, test only (ANAL-257) |
@@ -367,6 +369,10 @@ Everything below is `=m` unless stated otherwise.
 | Audio, HDA | `SND_HDA_INTEL`, `SND_HDA_GENERIC`, `SND_HDA_CODEC_REALTEK`/`ALC269`, `SND_HDA_CODEC_HDMI`/`_ATI`, `SND_HDA_SCODEC_CS35L56_I2C`, `SND_HDA_PATCH_LOADER=y` | ALC285 (the ALC269 family module), 2× CS35L56 amplifiers, HDMI/DP audio. The menu builds the other Realtek codec modules too, as Google's Intel build does |
 | Audio, ACP | `SND_SOC_AMD_PS`/`_PS_MACH`, `SND_SOC_AMD_ACP_COMMON`/`_ACP_PCI`, `SND_AMD_ASOC_ACP70`, `SND_SOC_AMD_LEGACY_MACH`, `SND_SOC_SOF_TOPLEVEL=y`, `SND_SOC_SOF_PCI`, `SND_SOC_SOF_AMD_TOPLEVEL`/`REMBRANDT`/`ACP63`/`ACP70`, `SND_SOC_AMD_SOF_MACH` | Internal DMIC on ACP 7.x. `snd_pci_ps` binds when `acp-config` has no DMI quirk for the machine; quirked machines use the SOF or generic ACP driver, so all three are built. The machine drivers pull in a few Chromebook codec modules (rt5682, nau8821, max98357a, …) |
 | Wi-Fi, BT | `CFG80211`, `MAC80211`, `MT7921E`, `MT7925E`, `RTW89` with 8851BE/8852AE/8852BE/8852CE/8922AE, `BT_HCIBTUSB` with `_MTK=y` | MT7925 (GA403WR), MT7921/MT7922 and the Realtek Wi-Fi 6/6E/7 cards that ship in other AMD laptops. cfg80211, mac80211 and btusb are vendor modules, as in Google's own Intel build; `bluetooth.ko` and `rfkill.ko` come from the GKI |
+| Other laptops' Wi-Fi | `IWLWIFI`, `IWLMVM`, `IWLMLD`; `ATH10K`, `ATH10K_PCI`, `ATH11K`, `ATH11K_PCI`, `ATH12K`; `RTW88` with 8822BE/8822CE/8723DE/8821CE | Intel AX200 to BE200, Qualcomm QCA6174 to WCN7850, Realtek's Wi-Fi 5 cards. Not in the fixed list: loaded where the card is ([Loading by hardware ID](#loading-by-hardware-id)). The ath drivers bring `mhi`, `qrtr`, `qrtr-mhi`, `qmi_helpers` and `michael_mic`. `IWLDVM` stays off |
+| Other laptops' Ethernet | `R8169`, `REALTEK_PHY` | RTL8111/8168, RTL8125, RTL8126. Loaded by ID. The USB adapters' drivers are GKI modules already |
+| Other laptops' pointers | `MOUSE_PS2` with `MOUSE_PS2_ELANTECH=y`; `RMI4_CORE`, `RMI4_SMB` with F03, F11, F12, F30 and F3A | PS/2 touchpads and TrackPoints; Synaptics RMI4 over SMBus, which no AMD laptop can use yet (same section). Loaded by ID |
+| CPU frequency | `X86_ACPI_CPUFREQ` | For CPUs that amd-pstate does not drive: Zen and Zen+ laptops, and firmware without CPPC. Loaded by ID; refuses to load where amd-pstate runs |
 | Memory, firmware | `DMABUF_HEAPS_SYSTEM`, `EFIVAR_FS` | the system DMA-BUF heap and efivarfs as vendor modules ([follow-up](#follow-up-2026-10-17-system-dma-buf-heap-efivarfs-gpu-reset)) |
 | Signing | `# CONFIG_MODULE_SIG_ALL is not set` | Build-time only. The device build's key would mean nothing to the GKI's vmlinux anyway |
 
@@ -397,10 +403,31 @@ plus the cited licence files and `WHENCE` to `~/anybook/kernel/firmware/anybook-
 | Licence (WHENCE) | Files | MB | For |
 |---|---|---|---|
 | `LICENSE.amdgpu` (redistributable) | 165 | 29.6 | Radeon graphics of the Ryzen APU families from Raven (Ryzen 2000) to Strix Halo and Krackan Point: the table below |
-| `LICENCE.rtlwifi_firmware.txt` (redistributable) | 30 | 26.7 | rtw89 Wi-Fi and the matching `rtl_bt` Bluetooth files |
+| `LICENCE.rtlwifi_firmware.txt` (redistributable) | 50 | 27.6 | rtw89 and rtw88 Wi-Fi, the matching `rtl_bt` Bluetooth files, and r8152's `rtl_nic` files |
 | `LICENSE.amdnpu` (redistributable) | 12 | 4.2 | XDNA NPU (1502_00, 17f0_10, 17f0_11) |
 | `LICENCE.mediatek` (redistributable) | 11 | 6.2 | MT7925, MT7921, MT7922 Wi-Fi and BT |
 | `LICENSE.cirrus` (redistributable) | 12 | 0.2 | CS35L56 tuning for SSIDs 1043:1b13 (GA403U) and 1043:1024 (GA403WR, WHENCE links to the 10431044 files) |
+| `LICENSE.QualcommAtheros_ath10k` (redistributable) | 29 | 42.4 | ath10k (QCA6174, QCA9377), ath11k (QCA6390, WCN6855) and ath12k (WCN7850) Wi-Fi, each with the notice file next to it |
+| `LICENSE.QualcommAtheros_ath10k` and `NOTICE.qca` (redistributable) | 38 | 1.1 | Qualcomm Bluetooth on USB: `qca/rampatch_usb_*`, `nvm_usb_*` |
+| `LICENCE.ibt_firmware` (redistributable) | 34 | 13.6 | Intel Bluetooth of the AX200, AX201, AX210, AX211 and BE200 |
+| `LICENCE.iwlwifi_firmware` (redistributable) | 11 | 13.1 | Intel Wi-Fi: one firmware per chip for the AX200, AX201, AX210, AX211 and BE200, and their `.pnvm` |
+| `LICENSE.r8169` (redistributable) | 32 | 0.1 | Realtek Ethernet (r8169) |
+
+**Network cards loaded by hardware ID (ANAL-557): 164 files, 71.2 MB.** Most of these drivers declare patterns or
+names linux-firmware does not have, so every rule is an `extra` with the reasoning next to it in the rules file.
+- **One Wi-Fi firmware per Intel chip:** the newest file linux-firmware has inside the API range this 6.18 driver
+  accepts: 77 for the AX200 and the AX201 on older platforms, 89 for the AX210, AX211 and the AX201 on newer ones,
+  101 for the BE200. The names the driver declares (API 100, core 99) are above what linux-firmware carries for most
+  of them; it walks down to these.
+- **One per Qualcomm chip too:** ath10k's highest firmware API, and no SDIO files; ath11k and ath12k without the
+  `nfa765` and `ncm865` variants, which the drivers pick from a device tree.
+- **Links cost their size.** WCN6855 hw2.1 is four links to hw2.0 (12.8 MB) and the AX201's Bluetooth is nine links
+  to one file (7.2 MB); staging copies them as files.
+- **Checked against the drivers:** every name of `modinfo -F firmware` for `ath10k_pci`, the four `rtw88` chip
+  modules, `r8169` and `r8152` that linux-firmware has for these chips is in the list, apart from the older
+  firmware APIs left out on purpose.
+- **38 of them reach the image as AOSP's copy,** not as the listed bytes: see
+  [Firmware staging](#firmware-staging).
 
 **Radeon firmware, by line of the rules file.** Each line keeps what the built `amdgpu.ko` declares
 (`modinfo -F firmware`) for its families. The families and their IP versions are the kernel's own table,
@@ -551,6 +578,25 @@ The basic display: a desktop on the framebuffer the UEFI firmware set up, for a 
   a native driver.
 - **Not built:** `simpledrm` and `vesadrm`. OpenBook boots through UEFI, where the firmware's framebuffer is the
   EFI one.
+
+### The drivers loaded by hardware ID and the 304 KMI symbols they need (ANAL-557, 2026-12-11)
+
+Drivers for the network cards and pointers of other laptops: 31 vendor modules, none of them in the fixed list
+([Loading by hardware ID](#loading-by-hardware-id) has the modules and how they load).
+
+- **Fragment only.** Every option goes from unset to `m`, or is a bool inside one of those modules. The GKI's own
+  `.config` (the dist's `dot_config`) is identical to the one before.
+  - **One existing module changes:** `IWLWIFI_LEDS` (no prompt, default y) selects `MAC80211_LEDS`, so `mac80211.ko`
+    registers its LED triggers on every PC, the G14 included.
+- **Patch 0009** adds 304 symbols to `anybook_amd`: 300 for the 31 modules and 4 LED trigger calls for mac80211.
+  - 34 become exports of the trimmed GKI: 15 for psmouse (PS/2, serio, input and attribute-group calls), 7
+    device-tree calls the ath drivers reference, and 12 socket, crypto, locking and device calls for qrtr, mhi,
+    michael_mic and the rest.
+  - 270 were exported already: 245 are on other x86_64 lists, 25 the GKI keeps because its own modules use them.
+  - No existing export is removed and no CRC changes (`vmlinux.symvers`: 4817 exports before, 4851 after).
+  - The list is add-only, as before: Kleaf's regenerated list also gains 48 symbols that only NVIDIA's modules use
+    when built without trimming, and those are not taken.
+- Release string `6.18.21-android17-5-g6b1cf82c74a0`.
 
 ## Booting in Cuttlefish with our AOSP 17 userspace (ANAL-172)
 
@@ -724,7 +770,7 @@ modules and OpenBook's own; `kernel/devices/anybook/g14/modules.tsv` is the curr
   the "Build time autogenerated kernel key". That certificate's DER bytes are in `vmlinux`, and the kernel logs it at
   boot (`Loaded X.509 cert '…'`). The vendor modules are unsigned, as they must be under `MODULE_SIG_PROTECT` (they may
   use only KMI-listed symbols). The `bzImage` and `system_dlkm` come from the same Kleaf action.
-- **Firmware: 230 files in the `/vendor/firmware` layout, plus the 5 licence files WHENCE cites**
+- **Firmware: 394 files in the `/vendor/firmware` layout, plus the 10 licence files WHENCE cites**
   (`firmware/firmware-manifest.md`). See [Firmware staging](#firmware-staging).
 
 ### Module set
@@ -768,12 +814,101 @@ into the GKI:
 | | Bare metal (`bm`) | VM (`vm`) |
 |---|---|---|
 | First stage | none | `virtio_pci_legacy_dev`, `virtio_pci_modern_dev`, `virtio_pci`, `virtio_blk` (GKI) and `virtio_dma_buf`, `virtio-gpu`, `virtio_input` |
-| `vendor_dlkm` `modules.load` | everything except the VM drivers | the same minus the virtio ones (first stage) and `asus-nb-wmi` |
+| `vendor_dlkm` `modules.load` | everything except the VM drivers and the modules loaded by hardware ID | the same minus the virtio ones (first stage) and `asus-nb-wmi` |
 | `modules.blocklist` | `virtio-gpu`, `virtio_dma_buf`, `virtio_input` | `asus-nb-wmi` (-ENODEV without the ASUS WMI GUID) |
 
 Both variants also blocklist the modules that init or the lab load on purpose: nouveau and NVIDIA's
 (`docs/nvidia-open.md`), and `efidrm` with `drm_sysfb_helper`, which init loads only after the GPU probe chose the
 basic display.
+
+### Loading by hardware ID
+
+The fixed list above is the G14's. Drivers for other laptops' network cards and pointers load only where the
+hardware is, by its ID, and only after the fixed list is done. Two loaders, one after the other:
+
+| | Fixed list | By hardware ID |
+|---|---|---|
+| Service (`init.openbook.rc`) | `vendor.openbook.dlkm`: `modprobe -a` on `modules.load` | `vendor.openbook.hwid-cold`, then `vendor.openbook.hwid`: `/vendor/bin/openbook-hwid` |
+| What it loads | every module of `modules.load`, in that order, on every PC | a module of `modules.hwid` when a device's modalias matches one of its aliases |
+| Modules | 137 (state `load` in `modules.tsv`) | 37 (state `id`): 31 vendor, 6 GKI |
+| When | `early-init`, blocking | cold pass: blocking, right after the fixed list's service has exited; hot pass: from then on |
+
+- **`modules.hwid` is the loader's own alias table.** `pack_vendor_dlkm.py` writes it from depmod's aliases of the
+  `id` modules only (`g14/vendor_dlkm.hwid.list`): 508 lines. `modules.alias` keeps the fixed-list modules'
+  aliases and nothing of these, so nothing else that reads it (`modprobe` by alias) can reach them. The table has no
+  alias of a fixed-list module, so an ID can never load or reorder one: those are loaded already when the cold pass
+  starts, and appear here only as dependencies.
+- **ueventd is not involved.** It loads no modules on OpenBook, as before.
+- **The cold pass** reads every `modalias` file under `/sys/devices`, sorts the devices by path, and asks libmodprobe
+  for each matching module by name. Dependencies, soft dependencies, options and the blocklist are the image's own
+  (`modules.dep`, `modules.softdep`, `modules.options`, `modules.blocklist`). init waits for it, so the network
+  drivers are in before the Wi-Fi and Bluetooth HALs start.
+- **The hot pass** opens the kernel's uevent socket, makes the same pass once (a device that appeared in between is
+  seen by one of the two), then loads on every `add` event that carries a `MODALIAS`: a USB Ethernet adapter, a
+  dock, a device a just-loaded driver created (`mhi` channels for `qrtr-mhi`). When the socket overflows it reads
+  every device again.
+- **A module that fails is logged and skipped:** libmodprobe's line with the path and the kernel's error, then
+  `openbook-hwid: <module> for <modalias> did not load; skipped`. The same process does not try it again. Nothing
+  else stops.
+- **`request_module` is off** (`CONFIG_MODPROBE_PATH=""`, Android's default), so what a driver asks the kernel to
+  fetch never arrives. Each such helper has its own path:
+
+  | Driver | Asks for | Gets it by |
+  |---|---|---|
+  | `iwlwifi` | its op mode, `iwlmvm` or `iwlmld` (`iwl-drv.c`) | `softdep iwlwifi post: iwlmvm iwlmld` |
+  | `ath11k`, `ath12k` | `net-pf-42`: the QMI socket's family, `qrtr` (`net/socket.c`) | `softdep … pre: qrtr-mhi`, which depends on `qrtr` and `mhi` |
+  | `ath11k`, `ath12k` | `crypto-michael_mic` for TKIP (`dp_rx.c`) | `softdep … pre: michael_mic` |
+  | `r8169` | the PHY's driver, by phylib; without it the probe fails | its own `MODULE_SOFTDEP("pre: realtek")`, which depmod writes to `modules.softdep` |
+
+  The soft dependencies are `g14/modules.softdep`, appended to depmod's own. `modlists check` fails when one names a
+  module the image does not carry.
+- **SELinux:** the loader runs as `openbook_hwid` (`sepolicy/vendor/openbook_hwid.te`): load modules from
+  `/vendor/lib/modules` and `/system/lib/modules`, read sysfs, hold the uevent socket, write the kernel log.
+- **Capabilities: `SYS_MODULE`, and `NET_ADMIN` for one module.** A module's init runs as the process that loads
+  it. `qrtr`'s binds the QRTR control port, which the kernel gives only to `CAP_NET_ADMIN`; without it `qrtr.ko`
+  fails with `EACCES` and ath11k and ath12k never reach their firmware. The VM's `load` check found this. The
+  loader itself opens no network socket.
+- **Where the lines are.** Everything is in the kernel log, tag `openbook-hwid`:
+  `<modalias> (<sysfs path>) asks for <module>`, libmodprobe's `Loaded kernel module <path>`, and one summary per
+  pass: `cold pass: N modaliases read, A modules asked for, L loaded, F failed, T ms`.
+- **Try an ID by hand:** `openbook-hwid match <modalias>…` prints the modules the table gives and loads nothing;
+  `--dry-run cold` says what a pass would load; `openbook-hwid load <modalias>…` (root) loads what the ID asks for
+  as if the device were there, which checks the modules and their dependencies without the hardware.
+- **The VM check** is `scripts/g14-qemu.sh <img> <run> scripts/installer/expect-g14-hwid.json`: the state after
+  boot, QEMU's PS/2 mouse, a USB network adapter plugged in through QEMU's monitor, a replayed `add` event after
+  `rmmod psmouse`, and `load` with one ID per card in the loader's own SELinux domain. `scripts/installer/hwid-order.py`
+  reads a boot's kernel log: the fixed list's lines in order, the loader's first line after that service's exit, and,
+  with `--before`, the same list as an image without the loader.
+  - Run on 2026-12-12 on two images of the same tree: the fixed list's 140 `Loaded kernel module` lines are the
+    same, in the same order, with and without the loader, and the only module more after boot is `psmouse`. The cold
+    pass took 15 ms for 73 modaliases, and the service 27 ms as init counts it. No SELinux denial names the loader.
+
+**What is loaded by ID.**
+
+| Hardware | Modules | Notes |
+|---|---|---|
+| Intel Wi-Fi 6/6E/7: AX200, AX201, AX210, AX211, BE200 | `iwlwifi`, then `iwlmvm` and `iwlmld` | `iwlmld` is the op mode for BE200 and newer; `iwldvm` (pre-2013 cards) is not built. `IWLWIFI_LEDS` selects `MAC80211_LEDS`, so `mac80211.ko` gains its LED triggers on every PC |
+| Qualcomm Wi-Fi 5: QCA6174, QCA9377 | `ath10k_pci` (`ath10k_core`, `ath`) | |
+| Qualcomm Wi-Fi 6/6E: QCA6390, WCN6855 | `ath11k_pci` (`ath11k`, `mhi`, `qmi_helpers`, `qrtr`, `qrtr-mhi`, `michael_mic`) | |
+| Qualcomm Wi-Fi 7: WCN7850 | `ath12k` (the same helpers) | |
+| Realtek Wi-Fi 5: RTL8822BE, RTL8822CE, RTL8821CE, RTL8723DE | `rtw88_<chip>e` (`rtw88_<chip>`, `rtw88_pci`, `rtw88_core`) | |
+| Realtek Ethernet: RTL8111/8168, RTL8125, RTL8126 | `r8169`, `realtek` | |
+| USB Ethernet adapters and docks | `r8152`, `ax88179_178a`, `asix`, `cdc_ether`, `cdc_ncm`, `aqc111` | GKI modules, in `system_dlkm`; nothing loaded them before |
+| PS/2 touchpads and TrackPoints | `psmouse` | Synaptics, ALPS, Elantech, TrackPoint and the rest of its protocols |
+| Synaptics RMI4 over SMBus | `rmi_smbus`, `rmi_core` | **Cannot bind on an AMD laptop yet:** psmouse creates the SMBus device only on an adapter with host notify, and `i2c-piix4` has none (`i2c-i801` is Intel's). Such touchpads stay in PS/2 mode. The same holds for Elantech's SMBus mode |
+| CPUs that amd-pstate does not drive | `acpi-cpufreq` | Asked for on every PC, by the `acpi-cpufreq` platform device. Where amd-pstate is the cpufreq driver it refuses with `-ENODEV` and nothing stays loaded: one logged failure per pass, cold and hot. Expected on the G14 |
+
+- **Not taken: serial Qualcomm Bluetooth (`hci_uart`).** The UART of an AMD laptop (AMDI0020) needs
+  `SERIAL_8250_DW`, which this kernel does not build, so it would need more than a load by ID. USB Bluetooth of the
+  same cards goes through `btusb`, which is in the fixed list.
+- **Not run on hardware.** None of these cards is in the G14 or the build host, so each is "driver and firmware
+  present" ([`HARDWARE.md`](HARDWARE.md), "Other AMD laptops"). Checked in a VM: the two loaders' order, `psmouse`
+  for QEMU's PS/2 mouse in the cold pass, `cdc_ether` for a hot-added USB network adapter, and `iwlwifi` bringing
+  `iwlmvm` and `iwlmld` with it.
+- **Host test:** `tests/hwid/alias-table-test.sh` runs the loader's matcher on `g14/modules.hwid`, the committed
+  copy of the table, with real modaliases (`tests/hwid/modaliases.tsv`): each card gives exactly its module, and
+  the G14's own IDs give nothing but `acpi-cpufreq`. `modlists check` fails when the copy is not the table the dist
+  built.
 
 ### How the images are built
 
@@ -787,7 +922,9 @@ basic display.
    - only the vendor `.ko` files, flat in `lib/modules/`;
    - a `modules.dep` with absolute paths, `/vendor/lib/modules/x.ko` for vendor modules and `/system/lib/modules/x.ko`
      for the GKI modules they need;
-   - `modules.load`, `modules.blocklist` and `modules.alias`.
+   - `modules.load`, `modules.blocklist` and `modules.alias`;
+   - `modules.softdep`, depmod's with `g14/modules.softdep` appended, and `modules.hwid`, the aliases of the modules
+     loaded by hardware ID, which `modules.alias` leaves out ([Loading by hardware ID](#loading-by-hardware-id)).
 
    The image shrank from 68.2 to 50.9 MiB.
 2. **Kleaf's default labels make every vendor module fail under enforcing SELinux.** Kleaf labels `.ko` files
@@ -806,13 +943,32 @@ per-boot ones (slot, AVB state, `boot_part_uuid`), as in `docs/installer.md` §2
 
 `scripts/kernel-g14-firmware.py` copies the subset into `vendor/firmware/<linux-firmware path>`. WHENCE links become
 regular files, because `PRODUCT_COPY_FILES` copies files. It checks every file's sha256 against the subset list and its
-git blob against linux-firmware `38c1a709`, copies the 5 licence files the WHENCE entries cite to
+git blob against linux-firmware `38c1a709`, copies the 10 licence files the WHENCE entries cite to
 `vendor/firmware/LICENSES/`, and writes `firmware.mk` and the manifest (`firmware-manifest.{md,tsv,json}`: path,
 size, sha256, source path and URL, WHENCE driver, licence, requesting module, used by the GA403WR or not).
 
-- **230 files, 66.9 MB.** The GA403WR uses 24 of them (6.9 MB): GC 11.5.0, PSP 14.0.0, DCN 3.5, SDMA 6.1.0, VCN 4.0.5,
+- **394 files, 138.1 MB.** The GA403WR uses 24 of them (6.9 MB): GC 11.5.0, PSP 14.0.0, DCN 3.5, SDMA 6.1.0, VCN 4.0.5,
   VPE 6.1.0, UMSCH 4.0.0, NPU `17f0_10`, MT7925 Wi-Fi and Bluetooth, and the CS35L56 `10431024-spkid1` set. The 93
   files ANAL-564 added are 14.3 MB on disk and made `vendor.img` 6.6 MB larger (erofs compresses them).
+- **What ANAL-557 added to the image,** measured on two builds of the same tree, with and without it:
+  `/vendor/firmware` 66.6 → 137.8 MB on disk; `vendor.img` 165.4 → 203.1 MB (+37.7 MB); `vendor_dlkm.img` 94.8 →
+  108.2 MB (+13.4 MB, the 31 modules); `system_dlkm.img` the same size; the sparse `super.img` 1489.6 → 1540.3 MB
+  (+50.6 MB).
+- **47 of the paths are AOSP's in the image.** AOSP 17 imports some linux-firmware files itself
+  (`external/linux-firmware`, linux-firmware `0d347a3f`, 2026-04-23), and Soong owns their `/vendor/firmware`
+  paths whether or not a product installs them: a `PRODUCT_COPY_FILES` entry for the same path stops the build.
+  The product (`device/anybook/g14/anybook_g14_x86_64.mk`) drops the staged copy of those paths and takes AOSP's
+  modules:
+  - 9 MediaTek files (ANAL-179), all different from the list's;
+  - 38 of ANAL-557's: Intel Bluetooth (22), iwlwifi for the AX201 on QuZ, the AX211 and the BE200 with their
+    `.pnvm` (5), RTL8822CU Bluetooth (2), r8152 (7) and rtw88's 8822C (2). 22 are the same bytes as the list's; 16
+    are older builds under the same names, so the same firmware API: the 11 Intel Bluetooth `.sfi`, 3 iwlwifi
+    files, `rtl_bt/rtl8822cu_fw.bin` and `rtl_nic/rtl8153a-4.fw`.
+
+  So the image has 369 files with the list's sha256 and 25 with AOSP's, plus what AOSP's layout adds: the five
+  iwlwifi files under `intel/iwlwifi/` with a link at the name the driver asks for, and `rtl_bt/rtl8761bu_config.bin`,
+  which `rtl8822cu_config.bin` links to. With the regulatory database that is 402 files in `/vendor/firmware`. The
+  live image's licence check (`scripts/installer/mklive.py`) knows these paths and found no file without a licence.
 - **The CS35L56 `10431024` tuning is not missing.** linux-firmware's git tree has no files by that name, but WHENCE
   (lines 9731–9736) creates them as links to the `10431044` tuning and `CS35L56_Rev3.11.16.wmfw`. They are staged. A
   fresh fetch of linux-firmware on 2026-10-16 still ended at `38c1a709`.

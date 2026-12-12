@@ -283,11 +283,16 @@ def firmware_licences(vendor_img, w, manifests):
     unmatched, rows = [], []
     for rel in files:
         lic = known.get(rel)
+        # AOSP's own linux_firmware_* modules (external/linux-firmware) for the paths Soong owns:
         if lic is None and rel.startswith("mediatek/"):
-            lic = "LICENCE.mediatek"  # AOSP's linux_firmware_mt79xx modules (external/linux-firmware)
+            lic = "LICENCE.mediatek"
+        if lic is None and rel.startswith("intel/iwlwifi/"):
+            lic = known.get(os.path.basename(rel))  # the file is here, a link at the name the driver asks for
+        if lic is None and rel == "rtl_bt/rtl8761bu_config.bin":
+            lic = known.get("rtl_bt/rtl8822cu_config.bin")  # which AOSP installs as a link to this file
         if lic is None and rel.startswith("regulatory.db"):
             lic = "LICENSE.wireless-regdb"  # cfg80211's database from external/wireless-regdb (wifi/wifi.mk)
-        if lic is None or lic not in lic_names:
+        if lic is None or not set(lic.split()) <= lic_names:  # WHENCE names two files for some (ath11k: licence and notice)
             unmatched.append(rel)
         rows.append((rel, os.path.getsize(f"{fw}/{rel}"), sha256(f"{fw}/{rel}"), lic or "?"))
     return fw, files, licences, rows, unmatched

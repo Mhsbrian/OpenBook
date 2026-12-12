@@ -85,7 +85,8 @@ def resolve(f, whence, tree):
 
 
 def licence_files(licence):
-    return sorted({f.rstrip(".") for f in re.findall(r"\b(LICEN[CS]E[\w.\-]*|GPL-[23])", licence)})
+    """The files a WHENCE licence line cites: LICENCE.x, LICENSE.x, GPL-2, and a NOTICE.x named with one."""
+    return sorted({f.rstrip(".") for f in re.findall(r"\b(LICEN[CS]E[\w.\-]*|NOTICE\.[\w.\-]*|GPL-[23])", licence)})
 
 
 def main():

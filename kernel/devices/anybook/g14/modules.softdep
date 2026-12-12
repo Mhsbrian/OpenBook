@@ -1,0 +1,15 @@
+# Soft dependencies for vendor_dlkm, appended to the ones depmod extracts from the modules (r8169's own
+# "pre: realtek" is one of those). libmodprobe loads "pre:" modules before the module and "post:" ones after it.
+#
+# This kernel never fetches a module by itself: request_module() needs a modprobe path and CONFIG_MODPROBE_PATH is
+# empty. Every helper a driver would get that way is named here instead (ANAL-557, docs/kernel.md "Loading by
+# hardware ID"):
+#   iwlwifi  reads the card's firmware, then asks for iwlmvm (up to AX211) or iwlmld (BE200 and newer) with
+#            request_module_nowait (iwl-drv.c). Which one is not known before the firmware is read, so both are
+#            loaded; the one the card needs starts it when it registers.
+#   ath11k,  open a QMI socket to the card's firmware (AF_QIPCRTR, which the socket layer would fetch as net-pf-42),
+#   ath12k   and allocate the "michael_mic" digest by name when a station joins (the crypto layer would fetch
+#            crypto-michael_mic). qrtr-mhi brings qrtr and mhi.
+softdep iwlwifi post: iwlmvm iwlmld
+softdep ath11k pre: michael_mic qrtr-mhi
+softdep ath12k pre: michael_mic qrtr-mhi

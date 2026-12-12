@@ -1,0 +1,139 @@
+# Device IDs for tests/hwid/alias-table-test.sh: modalias, the modules the image's alias table must give for it in
+# table order ("-" for none), and what the device is. Tab-separated.
+#
+# Other laptops' cards: vendor and device IDs are the cards'; subsystem IDs are examples unless marked "read from".
+pci:v00008086d00002725sv00008086sd00000024bc02sc80i00	iwlwifi	Intel AX210, read from the build host's card
+pci:v00008086d00002723sv00008086sd00000084bc02sc80i00	iwlwifi	Intel AX200, the card of the GA401QH in GitHub #44
+pci:v00008086d0000A0F0sv00008086sd00000074bc02sc80i00	iwlwifi	Intel AX201
+pci:v00008086d000051F0sv00008086sd00000094bc02sc80i00	iwlwifi	Intel AX211
+pci:v00008086d0000272Bsv00008086sd000000F4bc02sc80i00	iwlwifi	Intel BE200
+pci:v000017CBd00001103sv000017AAsd00009309bc02sc80i00	ath11k_pci	Qualcomm WCN6855, QCA2066
+pci:v000017CBd00001101sv00001A56sd0000A501bc02sc80i00	ath11k_pci	Qualcomm QCA6390
+pci:v000017CBd00001107sv000017AAsd0000E0E9bc02sc80i00	ath12k	Qualcomm WCN7850
+pci:v0000168Cd0000003Esv000017AAsd00003044bc02sc80i00	ath10k_pci	Qualcomm QCA6174
+pci:v0000168Cd00000042sv000017AAsd00004035bc02sc80i00	ath10k_pci	Qualcomm QCA9377
+pci:v000010ECd0000C822sv000017AAsd0000C123bc02sc80i00	rtw88_8822ce	Realtek RTL8822CE
+pci:v000010ECd0000C821sv000017AAsd0000C024bc02sc80i00	rtw88_8821ce	Realtek RTL8821CE
+pci:v000010ECd0000D723sv000017AAsd0000D728bc02sc80i00	rtw88_8723de	Realtek RTL8723DE
+pci:v000010ECd0000B822sv000017AAsd0000B023bc02sc80i00	rtw88_8822be	Realtek RTL8822BE
+pci:v000010ECd00008168sv000017AAsd00005081bc02sc00i00	r8169	Realtek RTL8111/8168 Ethernet
+pci:v000010ECd00008125sv00001043sd000087D7bc02sc00i00	r8169	Realtek RTL8125 2.5G Ethernet
+serio:ty01pr00id00ex00	psmouse	PS/2 auxiliary port (i8042), also QEMU's PS/2 mouse
+serio:ty05pr00id00ex00	psmouse	PS/2 pass-through port (a TrackPoint behind a touchpad)
+i2c:rmi4_smbus	rmi_smbus	the SMBus device psmouse creates for a Synaptics touchpad
+mhi:IPCR	qrtr_mhi	the MHI channel of a Qualcomm card once its firmware runs
+usb:v0BDAp8153d3000dc00dsc00dp00icFFiscFFip00in00	r8152	Realtek RTL8153 USB Ethernet, vendor interface
+usb:v0BDAp8156d3100dc00dsc00dp00icFFiscFFip00in00	r8152	Realtek RTL8156 USB 2.5G Ethernet, vendor interface
+usb:v0B95p1790d0100dc00dsc00dp00icFFiscFFip00in00	ax88179_178a	ASIX AX88179 USB Ethernet
+usb:v0B95p772Bd0001dc00dsc00dp00icFFiscFFip00in00	asix	ASIX AX88772B USB Ethernet
+usb:v2ECApC101d0101dc00dsc00dp00icFFiscFFip00in00	aqc111	Aquantia AQC111 USB 5G Ethernet
+usb:v17EFp7205d3003dc00dsc00dp00ic02isc0Dip00in00	r8152,cdc_ncm	a Lenovo dock's RTL8153 in its NCM configuration: r8152 lists the dock, cdc_ncm the class; r8152 is first
+usb:v12D1p15C1d0100dcEFdsc02dp01ic02isc0Dip00in00	cdc_ncm	a CDC NCM adapter matched by class alone (example IDs)
+usb:v0525pA4A2d0000dc02dsc00dp00ic02isc06ip00in00	cdc_ether	QEMU's usb-net, read from the VM check (Linux gadget IDs, CDC Ethernet class)
+#
+# The G14 (GA403WR), rebuilt from its 2026-10-16 hardware inventory: every PCI function, platform and ACPI device and
+# I2C client. USB interfaces are not in the inventory. Its firmware has _PCT, so the kernel makes an acpi-cpufreq
+# device: the module is asked for, and refuses to load next to amd-pstate. Nothing else is asked for.
+pci:v00001022d00001507sv00001022sd00001507bc06sc00i00	-	G14 PCI 00:00.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Root Com
+pci:v00001022d00001508sv00001022sd00001508bc08sc06i00	-	G14 PCI 00:00.2 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo IOMMU
+pci:v00001022d00001509sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:01.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Dummy Ho
+pci:v00001022d0000150Asv00001022sd0000150Abc06sc04i00	-	G14 PCI 00:01.1 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo PCIe USB
+pci:v00001022d00001509sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:02.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Dummy Ho
+pci:v00001022d0000150Bsv00001043sd00001024bc06sc04i00	-	G14 PCI 00:02.1 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo GPP Brid
+pci:v00001022d0000150Bsv00001043sd00001024bc06sc04i00	-	G14 PCI 00:02.2 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo GPP Brid
+pci:v00001022d0000150Bsv00001043sd00001024bc06sc04i00	-	G14 PCI 00:02.3 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo GPP Brid
+pci:v00001022d00001509sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:03.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Dummy Ho
+pci:v00001022d0000150Bsv00001043sd00001024bc06sc04i00	-	G14 PCI 00:03.1 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo GPP Brid
+pci:v00001022d00001509sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:08.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Dummy Ho
+pci:v00001022d0000150Csv00001022sd0000150Cbc06sc04i00	-	G14 PCI 00:08.1 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Internal
+pci:v00001022d0000150Csv00001022sd0000150Cbc06sc04i00	-	G14 PCI 00:08.2 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Internal
+pci:v00001022d0000150Csv00001022sd0000150Cbc06sc04i00	-	G14 PCI 00:08.3 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo Internal
+pci:v00001022d0000790Bsv00001043sd00001024bc0Csc05i00	-	G14 PCI 00:14.0 Advanced Micro Devices, Inc. [AMD] FCH SMBus Controller
+pci:v00001022d0000790Esv00001043sd00001024bc06sc01i00	-	G14 PCI 00:14.3 Advanced Micro Devices, Inc. [AMD] FCH LPC Bridge
+pci:v00001022d000016F8sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.0 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016F9sv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.1 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FAsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.2 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FBsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.3 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FCsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.4 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FDsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.5 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FEsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.6 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001022d000016FFsv00000000sd00000000bc06sc00i00	-	G14 PCI 00:18.7 Advanced Micro Devices, Inc. [AMD] Strix Data Fabric; Functi
+pci:v00001C5Cd00001F69sv00001C5Csd00001F69bc01sc08i02	-	G14 PCI 61:00.0 SK hynix PVC10 NVMe Solid State Drive (DRAM-less)
+pci:v000010ECd0000525Asv000010ECsd0000525AbcFFsc00i00	-	G14 PCI 62:00.0 Realtek Semiconductor Co., Ltd. RTS525A PCI Express Card Rea
+pci:v000014C3d00007925sv0000105Bsd0000E10Cbc02sc80i00	-	G14 PCI 63:00.0 MEDIATEK Corp. MT7925 802.11be 160MHz 2x2 PCIe Wireless Netw
+pci:v00001002d0000150Esv00001043sd000039A8bc03sc80i00	-	G14 PCI 65:00.0 Advanced Micro Devices, Inc. [AMD/ATI] Strix [Radeon 880M / 
+pci:v00001002d00001640sv00001002sd00001640bc04sc03i00	-	G14 PCI 65:00.1 Advanced Micro Devices, Inc. [AMD/ATI] Radeon High Definitio
+pci:v00001022d000017E0sv00001022sd000017E0bc10sc80i00	-	G14 PCI 65:00.2 Advanced Micro Devices, Inc. [AMD] Strix/Krackan/Strix Halo 
+pci:v00001022d0000151Esv00001043sd0000201Fbc0Csc03i30	-	G14 PCI 65:00.4 Advanced Micro Devices, Inc. [AMD] Device
+pci:v00001022d000015E2sv00001022sd000015E2bc04sc80i00	-	G14 PCI 65:00.5 Advanced Micro Devices, Inc. [AMD] Audio Coprocessor
+pci:v00001022d000015E3sv00001043sd00001024bc04sc03i00	-	G14 PCI 65:00.6 Advanced Micro Devices, Inc. [AMD] Ryzen HD Audio Controller
+pci:v00001022d0000150Dsv00001022sd0000150Dbc13sc00i00	-	G14 PCI 66:00.0 Advanced Micro Devices, Inc. [AMD] Strix/Strix Halo PCIe Dum
+pci:v00001022d000017F0sv00001043sd000020CFbc11sc80i00	-	G14 PCI 66:00.1 Advanced Micro Devices, Inc. [AMD] Strix/Krackan/Strix Halo 
+pci:v00001022d0000151Fsv00001043sd0000201Fbc0Csc03i30	-	G14 PCI 67:00.0 Advanced Micro Devices, Inc. [AMD] Device
+pci:v00001022d0000151Asv00001043sd0000201Fbc0Csc03i30	-	G14 PCI 67:00.3 Advanced Micro Devices, Inc. [AMD] Device
+pci:v00001022d0000151Bsv00001043sd0000201Fbc0Csc03i30	-	G14 PCI 67:00.4 Advanced Micro Devices, Inc. [AMD] Device
+pci:v00001022d0000151Csv00001043sd000020AFbc0Csc03i40	-	G14 PCI 67:00.5 Advanced Micro Devices, Inc. [AMD] USB4 Router 0
+platform:acp_asoc_acp70	-	G14 platform device acp_asoc_acp70.0
+acpi:ACPI0003:	-	G14 platform device ACPI0003:00
+platform:acpi-cpufreq	acpi_cpufreq	G14 platform device acpi-cpufreq
+platform:alarmtimer	-	G14 platform device alarmtimer.0.auto
+platform:amd_hfi	-	G14 platform device amd_hfi
+acpi:AMDI000A:	-	G14 platform device AMDI000A:00
+acpi:AMDI0010:	-	G14 platform device AMDI0010:00
+acpi:AMDI0030:	-	G14 platform device AMDI0030:00
+acpi:AMDI0052:	-	G14 platform device AMDI0052:00
+acpi:AMDI0103:	-	G14 platform device AMDI0103:00
+acpi:AMDI0104:	-	G14 platform device AMDI0104:00
+acpi:ASUS2018:	-	G14 platform device ASUS2018:00
+acpi:ASUS9001:	-	G14 platform device ASUS9001:00
+platform:asus-nb-wmi	-	G14 platform device asus-nb-wmi
+acpi:CSC3556:	-	G14 platform device CSC3556:00
+acpi:DRTM0001:	-	G14 platform device DRTM0001:00
+platform:efivars	-	G14 platform device efivars.0
+platform:intel_rapl_msr	-	G14 platform device intel_rapl_msr.0
+acpi:LNXTHERM:	-	G14 platform device LNXTHERM:00
+acpi:MSFT0101:	-	G14 platform device MSFT0101:00
+acpi:MSFT0201:	-	G14 platform device MSFT0201:00
+acpi:NVDA0820:	-	G14 platform device NVDA0820:00
+platform:PCCT	-	G14 platform device PCCT
+platform:pcspkr	-	G14 platform device pcspkr
+acpi:PNP0103:	-	G14 platform device PNP0103:00
+acpi:PNP0800:	-	G14 platform device PNP0800:00
+acpi:PNP0B00:	-	G14 platform device PNP0B00:00
+acpi:PNP0C04:	-	G14 platform device PNP0C04:00
+acpi:PNP0C09:	-	G14 platform device PNP0C09:00
+acpi:PNP0C0A:	-	G14 platform device PNP0C0A:00
+acpi:PNP0C0B:	-	G14 platform device PNP0C0B:00
+acpi:PNP0C0C:	-	G14 platform device PNP0C0C:00
+acpi:PNP0C0D:	-	G14 platform device PNP0C0D:00
+acpi:PNP0C0E:	-	G14 platform device PNP0C0E:00
+acpi:PNP0C14:	-	G14 platform device PNP0C14:00
+platform:rtc-efi	-	G14 platform device rtc-efi.0
+platform:rtsx_pci_sdmmc	-	G14 platform device rtsx_pci_sdmmc.0
+platform:serial8250	-	G14 platform device serial8250
+platform:sp5100-tco	-	G14 platform device sp5100-tco
+acpi:USBC000:	-	G14 platform device USBC000:00
+acpi:ACPI0007:	-	G14 ACPI device ACPI0007:00
+acpi:ACPI000C:	-	G14 ACPI device ACPI000C:00
+acpi:ACPI0010:	-	G14 ACPI device ACPI0010:00
+acpi:ACPI0011:	-	G14 ACPI device ACPI0011:00
+acpi:AMDI0016:	-	G14 ACPI device AMDI0016:00
+acpi:AMDI0020:	-	G14 ACPI device AMDI0020:00
+acpi:AMDI0060:	-	G14 ACPI device AMDI0060:00
+acpi:AMDI0063:	-	G14 ACPI device AMDI0063:00
+acpi:ASCE1206:	-	G14 ACPI device ASCE1206:00
+acpi:LNXPOWER:	-	G14 ACPI device LNXPOWER:00
+acpi:LNXSYBUS:	-	G14 ACPI device LNXSYBUS:00
+acpi:LNXSYSTM:	-	G14 ACPI device LNXSYSTM:00
+acpi:LNXVIDEO:	-	G14 ACPI device LNXVIDEO:00
+acpi:NXP8013:	-	G14 ACPI device NXP8013:00
+acpi:PNP0000:	-	G14 ACPI device PNP0000:00
+acpi:PNP0100:	-	G14 ACPI device PNP0100:00
+acpi:PNP0200:	-	G14 ACPI device PNP0200:00
+acpi:PNP0500:	-	G14 ACPI device PNP0500:00
+acpi:PNP0A08:	-	G14 ACPI device PNP0A08:00
+acpi:PNP0C02:	-	G14 ACPI device PNP0C02:00
+acpi:PNP0C0F:	-	G14 ACPI device PNP0C0F:00
+acpi:QCOM6390:	-	G14 ACPI device QCOM6390:00
+acpi:ASCE1206:PNP0C50:	-	G14 I2C device i2c-ASCE1206:00
+i2c:cs35l56-hda	-	G14 I2C device i2c-CSC3556:00-cs35l56-hda.0

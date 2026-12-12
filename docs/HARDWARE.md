@@ -57,7 +57,7 @@ It writes `anybook-hw-<board>-<date>.tar.gz`, with serials, UUIDs and MAC addres
 4. **Fan and power tuning:** mainline `asus-armoury` has a power-limit table for the GA403WR (6.19+). The 6.18 kernel has the older `asus-wmi` `ppt_*` attributes.
 5. **Panel power saving on Linux 7.2** (as of 2026-10-16): 4 s2idle cycles completed with no amd_pmc errors, and amdgpu kept PSR off for the panel. One `WARNING` in `dc_dmub_srv_apply_idle_power_optimizations` (`dc_dmub_srv.c:1710`) appeared after about 23 hours. If the display hangs on idle on our 6.18, turning off DCN idle power states is the first thing to try (hypothesis).
 6. **Safety:** nothing on the internal NVMe or the firmware gets flashed, repartitioned or wiped without explicit confirmation that names the device.
-7. **No USB device mode.** `/sys/class/udc` is empty and all USB controllers are xHCI hosts; the USB4 router (`67:00.5`) has no driver in our kernel. adb therefore runs over IP only (tcp:5555, Wireless debugging); a USB cable to the build host carries nothing. A USB-Ethernet adapter would need the GKI's `r8152`/`ax88179_178a`/`cdc_ether` modules loaded at boot (they ship in `system_dlkm` but are not loaded). See `docs/adb-debug.md` (ANAL-222).
+7. **No USB device mode.** `/sys/class/udc` is empty and all USB controllers are xHCI hosts; the USB4 router (`67:00.5`) has no driver in our kernel. adb therefore runs over IP only (tcp:5555, Wireless debugging); a USB cable to the build host carries nothing. A USB-Ethernet adapter's driver (the GKI's `r8152`, `ax88179_178a`, `asix`, `aqc111`, `cdc_ether`, `cdc_ncm`) loads when the adapter is plugged in, after 0.1.0-preview.4 ("Network cards and pointers of other laptops"); adb over such an adapter has not been tried on the G14. See `docs/adb-debug.md` (ANAL-222).
 
 ## Enablement checklist: G14 2025
 
@@ -113,9 +113,10 @@ has been run.** For every other row, "in the image" means that the files the dri
 - **Above the kernel,** Mesa's radeonsi and RADV cover these graphics generations, and nothing in the display stack
   names the G14's GPU. Read from the source, not run. **HYPOTHESIS:** Vega graphics (GC 9.x) takes paths in Mesa
   and minigbm that the G14 never runs, so faults would show there first.
-- **A picture is not a working laptop.** The kernel has Wi-Fi drivers for MediaTek MT7921, MT7922 and MT7925 and
-  Realtek rtw89 cards only. The screen density is the G14's, and sound and vendor keys were set up for the G14 and
-  are untested elsewhere.
+- **A picture is not a working laptop.** Wi-Fi has run on the G14's MediaTek MT7925 only. The image also has
+  drivers and firmware for MT7921 and MT7922, Realtek rtw89 and, after 0.1.0-preview.4, the Intel, Qualcomm and
+  older Realtek cards of "Network cards and pointers of other laptops" below; none of those has been run. The
+  screen density is the G14's, and sound and vendor keys were set up for the G14 and are untested elsewhere.
 - **Discrete Radeon cards** have no firmware in the image, so amdgpu cannot start them. A laptop whose screen is
   wired to one gets no accelerated desktop. **HYPOTHESIS:** beside a Radeon APU that drives the screen, such a card
   only stays unused.
@@ -218,6 +219,51 @@ adapters, not yet on such a PC.
 - **Where it says so.** `vendor.anybook.gpu.note`: `no-monitor-on-amdgpu`, `no-outputs-on-amdgpu`,
   `amdgpu-did-not-bind`, and when it could not tell, `output-state-unknown` or `outputs-not-read`. `logcat -s
   anybook_gpu_probe` has each GPU's answer.
+
+## Network cards and pointers of other laptops
+
+Every card below is **driver and firmware present, not run on hardware**: none of them is in the G14, so no
+OpenBook image has bound one, brought up an interface, scanned or held a link. New after
+0.1.0-preview.4. The drivers are not loaded on the G14: each loads only where a device with a matching ID exists
+(`docs/kernel.md`, "Loading by hardware ID"), and the firmware is in the list of `docs/kernel.md`, "Firmware subset".
+
+| Card | PCI or USB IDs the driver takes | Driver | Firmware | Driver bound | Interface | Scan or link |
+|---|---|---|---|---|---|---|
+| Intel Wi-Fi 6 AX200 | `8086:2723` | iwlwifi + iwlmvm | `iwlwifi-cc-a0-77` | not run | not run | not run |
+| Intel Wi-Fi 6E AX210 | `8086:2725` | iwlwifi + iwlmvm | `iwlwifi-ty-a0-gf-a0-89`, `.pnvm` | not run | not run | not run |
+| Intel Wi-Fi 7 BE200 | `8086:272b` | iwlwifi + iwlmld | `iwlwifi-gl-c0-fm-c0-101`, `.pnvm` | not run | not run | not run |
+| Intel AX201, AX211 (CNVi: Intel laptops only) | the PCH's Wi-Fi function, e.g. `8086:a0f0`, `8086:51f0` | iwlwifi + iwlmvm | `Qu`/`QuZ` `-77`, `so-a0-*-89` | not run | not run | not run |
+| Qualcomm QCA6174, QCA9377 | `168c:003e`, `168c:0041`, `168c:0042` | ath10k_pci | `ath10k/QCA6174`, `ath10k/QCA9377` | not run | not run | not run |
+| Qualcomm QCA6390, WCN6855 (FastConnect 6800, 6900) | `17cb:1101`, `17cb:1103` | ath11k_pci | `ath11k/QCA6390`, `ath11k/WCN6855` | not run | not run | not run |
+| Qualcomm WCN7850 (FastConnect 7800) | `17cb:1107` | ath12k | `ath12k/WCN7850` | not run | not run | not run |
+| Realtek RTL8822CE | `10ec:c822`, `10ec:c82f` | rtw88_8822ce | `rtw88/rtw8822c_fw`, `_wow_fw` | not run | not run | not run |
+| Realtek RTL8821CE | `10ec:c821`, `10ec:b821` | rtw88_8821ce | `rtw88/rtw8821c_fw` | not run | not run | not run |
+| Realtek RTL8822BE | `10ec:b822` | rtw88_8822be | `rtw88/rtw8822b_fw` | not run | not run | not run |
+| Realtek RTL8723DE | `10ec:d723` | rtw88_8723de | `rtw88/rtw8723d_fw` | not run | not run | not run |
+| Realtek Ethernet RTL8111/8168, RTL8125, RTL8126 | `10ec:8168`, `10ec:8125`, `10ec:8126` and the rest of r8169's table | r8169 + realtek | `rtl_nic/rtl8168*`, `rtl8125*`, `rtl8126*` | not run | not run | not run |
+| USB Ethernet: RTL8152/8153/8156, AX88179, AX88772, AQC111, CDC Ethernet and NCM | by USB ID or class | r8152, ax88179_178a, asix, aqc111, cdc_ether, cdc_ncm (GKI modules) | `rtl_nic/rtl8153*`, `rtl8156*` for r8152; the others need none | not run; cdc_ether bound QEMU's emulated adapter | in a VM only | not run |
+| PS/2 touchpad or TrackPoint | `serio` port type 1 or 5 | psmouse | none | not run; bound QEMU's PS/2 mouse | in a VM only | — |
+| Synaptics RMI4 over SMBus | `i2c:rmi4_smbus` | rmi_smbus | none | cannot bind on an AMD laptop yet (below) | — | — |
+
+- **Bluetooth** of these cards is USB and goes through btusb, which the fixed list loads. The image carries the
+  firmware: Intel `intel/ibt-*` for the AX200, AX201, AX210, AX211 and BE200, Realtek `rtl_bt/` for the four rtw88
+  cards, Qualcomm `qca/rampatch_usb_*` and `nvm_usb_*`. Not run.
+  - **Not covered:** Qualcomm Bluetooth on a serial port (QCA6390 in some laptops). It needs `hci_uart` and the
+    DesignWare UART driver, which this kernel does not build.
+- **Some of the firmware is AOSP's copy.** 38 of these files (Intel Bluetooth, the Wi-Fi files of the AX201 on
+  QuZ, the AX211 and the BE200, the RTL8822CE's, r8152's) are the ones AOSP 17 imports itself, 16 of them older
+  builds than linux-firmware's of 2026-10 under the same names (`docs/kernel.md`, "Firmware staging").
+- **iwlwifi, ath10k_pci, ath11k_pci and ath12k also take older or other cards** whose firmware is not in the image
+  (Intel 7260 to 9560; QCA988x, QCA99x0, QCN9074, QCN9274). Such a card gets its driver and stops at the firmware.
+- **A touchpad that wants SMBus stays a PS/2 touchpad.** psmouse hands Synaptics and Elantech touchpads to an SMBus
+  driver only when the SMBus adapter has host notify. AMD's `i2c-piix4` has none, and `i2c-i801` is Intel's and not
+  built. So on an AMD laptop such a touchpad works through psmouse, without the SMBus mode's extra precision. Read
+  from the source, not run.
+- **acpi-cpufreq** is there for CPUs that amd-pstate does not drive (Zen and Zen+ laptops, firmware without CPPC).
+  Not run on one. On the G14 it is asked for and refuses, as it should next to amd-pstate.
+- **Where the limits are.** In a VM: psmouse for QEMU's PS/2 mouse at boot, cdc_ether and an interface for a USB
+  network adapter plugged in later, and iwlwifi bringing iwlmvm and iwlmld with it. That shows the loading, not a
+  card.
 
 ## Reference build host
 

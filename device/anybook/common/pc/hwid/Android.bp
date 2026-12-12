@@ -1,0 +1,45 @@
+// Copyright (C) 2026 The OpenBook Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// openbook-hwid: the hardware-ID module loader (docs/kernel.md, "Loading by hardware ID"). init.openbook.rc runs it
+// after the fixed module list.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "openbook-hwid",
+    srcs: [
+        "alias_table.cpp",
+        "main.cpp",
+    ],
+    static_libs: ["libmodprobe"],
+    shared_libs: [
+        "libbase",
+        "libcutils",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    vendor: true,
+}
+
+// The table's parser and matcher on fixtures. tests/hwid/alias-table-test.sh runs the same file against the table
+// the image ships, with the host compiler and no Soong.
+cc_test_host {
+    name: "openbook_hwid_alias_table_test",
+    srcs: [
+        "alias_table.cpp",
+        "alias_table_test.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    gtest: false,
+    test_options: {
+        unit_test: true,
+    },
+}

@@ -4,6 +4,8 @@
 #   module      file name in the dist (GKI modules are marked gki in `source`)
 #   source      anybook = vendor module from //devices/anybook, gki = //common system_dlkm module
 #   bare_metal  first_stage (vendor_boot ramdisk) | load (vendor_dlkm modules.load) | block (in the image, blocklisted)
+#               | id (in the image, in no load list: the hardware-ID loader loads it when a device's modalias asks
+#               for it or a module it loads needs it; its aliases go into modules.hwid. docs/kernel.md)
 #   vm          same, for QEMU/Cuttlefish guests
 #   ga403wr     the GA403WR device it drives (evidence/2026-10-16-ga403wr-inventory), or - if none
 #   why
@@ -154,6 +156,43 @@ btintel.ko	anybook	load	load	-	btusb links it
 btrtl.ko	anybook	load	load	-	btusb links it; Realtek BT in other laptops
 btmtk.ko	anybook	load	load	MT7925 BT	MediaTek BT
 btusb.ko	anybook	load	load	MT7925 BT 0489:e11e	USB Bluetooth
+iwlwifi.ko	anybook	id	id	-	Intel Wi-Fi 6/6E/7 (AX200, AX201, AX210, AX211, BE200) in other laptops (ANAL-557). Loaded by hardware ID, like every `id` row; modules.softdep loads iwlmvm and iwlmld after it
+iwlmvm.ko	anybook	id	id	-	iwlwifi's second module for cards up to AX211: iwlwifi asks the kernel for it, which this kernel cannot do, so it is a soft dependency
+iwlmld.ko	anybook	id	id	-	iwlwifi's second module for BE200 and newer; soft dependency, as iwlmvm
+ath.ko	anybook	id	id	-	Atheros/Qualcomm common code; dep of ath10k, ath11k
+ath10k_core.ko	anybook	id	id	-	Qualcomm Wi-Fi 5 core
+ath10k_pci.ko	anybook	id	id	-	Qualcomm QCA6174, QCA9377 (Wi-Fi 5) in other laptops
+michael_mic.ko	anybook	id	id	-	Michael MIC digest: ath11k and ath12k allocate it by name when a station joins, which only finds a loaded module here; soft dependency of both (modules.softdep)
+mhi.ko	anybook	id	id	-	MHI bus: how ath11k and ath12k start the card's firmware; dep of both
+qrtr.ko	anybook	id	id	-	Qualcomm IPC router sockets (AF_QIPCRTR): ath11k and ath12k talk QMI to the firmware over them; dep of qrtr-mhi
+qrtr-mhi.ko	anybook	id	id	-	QRTR over MHI; soft dependency of ath11k and ath12k (modules.softdep), so the socket family exists before the driver opens its QMI socket
+qmi_helpers.ko	anybook	id	id	-	QMI message helpers; dep of ath11k, ath12k
+ath11k.ko	anybook	id	id	-	Qualcomm Wi-Fi 6/6E core
+ath11k_pci.ko	anybook	id	id	-	Qualcomm WCN6855, QCA6390, QCA2066 (Wi-Fi 6/6E) in other laptops
+ath12k.ko	anybook	id	id	-	Qualcomm WCN7850 (Wi-Fi 7) in other laptops
+rtw88_core.ko	anybook	id	id	-	Realtek Wi-Fi 5 (rtw88) core
+rtw88_pci.ko	anybook	id	id	-	rtw88 PCI
+rtw88_8822b.ko	anybook	id	id	-	rtw88 chip
+rtw88_8822be.ko	anybook	id	id	-	Realtek RTL8822BE in other laptops
+rtw88_8822c.ko	anybook	id	id	-	rtw88 chip
+rtw88_8822ce.ko	anybook	id	id	-	Realtek RTL8822CE in other laptops
+rtw88_8723x.ko	anybook	id	id	-	rtw88 chip family
+rtw88_8723d.ko	anybook	id	id	-	rtw88 chip
+rtw88_8723de.ko	anybook	id	id	-	Realtek RTL8723DE in other laptops
+rtw88_8821c.ko	anybook	id	id	-	rtw88 chip
+rtw88_8821ce.ko	anybook	id	id	-	Realtek RTL8821CE in other laptops
+realtek.ko	anybook	id	id	-	Realtek Ethernet PHYs; r8169 declares it a soft dependency, so it is loaded first
+r8169.ko	anybook	id	id	-	Realtek RTL8111/RTL8125 wired Ethernet in other laptops
+psmouse.ko	anybook	id	id	-	PS/2 touchpads and TrackPoints in other laptops (the G14 has no PS/2 controller)
+rmi_core.ko	anybook	id	id	-	Synaptics RMI4: touchpads that psmouse hands over to SMBus; dep of rmi_smbus
+rmi_smbus.ko	anybook	id	id	-	RMI4 over SMBus, for the i2c device psmouse creates on an SMBus controller with host notify
+acpi-cpufreq.ko	anybook	id	id	-	CPU frequency from ACPI P-states where the firmware has no CPPC. Next to the built-in amd-pstate it refuses to load (-ENODEV) and nothing stays
+r8152.ko	gki	id	id	-	USB Ethernet: Realtek RTL8152/8153/8156 adapters and docks. A GKI module nothing loaded before ANAL-557
+ax88179_178a.ko	gki	id	id	-	USB Ethernet: ASIX AX88179/AX88178A adapters
+asix.ko	gki	id	id	-	USB Ethernet: ASIX AX8817x/AX88772 adapters
+cdc_ether.ko	gki	id	id	-	USB Ethernet: CDC ECM adapters, docks and phones
+cdc_ncm.ko	gki	id	id	-	USB Ethernet: CDC NCM adapters and docks
+aqc111.ko	gki	id	id	-	USB Ethernet: Aquantia AQC111 5G adapters
 drm_gpuvm.ko	anybook	block	block	RTX 5070 Ti Laptop (GB205)	dep of nouveau: GPU virtual-address space helpers (ANAL-239)
 nouveau.ko	anybook	block	block	RTX 5070 Ti Laptop 10de:2f58 (64:00.0)	NVIDIA dGPU, for runtime power management only (ANAL-239): headless, runpm=1 (modules.options), GSP-RM firmware from /vendor/firmware. Last, so amdgpu keeps card0 and renderD128 and every earlier module loads as before. External module (devices/anybook/nvidia). Blocklisted at boot (ANAL-257, owner direction 2026-10-24): the lab helper loads it on demand (vendor.openbook.lab-nouveau-load, modprobe without -b)
 nvidia.ko	anybook	block	block	RTX 5070 Ti Laptop 10de:2f58 (64:00.0)	NVIDIA's open kernel driver (ANAL-297), the alternative to nouveau for NVK on NVIDIA's driver (ANAL-298): GSP-RM from /vendor/firmware/nvidia/615.78.08. External module (devices/anybook/nvidia_open). Blocklisted at boot: the lab helper loads it on demand (vendor.openbook.lab-nvidia-load), only while nouveau is not loaded

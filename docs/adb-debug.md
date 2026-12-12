@@ -142,8 +142,10 @@ don't trust. adbd then stops (§1).
   on the G14:
   - The GKI already ships `r8152`, `ax88179_178a`, `cdc_ether`, `cdc_ncm` and `usbnet` in `system_dlkm`, and Android's
     EthernetTracker is enabled for `(usb|eth)\d+`.
-  - But none of these modules is loaded at boot.
-  - Hypothesis, untested: loading them in the G14 product gives adb over a cable.
+  - After 0.1.0-preview.4 the adapter's module loads when it is plugged in (`docs/kernel.md`, "Loading by hardware
+    ID"). Older images load none of them.
+  - Hypothesis, untested on the G14: with the module loaded, adb works over the cable. In QEMU it does
+    (`scripts/ota/ota-qemu.py`).
 - **Add-on checks over adb:** push and run the graphics, ARM apps and power checks' `run.sh`, and feed their output to
   the existing reports.
 - **Larger logcat buffers** (Developer options > Logger buffer sizes, or `persist.logd.size`) would keep boot lines in

@@ -59,3 +59,50 @@ extra btrtl rtl_bt/rtl(8851bu|8852au|8852bu|8852btu|8852cu|8922au)_(fw|config)(_
 # 10431b13 is the GA403U (2024). 10431024 is the GA403WR (2025), per the ANAL-175 inventory; its files are
 # WHENCE links to the 10431044 tuning, and the laptop loads the spkid1 set.
 extra cs35l56 cirrus/cs35l56-b0-dsp1-misc-1043(1b13|1024).*
+
+# --- Cards of other laptops, whose drivers load by hardware ID (docs/kernel.md, "Loading by hardware ID") ---
+# All `extra`: most of these drivers declare patterns, names linux-firmware does not have, or nothing, and r8152 is
+# a GKI module. Check a change against `modinfo -F firmware` of the module named.
+
+# Intel Wi-Fi (iwlwifi). The driver declares one name per chip, with the highest API it knows, and at run time walks
+# down from there to the lowest it accepts (iwl_request_firmware). One file per chip, the newest linux-firmware has
+# inside that range in this 6.18 kernel:
+#   77   AX200 (cc), and AX201 on Comet Lake to Rocket Lake (Qu, QuZ)
+#   89   AX210 (ty), AX211 (so, gf radio), and AX201 on Alder Lake and later (so, hr radio)
+#   101  BE200 (gl): the range is core 99, then API 101 and 100; linux-firmware's c101 and later are above it
+# AX210 and later also take a .pnvm. The names are WHENCE links into intel/iwlwifi/.
+extra iwlwifi iwlwifi-(cc-a0|Qu-[bc]0-hr-b0|QuZ-a0-hr-b0)-77\.ucode
+extra iwlwifi iwlwifi-(ty-a0-gf-a0|so-a0-gf-a0|so-a0-hr-b0)-89\.ucode
+extra iwlwifi iwlwifi-gl-c0-fm-c0-101\.ucode
+extra iwlwifi iwlwifi-(ty-a0-gf-a0|so-a0-gf-a0|gl-c0-fm-c0)\.pnvm
+# Their Bluetooth halves, on USB (btintel serves btusb): ibt-20 is the AX200, ibt-19 the AX201 (every hardware
+# revision is a link to one file), 0041-0041 the AX210, 0040-0041 and 1040-0041 the AX211, 0291-0291 the BE200.
+extra btintel intel/ibt-(20-[01]-[34]|19-[0-9]+-[0-9])\.(sfi|ddc)
+extra btintel intel/ibt-(0041-0041|[01]040-0041|0291-0291)\.(sfi|ddc)
+
+# Qualcomm Wi-Fi. ath10k takes the highest firmware API present, so only that one: QCA6174 (hw3.0, and the older
+# hw2.1) and QCA9377, PCI. No SDIO files.
+extra ath10k ath10k/QCA6174/hw2\.1/(board|board-2|firmware-5)\.bin
+extra ath10k ath10k/QCA6174/hw3\.0/(board|board-2|firmware-6)\.bin
+extra ath10k ath10k/QCA9377/hw1\.0/(board|board-2|firmware-6)\.bin
+extra ath10k ath10k/QCA6174/hw2\.1/notice_ath10k_firmware-5\.txt
+extra ath10k ath10k/(QCA6174/hw3\.0|QCA9377/hw1\.0)/notice_ath10k_firmware-6\.txt
+# ath11k: QCA6390 and WCN6855 (hw2.1 is links to hw2.0). ath12k: WCN7850. Each with the notice that sits next to it.
+# Not the nfa765 and ncm865 directories: the drivers pick those from a device tree, which a PC does not have.
+extra ath11k ath11k/QCA6390/hw2\.0/(amss|m3|board-2)\.bin
+extra ath11k ath11k/WCN6855/hw2\.[01]/(amss|m3|board-2|regdb)\.bin
+extra ath11k ath11k/(QCA6390|WCN6855)/hw2\.0/Notice\.txt
+extra ath12k ath12k/WCN7850/hw2\.0/(amss|m3|board-2)\.bin
+extra ath12k ath12k/WCN7850/hw2\.0/Notice\.txt
+# Their Bluetooth on USB: btusb builds the name from the ROM version and the board ID.
+extra btusb qca/(rampatch|nvm)_usb_[0-9a-f]+(_[0-9a-z_]+)?\.bin
+
+# Realtek Wi-Fi 5 (rtw88): RTL8822BE, RTL8822CE, RTL8821CE, RTL8723DE, and their Bluetooth on USB.
+extra rtw88 rtw88/rtw(8822b|8822c|8821c|8723d)_fw\.bin
+extra rtw88 rtw88/rtw8822c_wow_fw\.bin
+extra btrtl rtl_bt/rtl(8822b|8822cu|8821c|8723d)_(fw|config)\.bin
+
+# Realtek Ethernet. r8169: RTL8111/8168, RTL8125, RTL8126, RTL8127 and the Fast Ethernet chips; the chips also run
+# without these, on the PHY settings in their ROM. r8152 (a GKI module): the RTL8153 and RTL8156 USB adapters.
+extra r8169 rtl_nic/rtl(810[567]e|8125[a-z]+|8126a|8127a|8168[a-z]+|8402|8411)-[0-9]\.fw
+extra r8152 rtl_nic/rtl815[36][abc]-[0-9]\.fw

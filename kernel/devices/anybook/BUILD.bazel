@@ -36,6 +36,7 @@ genrule(
 # In-tree modules the AMD fragment adds, relative to common/. Keep sorted.
 # Modules the GKI already builds (bluetooth, rfkill, thunderbolt, ...) come from //common:kernel_x86_64.
 _ANYBOOK_AMD_MODULES = [
+    "crypto/michael_mic.ko",
     "drivers/accel/amdxdna/amdxdna.ko",
     "drivers/acpi/ac.ko",
     "drivers/acpi/battery.ko",
@@ -47,8 +48,10 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/bluetooth/btmtk.ko",
     "drivers/bluetooth/btrtl.ko",
     "drivers/bluetooth/btusb.ko",
+    "drivers/bus/mhi/host/mhi.ko",
     "drivers/char/tpm/tpm.ko",
     "drivers/char/tpm/tpm_crb.ko",
+    "drivers/cpufreq/acpi-cpufreq.ko",
     "drivers/dma-buf/heaps/system_heap.ko",
     "drivers/firmware/cirrus/cs_dsp.ko",
     "drivers/gpu/drm/amd/amdgpu/amdgpu.ko",
@@ -74,10 +77,24 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/i2c/busses/i2c-designware-platform.ko",
     "drivers/i2c/busses/i2c-piix4.ko",
     "drivers/i2c/i2c-smbus.ko",
+    "drivers/input/mouse/psmouse.ko",
+    "drivers/input/rmi4/rmi_core.ko",
+    "drivers/input/rmi4/rmi_smbus.ko",
     "drivers/input/sparse-keymap.ko",
     "drivers/mfd/mfd-core.ko",
     "drivers/misc/cardreader/rtsx_pci.ko",
     "drivers/mmc/host/rtsx_pci_sdmmc.ko",
+    "drivers/net/ethernet/realtek/r8169.ko",
+    "drivers/net/phy/realtek/realtek.ko",
+    "drivers/net/wireless/ath/ath.ko",
+    "drivers/net/wireless/ath/ath10k/ath10k_core.ko",
+    "drivers/net/wireless/ath/ath10k/ath10k_pci.ko",
+    "drivers/net/wireless/ath/ath11k/ath11k.ko",
+    "drivers/net/wireless/ath/ath11k/ath11k_pci.ko",
+    "drivers/net/wireless/ath/ath12k/ath12k.ko",
+    "drivers/net/wireless/intel/iwlwifi/iwlwifi.ko",
+    "drivers/net/wireless/intel/iwlwifi/mld/iwlmld.ko",
+    "drivers/net/wireless/intel/iwlwifi/mvm/iwlmvm.ko",
     "drivers/net/wireless/mediatek/mt76/mt76-connac-lib.ko",
     "drivers/net/wireless/mediatek/mt76/mt76.ko",
     "drivers/net/wireless/mediatek/mt76/mt7921/mt7921-common.ko",
@@ -85,6 +102,17 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/net/wireless/mediatek/mt76/mt7925/mt7925-common.ko",
     "drivers/net/wireless/mediatek/mt76/mt7925/mt7925e.ko",
     "drivers/net/wireless/mediatek/mt76/mt792x-lib.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8723d.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8723de.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8723x.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8821c.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8821ce.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8822b.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8822be.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8822c.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_8822ce.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_core.ko",
+    "drivers/net/wireless/realtek/rtw88/rtw88_pci.ko",
     "drivers/net/wireless/realtek/rtw89/rtw89_8851b.ko",
     "drivers/net/wireless/realtek/rtw89/rtw89_8851be.ko",
     "drivers/net/wireless/realtek/rtw89/rtw89_8852a.ko",
@@ -105,6 +133,7 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/platform/x86/serial-multi-instantiate.ko",
     "drivers/platform/x86/wmi-bmof.ko",
     "drivers/platform/x86/wmi.ko",
+    "drivers/soc/qcom/qmi_helpers.ko",
     "drivers/spi/spi-amd-pci.ko",
     "drivers/spi/spi-amd.ko",
     "drivers/usb/typec/ucsi/ucsi_acpi.ko",
@@ -112,6 +141,8 @@ _ANYBOOK_AMD_MODULES = [
     "drivers/virtio/virtio_input.ko",
     "fs/efivarfs/efivarfs.ko",
     "net/mac80211/mac80211.ko",
+    "net/qrtr/qrtr-mhi.ko",
+    "net/qrtr/qrtr.ko",
     "net/wireless/cfg80211.ko",
     "sound/core/snd-ctl-led.ko",
     "sound/hda/codecs/hdmi/snd-hda-codec-atihdmi.ko",
@@ -334,6 +365,8 @@ _G14_VENDOR_CMDLINE = "'firmware_class.path=/vendor/firmware log_buf_len=1M'"
     vendor_boot_modules_load = ":anybook_g14_{}_initramfs".format(v),
 ) for v in _G14_VARIANTS]
 
+# ANAL-557: the image also carries modules.hwid, the hardware-ID loader's alias table (the aliases of the modules in
+# g14/vendor_dlkm.hwid.list, which are in no load list), and g14/modules.softdep on top of depmod's.
 # vendor_dlkm.img as Android mounts it, laid out like Googlebook's: /vendor_dlkm/lib/modules/*.ko holds the
 # vendor modules only, and modules.dep names GKI dependencies as /system/lib/modules/<m>.ko, which system_dlkm
 # provides. erofs with an unsigned hashtree footer, as Kleaf's build_vendor_dlkm. The file contexts are the
@@ -346,16 +379,20 @@ _G14_VENDOR_CMDLINE = "'firmware_class.path=/vendor/firmware log_buf_len=1M'"
         ":anybook_g14_{}_vendor_dlkm".format(v),
         "//common:kernel_x86_64_system_dlkm_image",
         "g14/modules.options",
+        "g14/modules.softdep",
         "g14/pack_vendor_dlkm.py",
         "g14/vendor_dlkm.file_contexts",
+        "g14/vendor_dlkm.hwid.list",
         "g14/vendor_dlkm.modules.list",
     ],
     outs = ["g14_{}/vendor_dlkm.{}".format(v, f) for f in ("img", "modules.load", "modules.blocklist", "modules.dep",
-                                                          "modules.options")],
+                                                          "modules.options", "modules.softdep", "modules.hwid")],
     cmd = ("python3 $(location g14/pack_vendor_dlkm.py) --out $(RULEDIR)/g14_{v} " +
            "--file-contexts $(location g14/vendor_dlkm.file_contexts) " +
            "--modules-list $(location g14/vendor_dlkm.modules.list) " +
            "--modules-options $(location g14/modules.options) " +
+           "--modules-softdep $(location g14/modules.softdep) " +
+           "--hwid-list $(location g14/vendor_dlkm.hwid.list) " +
            "$(locations :anybook_g14_{v}_vendor_dlkm) $(locations //common:kernel_x86_64_system_dlkm_image)").format(v = v),
 ) for v in _G14_VARIANTS]
 

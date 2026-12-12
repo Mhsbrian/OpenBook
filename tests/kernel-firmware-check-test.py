@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """scripts/kernel-g14-firmware.py --check: a staging that is the list passes; a missing, changed or extra file and a
-missing licence file are refused."""
+missing licence file are refused, also the second file of a licence line that cites two."""
 import hashlib
 import os
 import shutil
@@ -11,11 +11,13 @@ import tempfile
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "kernel-g14-firmware.py")
 LICENCE = "Redistributable. See LICENSE.amdgpu for details."
-FILES = {"amdgpu/a_toc.bin": b"toc", "amdgpu/a_ta.bin": b"ta", "amdnpu/17f0_10/npu.sbin": b"npu"}
+LICENCE_TWO = "Redistributable. See LICENSE.QualcommAtheros_ath10k and NOTICE.qca for details"
+FILES = {"amdgpu/a_toc.bin": b"toc", "amdgpu/a_ta.bin": b"ta", "amdnpu/17f0_10/npu.sbin": b"npu",
+         "qca/nvm_usb_00000302.bin": b"nvm"}
 
 
 def make(root):
-    """A list of three files and one name the driver declares that linux-firmware lacks, and its staging."""
+    """A list of four files and one name the driver declares that linux-firmware lacks, and its staging."""
     vf = os.path.join(root, "staged", "vendor", "firmware")
     rows = ["# linux-firmware 0123456789abcdef 2026-10-16", "# file\tlink_target\tsize\tsha256\trequested_by\tdriver\tlicence"]
     for name, data in FILES.items():
@@ -23,11 +25,13 @@ def make(root):
         with open(os.path.join(vf, name), "wb") as f:
             f.write(data)
         link = "amdnpu/17f0_10/npu.sbin.1.0" if name.startswith("amdnpu/") else ""
-        rows.append("\t".join([name, link, str(len(data)), hashlib.sha256(data).hexdigest(), "amdgpu", "amdgpu", LICENCE]))
+        rows.append("\t".join([name, link, str(len(data)), hashlib.sha256(data).hexdigest(), "amdgpu", "amdgpu",
+                               LICENCE_TWO if name.startswith("qca/") else LICENCE]))
     rows.append("amdnpu/17f0_20/npu.sbin\tMISSING\t\t\tamdxdna\t\t")
     os.makedirs(os.path.join(vf, "LICENSES"))
-    with open(os.path.join(vf, "LICENSES", "LICENSE.amdgpu"), "w") as f:
-        f.write("licence\n")
+    for lic in ("LICENSE.amdgpu", "LICENSE.QualcommAtheros_ath10k", "NOTICE.qca"):
+        with open(os.path.join(vf, "LICENSES", lic), "w") as f:
+            f.write("licence\n")
     with open(os.path.join(root, "list.tsv"), "w") as f:
         f.write("\n".join(rows) + "\n")
     return vf
@@ -67,6 +71,8 @@ def main():
         case(lambda vf: write(os.path.join(vf, "amdgpu/b.bin"), b"extra"), "amdgpu/b.bin: staged, not in the list"),
         case(lambda vf: os.unlink(os.path.join(vf, "LICENSES/LICENSE.amdgpu")),
              "LICENSES/LICENSE.amdgpu: in the list, not staged"),
+        case(lambda vf: os.unlink(os.path.join(vf, "LICENSES/NOTICE.qca")),
+             "LICENSES/NOTICE.qca: in the list, not staged"),
         # The name linux-firmware lacks is not expected in the staging.
         case(lambda vf: write(os.path.join(vf, "amdnpu/17f0_10/extra.sbin"), b"x"),
              "amdnpu/17f0_10/extra.sbin: staged, not in the list"),
@@ -77,7 +83,7 @@ def main():
         fails.append(f"staging without --src, --fw and --out: exit {r.returncode}: {r.stderr.strip()}")
     for f in fails:
         print("FAIL:", f)
-    print(f"kernel-firmware-check: {6 + 1 - len(fails)}/7 passed")
+    print(f"kernel-firmware-check: {7 + 1 - len(fails)}/8 passed")
     return 1 if fails else 0
 
 
