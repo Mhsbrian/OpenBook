@@ -48,6 +48,7 @@ aosp/patches/external/minigbm/0001-ANYBOOK-amdgpu-...patch    minigbm amdgpu bac
 aosp/patches/external/minigbm/0003-OPENBOOK-gralloc-...patch  minigbm on the system dma-buf heap (the basic display)
 aosp/patches/external/drm_hwcomposer/0001-OPENBOOK-drm-send-the-CTM-only-when-it-changes.patch
 aosp/patches/external/drm_hwcomposer/0003-OPENBOOK-drm-no-framebuffer-...patch   no framebuffer outside the size limits
+aosp/patches/external/drm_hwcomposer/0004-OPENBOOK-drm-a-copy-mode-...patch      the copy mode (card's own dumb buffers)
 mesa/patches/upstream/       RADV patches (deferred swapchain bind, modifier-less layout, YV12)
 vendor/anybook/mesa/         (AOSP tree only, never committed) Mesa prebuilts, staged by a script
 ```
@@ -322,6 +323,22 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
   - VINTF rejects two `IComposer/default` declarations ("Conflicting FqInstance"), so a non-APEX copy cannot sit
     next to Cuttlefish's.
   - Our patch sends the color matrix only when it changes (see "Refresh rate").
+- **The copy mode** (patch 0004, `vendor.hwc.drm.copy_to_dumb_buffers`). It is for a card that shows only memory of
+  its own, such as NVIDIA's open driver, when the renderer is software and the buffers come from the system heap.
+  No product sets the property yet.
+  - SurfaceFlinger composes every layer. The composer copies each finished frame into one of three dumb buffers of
+    the display's card and flips to it. No client buffer gets a framebuffer.
+  - It needs a card whose dumb buffers can be allocated, mapped and shown as ABGR8888, XBGR8888, ARGB8888 or
+    XRGB8888. Where the plane takes only the other byte order, the copy swaps red and blue.
+  - A buffer is written again only after the present fence of a later frame has signalled. A wait that timed out
+    and a failed commit free nothing. When no buffer is known to be off screen, new ones are allocated.
+  - The frame is read after its fence, inside `DMA_BUF_IOCTL_SYNC`, and the display's memory is only written.
+  - Cost: three buffers per display (95 MiB at 3840x2160) and one whole-frame copy per frame on the composer's
+    thread.
+  - Tests: `drm_hwcomposer_unittests` (`ScanoutRingTest`, `ScanoutFormatTest`, `CopyPixelsTest`).
+  - To try it on a running `userdebug` image: `setprop vendor.hwc.drm.copy_to_dumb_buffers 1`, `stop`, kill
+    `android.hardware.composer.hwc3-service.drm`, `start`. The composer logs "Copy mode: 3 dumb buffers of …" with
+    the format it chose.
 - **ANGLE** comes from `external/angle`: `/system/lib64/lib{EGL,GLESv1_CM,GLESv2}_angle.so`. AOSP 17 has no
   `packages/modules/ANGLE` (the ANGLE APEX) in its manifest.
 
