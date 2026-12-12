@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,27 +30,28 @@ import org.openbook.installer.daemon.DaemonClient
 import org.openbook.installer.daemon.DaemonException
 import org.openbook.installer.daemon.Disk
 import org.openbook.installer.daemon.GappsCheck
-import org.openbook.installer.daemon.HwInfo
 import org.openbook.installer.daemon.Hello
 import org.openbook.installer.daemon.INSTALL_STEPS
 import org.openbook.installer.daemon.InstallEvent
 import org.openbook.installer.daemon.InstallResult
 import org.openbook.installer.daemon.JobStatus
+import org.openbook.installer.daemon.LayoutOption
 import org.openbook.installer.daemon.Parse
 import org.openbook.installer.daemon.Plan
 import org.openbook.installer.daemon.text
 
-enum class WizardStep { WELCOME, HARDWARE, CHOOSE, DISK, CONFIRM, INSTALL, DONE;
+/** The wizard's screens, in order. The rail lists DISK, CONFIRM and INSTALL. */
+enum class WizardStep { START, DISK, CONFIRM, INSTALL, DONE }
 
-    val number: Int get() = ordinal + 1
-}
-
-/** A daemon call's state. [Failed.code] is the protocol's error code, or [UNREACHABLE]. */
+/**
+ * A daemon call's state. [Failed.code] is the protocol's error code, or [UNREACHABLE]; [Failed.reply] is the daemon's
+ * refusal, when it sent one.
+ */
 sealed interface Load<out T> {
     data object Idle : Load<Nothing>
     data object Loading : Load<Nothing>
     data class Ready<T>(val value: T) : Load<T>
-    data class Failed(val code: String, val message: String) : Load<Nothing>
+    data class Failed(val code: String, val message: String, val reply: JSONObject? = null) : Load<Nothing>
 
     companion object {
         const val UNREACHABLE = "unreachable"
@@ -64,6 +64,9 @@ val <T> Load<T>.valueOrNull: T? get() = (this as? Load.Ready<T>)?.value
 enum class InstallBlocker { NONE, CHECKING, UNREACHABLE, NOT_LIVE, NO_SOURCE }
 
 enum class InstallLayout(val id: String) { WHOLE("whole"), ALONGSIDE("alongside") }
+
+/** A refused `plan`. [fit] is set when OpenBook does not fit the disk, with the size it needs and the size there is. */
+data class PlanError(val message: String, val fit: LayoutOption?)
 
 data class InstallFailure(
     /** True when the engine refused before writing anything (plan_changed, confirm_mismatch, power, ...). */
@@ -79,8 +82,6 @@ class InstallState {
     var current by mutableStateOf<String?>(null)
     var pct by mutableDoubleStateOf(0.0)
     var etaSeconds by mutableStateOf<Int?>(null)
-    var doneBytes by mutableLongStateOf(0L)
-    var totalBytes by mutableLongStateOf(0L)
     val log = mutableStateListOf<String>()
     var running by mutableStateOf(false)
     var reconnecting by mutableStateOf(false)
@@ -100,8 +101,6 @@ class InstallState {
         current = null
         pct = 0.0
         etaSeconds = null
-        doneBytes = 0L
-        totalBytes = 0L
         log.clear()
         result = null
         failure = null
@@ -117,9 +116,8 @@ class InstallState {
     }
 }
 
-/** Remembered for the process lifetime: the wizard reopens where it makes sense after "Try" or a closed window. */
+/** Remembered for the process lifetime: a reopened window shows the install that ran, with its layout and disk. */
 private object Session {
-    var tried = false
     var installLayout: String? = null
     var installModel: String? = null
     var installKeptSystem: String? = null
@@ -129,41 +127,32 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     private val client = DaemonClient()
     private val context get() = getApplication<Application>()
 
-    var step by mutableStateOf(WizardStep.WELCOME)
+    var step by mutableStateOf(WizardStep.START)
         private set
 
     // Daemon state
     var hello by mutableStateOf<Load<Hello>>(Load.Idle)
         private set
-    var hw by mutableStateOf<Load<HwInfo>>(Load.Idle)
-        private set
     var disks by mutableStateOf<Load<List<Disk>>>(Load.Idle)
         private set
 
-    // 1 Welcome
-    var languageTag by mutableStateOf(Languages.closest(Locale.getDefault())?.tag ?: "en-US")
-        private set
-    var keyboardId by mutableStateOf(Languages.byTag(languageTag)?.keyboard ?: "us")
-        private set
-    private var keyboardChosen = false
+    // Start
     var a11y by mutableStateOf(AccessibilitySettings.State(largerText = false, highContrast = false, reduceMotion = false))
         private set
 
-    // 2 Hardware
+    // Help, and a failed install: the report on the USB stick
     var reportSaving by mutableStateOf(false)
         private set
     var reportPath by mutableStateOf<String?>(null)
         private set
-    var reportError by mutableStateOf<String?>(null)
+    var reportError by mutableStateOf<Load.Failed?>(null)
         private set
 
-    // 3 Try or install
-    var chooseInstall by mutableStateOf(true)
-
-    // 4 Disk
+    // Disk
     var selectedDisk by mutableStateOf<String?>(null)
         private set
-    var layout by mutableStateOf(InstallLayout.WHOLE)
+    /** Erase or alongside. Never chosen for the person (S3): null until they pick, and again when the disk changes. */
+    var layout by mutableStateOf<InstallLayout?>(null)
         private set
     /** S7: changing the firmware's boot order on a disk that keeps another OS needs consent. */
     var alongsideSetDefault by mutableStateOf(false)
@@ -172,11 +161,11 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     var selectedAddons by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    // 4b Google apps package the user brings (ANAL-211): an advanced step after the disk choice, off by default.
+    // Google apps package the user brings (ANAL-211): an advanced step after the disk choice, off by default.
     /** The disk screen's "advanced" switch; off: the plan is exactly as before this step existed. */
     var gappsWanted by mutableStateOf(false)
         private set
-    /** The step's own page, shown inside the Disk step (the rail keeps its seven steps). */
+    /** The step's own page, shown inside the Disk step (the rail keeps its steps). */
     var gappsPage by mutableStateOf(false)
         private set
     var gappsCheck by mutableStateOf<Load<GappsCheck>>(Load.Idle)
@@ -195,24 +184,15 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     private var planKey: String? = null
     var planLoading by mutableStateOf(false)
         private set
-    var planError by mutableStateOf<String?>(null)
+    var planError by mutableStateOf<PlanError?>(null)
         private set
-    var planDialog by mutableStateOf(false)
     private var planJob: Job? = null
 
-    // 5 Confirm
-    var typed by mutableStateOf("")
-        private set
-
-    // 6 Install, 7 Done
+    // Install, Done
     val install = InstallState()
     private var installJob: Job? = null
 
     init {
-        if (Session.tried) {
-            chooseInstall = true
-            step = WizardStep.CHOOSE
-        }
         viewModelScope.launch {
             a11y = withContext(Dispatchers.IO) { AccessibilitySettings.read(context) }
         }
@@ -229,31 +209,20 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
 
     val canGoBack: Boolean
         get() = when (step) {
-            WizardStep.WELCOME, WizardStep.DONE -> false
+            WizardStep.START, WizardStep.DONE -> false
             WizardStep.INSTALL -> install.failure != null && !install.running
             else -> true
         }
 
     fun goTo(target: WizardStep) {
         step = target
-        when (target) {
-            WizardStep.HARDWARE -> if (hw !is Load.Ready && hw !is Load.Loading) loadHardware()
-            WizardStep.DISK -> loadDisks()
-            WizardStep.CONFIRM -> {
-                // S3: the confirmation is typed again every time the screen is shown.
-                typed = ""
-                refreshHello()
-            }
-            else -> {}
-        }
+        if (target == WizardStep.DISK) loadDisks()
     }
 
     fun back() {
         if (!canGoBack) return
         when (step) {
-            WizardStep.HARDWARE -> goTo(WizardStep.WELCOME)
-            WizardStep.CHOOSE -> goTo(WizardStep.HARDWARE)
-            WizardStep.DISK -> if (gappsPage) gappsPage = false else goTo(WizardStep.CHOOSE)
+            WizardStep.DISK -> if (gappsPage) gappsPage = false else goTo(WizardStep.START)
             WizardStep.CONFIRM -> {
                 gappsPage = gappsWanted
                 goTo(WizardStep.DISK)
@@ -269,11 +238,6 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
             }
             else -> {}
         }
-    }
-
-    /** "Try OpenBook": the activity closes; the launcher shortcut brings the wizard back at this step. */
-    fun markTried() {
-        Session.tried = true
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -295,7 +259,7 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         if (hello is Load.Loading) return
         hello = Load.Loading
         viewModelScope.launch {
-            hello = call { LocalFacts.withPower(getApplication(), Parse.hello(client.request("hello", timeoutMs = 15_000))) }
+            hello = call { Parse.hello(client.request("hello", timeoutMs = 15_000)) }
             val job = hello.valueOrNull?.job ?: return@launch
             // An install ran in this boot (the window was closed, or the app restarted): show it.
             if (!install.running && install.result == null && install.failure == null) {
@@ -310,32 +274,9 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Re-reads `hello` (power state for S8 and the charger chip) without dropping the current answer. */
-    private fun refreshHello() {
-        if (hello !is Load.Ready || install.running) return
-        viewModelScope.launch {
-            val fresh = call { LocalFacts.withPower(getApplication(), Parse.hello(client.request("hello", timeoutMs = 15_000))) }
-            if (fresh is Load.Ready) hello = fresh
-        }
-    }
-
     // -----------------------------------------------------------------------------------------------------------
-    // 1 Welcome
+    // Start: accessibility
     // -----------------------------------------------------------------------------------------------------------
-
-    fun selectLanguage(language: Language) {
-        if (language.tag == languageTag) return
-        languageTag = language.tag
-        if (!keyboardChosen) keyboardId = language.keyboard
-        invalidatePlan()
-        viewModelScope.launch(Dispatchers.IO) { LiveSystem.applyLocale(language.tag) }
-    }
-
-    fun selectKeyboard(id: String) {
-        keyboardChosen = true
-        keyboardId = id
-        invalidatePlan()
-    }
 
     fun setLargerText(on: Boolean) = updateA11y(a11y.copy(largerText = on)) {
         AccessibilitySettings.setLargerText(context, on)
@@ -358,25 +299,29 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // -----------------------------------------------------------------------------------------------------------
-    // 2 Hardware
+    // Help: the report on the USB stick
     // -----------------------------------------------------------------------------------------------------------
 
-    fun loadHardware() {
-        hw = Load.Loading
-        viewModelScope.launch {
-            hw = call { LocalFacts.merge(getApplication(), Parse.hwinfo(client.request("hwinfo", timeoutMs = 90_000))) }
-            if (hello is Load.Failed && hw is Load.Ready) loadHello()
-        }
-    }
+    /** Not while an install runs: the daemon is busy with it, and the stream holds the connection. */
+    val canSaveReport: Boolean get() = !install.running
 
+    /**
+     * "Save report to USB": the daemon writes its hardware list to the stick, with the display, the touchpad and the
+     * battery as Android reports them (the daemon cannot read those).
+     */
     fun saveReport() {
-        if (reportSaving) return
+        if (reportSaving || !canSaveReport) return
         reportSaving = true
+        reportPath = null
         reportError = null
         viewModelScope.launch {
-            when (val r = call { client.request("save_report").text("path") }) {
-                is Load.Ready -> reportPath = r.value
-                is Load.Failed -> reportError = r.message
+            val app = LocalFacts.reportJson(context)
+            val saved = call {
+                client.request("save_report", timeoutMs = SAVE_REPORT_TIMEOUT_MS) { put("app", app) }.text("path")
+            }
+            when (saved) {
+                is Load.Ready -> reportPath = saved.value
+                is Load.Failed -> reportError = saved
                 else -> {}
             }
             reportSaving = false
@@ -384,7 +329,7 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // -----------------------------------------------------------------------------------------------------------
-    // 4 Disk
+    // Disk
     // -----------------------------------------------------------------------------------------------------------
 
     fun loadDisks() {
@@ -399,23 +344,27 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
                 val pick = list.firstOrNull { it.selectable && !it.external } ?: list.firstOrNull { it.selectable }
                 if (pick != null) selectDisk(pick) else {
                     selectedDisk = null
+                    layout = null
                     invalidatePlan()
                 }
-            } else if (!layoutAllowed(current, layout)) {
-                selectDisk(current)
+            } else if (layout != null && !layoutAllowed(current, layout)) {
+                // What the person chose is no longer possible on this disk: they choose again.
+                layout = null
+                invalidatePlan()
             }
         }
     }
 
     val selectedDiskInfo: Disk? get() = disks.valueOrNull?.firstOrNull { it.byId == selectedDisk }
 
+    /** Another disk starts with no layout chosen: erasing is never carried over from the disk before (S3). */
     fun selectDisk(disk: Disk) {
         if (!disk.selectable) return
-        if (selectedDisk != disk.byId) alongsideSetDefault = false
-        selectedDisk = disk.byId
-        if (!layoutAllowed(disk, layout)) {
-            layout = if (disk.whole.ok) InstallLayout.WHOLE else InstallLayout.ALONGSIDE
+        if (selectedDisk != disk.byId) {
+            layout = null
+            alongsideSetDefault = false
         }
+        selectedDisk = disk.byId
         invalidatePlan()
     }
 
@@ -443,7 +392,7 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     private fun planAddons() = selectedAddons.filter { n -> availableAddons.any { it.name == n } }.sorted()
 
     // -----------------------------------------------------------------------------------------------------------
-    // 4b Google apps package (advanced, ANAL-211)
+    // Google apps package (advanced, ANAL-211)
     // -----------------------------------------------------------------------------------------------------------
 
     fun wantGapps(on: Boolean) {
@@ -457,7 +406,7 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Continue on the disk screen: with the advanced switch on, the package page comes first. */
     fun continueFromDisk() {
-        if (gappsWanted && !gappsPage) gappsPage = true else requestPlan(toConfirm = true)
+        if (gappsWanted && !gappsPage) gappsPage = true else requestPlan()
     }
 
     /** The file the user picked (internal storage or a USB drive): streamed to the daemon, which checks and stages it. */
@@ -519,8 +468,11 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun planGapps(): String? = if (gappsWanted) gappsCheck.valueOrNull?.takeIf { it.ok }?.sha256 else null
 
-    private fun layoutAllowed(disk: Disk, l: InstallLayout) =
-        if (l == InstallLayout.WHOLE) disk.whole.ok else disk.alongside.ok
+    private fun layoutAllowed(disk: Disk, l: InstallLayout?) = when (l) {
+        InstallLayout.WHOLE -> disk.whole.ok
+        InstallLayout.ALONGSIDE -> disk.alongside.ok
+        null -> false
+    }
 
     private fun invalidatePlan() {
         planJob?.cancel()
@@ -529,39 +481,37 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         plan = null
         planKey = null
         planError = null
-        typed = ""
     }
 
     private fun currentPlanKey(): String? {
         val target = selectedDisk ?: return null
+        val chosen = layout ?: return null
         val gapps = planGapps()?.let { listOf("gapps=$it", "confirmed=$gappsConfirmed") } ?: emptyList()
-        return (listOf(target, layout.id, languageTag, keyboardId, setDefault().toString()) + planAddons() + gapps)
-            .joinToString("|")
+        return (listOf(target, chosen.id, setDefault().toString()) + planAddons() + gapps).joinToString("|")
     }
 
     private fun setDefault() = layout == InstallLayout.WHOLE || alongsideSetDefault
 
+    /** Continue needs a disk and a layout the person chose, and on the package page a checked, confirmed package. */
     val canPlan: Boolean
         get() = installBlocker == InstallBlocker.NONE && selectedDiskInfo?.let { layoutAllowed(it, layout) } == true &&
             (!gappsWanted || !gappsPage || gappsReady)
 
-    /** "View the plan" ([toConfirm] false) or Continue ([toConfirm] true). Both run the read-only `plan`. */
-    fun requestPlan(toConfirm: Boolean) {
+    /** Continue: runs the read-only `plan` (S5) and shows it on Confirm. Nothing is written. */
+    fun requestPlan() {
         val key = currentPlanKey() ?: return
-        val existing = plan
-        if (existing != null && planKey == key) {
-            if (toConfirm) goTo(WizardStep.CONFIRM) else planDialog = true
+        if (plan != null && planKey == key) {
+            goTo(WizardStep.CONFIRM)
             return
         }
         val target = selectedDisk ?: return
+        val chosen = layout ?: return
         if (planLoading) return
         planLoading = true
         planError = null
         val args: JSONObject.() -> Unit = {
             put("target", target)
-            put("layout", layout.id)
-            put("locale", languageTag)
-            put("keyboard", keyboardId)
+            put("layout", chosen.id)
             put("set_default", setDefault())
             planAddons().takeIf { it.isNotEmpty() }?.let { put("addons", JSONArray(it)) }
             planGapps()?.let {
@@ -576,10 +526,10 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
                 is Load.Ready -> {
                     plan = result.value
                     planKey = key
-                    if (toConfirm) goTo(WizardStep.CONFIRM) else planDialog = true
+                    goTo(WizardStep.CONFIRM)
                 }
                 is Load.Failed -> {
-                    planError = result.message
+                    planError = PlanError(result.message, Parse.fit(result.reply))
                     if (result.code == "not_eligible" || result.code == "no_target") loadDisks()
                 }
                 else -> {}
@@ -588,28 +538,19 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // -----------------------------------------------------------------------------------------------------------
-    // 5 Confirm
+    // Install
     // -----------------------------------------------------------------------------------------------------------
 
-    fun updateTyped(value: String) {
-        typed = value.take(200)
-    }
-
-    /** S3: the model name, case-insensitive and ignoring whitespace (the daemon checks the same rule again). */
-    val typedMatches: Boolean
-        get() {
-            val expected = normalizeConfirm(plan?.confirmText ?: return false)
-            return expected.isNotEmpty() && normalizeConfirm(typed) == expected
-        }
-
-    // -----------------------------------------------------------------------------------------------------------
-    // 6 Install
-    // -----------------------------------------------------------------------------------------------------------
-
+    /**
+     * The Confirm screen's button, and nothing else: `confirm` (the target's by-id) is the person's go-ahead for
+     * this plan on this disk (S3), so it is sent only from that screen.
+     */
     fun startInstall() {
         val p = plan ?: return
-        if (!typedMatches || install.running) return
-        val typedNow = typed
+        if (step != WizardStep.CONFIRM || installBlocker != InstallBlocker.NONE || install.running) return
+        // A report saved before this install says nothing about it.
+        reportPath = null
+        reportError = null
         install.reset()
         install.layout = p.layout
         install.targetModel = p.targetModel
@@ -621,8 +562,8 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         runStream {
             put("plan_sha256", p.sha256)
             put("target", p.targetById)
-            put("typed", typedNow)
-            put("power", LocalFacts.powerJson(getApplication()))
+            put("confirm", p.targetById)
+            put("power", LocalFacts.powerJson(context))
         }
     }
 
@@ -692,8 +633,6 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
                 install.current = event.step
                 install.pct = event.pct.coerceIn(0.0, 100.0)
                 install.etaSeconds = event.etaSeconds
-                install.doneBytes = event.done
-                install.totalBytes = event.total
             }
             is InstallEvent.Log -> {
                 install.log.add(event.line)
@@ -777,7 +716,7 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         throw e
     } catch (e: DaemonException) {
         Log.w(TAG, "daemon: ${e.code}: ${e.message}")
-        Load.Failed(e.code, e.message ?: "")
+        Load.Failed(e.code, e.message ?: "", e.reply)
     } catch (e: IOException) {
         Log.w(TAG, "daemon unreachable: ${e.message}")
         Load.Failed(Load.UNREACHABLE, e.message ?: "")
@@ -791,8 +730,9 @@ class InstallerViewModel(app: Application) : AndroidViewModel(app) {
         private const val RECONNECT_ATTEMPTS = 30
         private const val RECONNECT_DELAY_MS = 1_000L
         private const val MAX_LOG_LINES = 1_000
-        private val GAPPS_REFUSALS = setOf("refused", "not_a_package", "no_package")
 
-        fun normalizeConfirm(s: String): String = s.filterNot { it.isWhitespace() }.lowercase(Locale.ROOT)
+        /** The daemon reads the hardware and scans the disks for the report: allow as long as that takes. */
+        private const val SAVE_REPORT_TIMEOUT_MS = 90_000
+        private val GAPPS_REFUSALS = setOf("refused", "not_a_package", "no_package")
     }
 }

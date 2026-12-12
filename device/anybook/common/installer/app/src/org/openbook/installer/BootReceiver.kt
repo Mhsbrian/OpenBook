@@ -12,9 +12,10 @@ import android.util.Log
  * At boot:
  *  - live session (`ro.boot.openbook.live=1`): enable the "Install OpenBook" shortcut, skip the insecure keyguard and
  *    open the wizard;
- *  - installed system: remove the shortcut, and apply the language picked in the wizard once
- *    (`ro.boot.openbook.locale`, written into the boot entry by the install engine); show the Google apps
- *    registration entry in Settings › About only if the user installed their own package (ANAL-211).
+ *  - installed system: remove the shortcut, and apply the language the install was given once
+ *    (`ro.boot.openbook.locale`, written into the boot entry by the install engine when a plan names one; the
+ *    wizard's plans do not, and OpenBook setup asks on the first start); show the Google apps registration entry
+ *    in Settings › About only if the user installed their own package (ANAL-211).
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

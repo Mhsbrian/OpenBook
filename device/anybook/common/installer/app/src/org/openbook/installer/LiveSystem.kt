@@ -22,7 +22,7 @@ object LiveSystem {
     /** Set by the live stick's boot entry (docs/installer.md §11). */
     const val PROP_LIVE = "ro.boot.openbook.live"
 
-    /** Set by the installed system's boot entry: the language picked in the wizard (BCP-47). */
+    /** Set by the installed system's boot entry when the install was given a language (BCP-47). */
     const val PROP_LOCALE = "ro.boot.openbook.locale"
 
     private const val LAUNCHER_ALIAS = "org.openbook.installer.InstallLauncher"
@@ -82,7 +82,7 @@ object LiveSystem {
     }
 }
 
-/** The accessibility toggles on the Welcome screen. Writes need WRITE_SETTINGS / WRITE_SECURE_SETTINGS. */
+/** The accessibility toggles on the first screen. Writes need WRITE_SETTINGS / WRITE_SECURE_SETTINGS. */
 object AccessibilitySettings {
     private const val TAG = "OpenBookInstaller"
     private const val HIGH_TEXT_CONTRAST = "high_text_contrast_enabled" // Settings.Secure, @hide

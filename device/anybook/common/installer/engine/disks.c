@@ -415,11 +415,17 @@ int disk_open(const struct disk *d, int writable) {
     return open(d->dev, (writable ? O_RDWR | (blk ? O_EXCL : 0) : O_RDONLY) | O_CLOEXEC);
 }
 
+int g_disks_unread;
+
 int disks_scan(struct disk **out) {
     char base[PATH_MAX];
     env_path(base, sizeof base, "/sys/block");
+    g_disks_unread = 0;
     DIR *dir = opendir(base);
-    if (!dir) return 0;
+    if (!dir) {
+        if (errno != ENOENT) g_disks_unread = 1;
+        return 0;
+    }
     struct dirent *e;
     char *names[64];
     int nn = 0;
@@ -448,6 +454,7 @@ int disks_scan(struct disk **out) {
         // read unlabeled sysfs attributes. Image files in host tests carry them in the fixture's sysfs.
         int fd = open(x->dev, O_RDONLY | O_CLOEXEC);
         if (fd < 0) {
+            if (errno == EACCES || errno == EPERM) g_disks_unread++;
             LOG("disks: cannot open %s: %s", x->dev, strerror(errno));
             continue;
         }
@@ -511,17 +518,61 @@ static int free_slots(const struct disk *d) {
     return (int)d->gpt.n_entries - d->gpt.nparts;
 }
 
-int disk_layout_ok(const struct disk *d, const char *layout, uint64_t min_bytes, const char **why) {
+const struct part_info *disk_shared_esp(const struct disk *d) {
+    for (int k = 0; d->esp_index && k < d->nparts; k++)
+        if (d->parts[k].index == d->esp_index && !strcmp(d->parts[k].fs, "vfat")) return &d->parts[k];
+    return NULL;
+}
+
+void layout_fit(const struct jv *inst, const struct disk *d, const char *layout, struct layout_fit *f) {
+    memset(f, 0, sizeof *f);
+    int whole = !strcmp(layout, "whole");
+    // A whole disk: after the first MiB (protective MBR and primary GPT), up to the backup GPT, which is its
+    // header and a 128-entry array at the end of the disk.
+    uint64_t sector = d->sector ? d->sector : 512;
+    uint64_t tail = sector + (16384 + sector - 1) / sector * sector;
+    if (whole) {
+        f->lo = MiB;
+        f->hi = d->size > tail ? (d->size - tail) / MiB * MiB : 0;
+        f->have = d->size;
+    } else {  // the largest free extent of the existing table
+        f->lo = d->largest.start;
+        f->hi = d->largest.start + d->largest.bytes;
+        f->have = d->largest.bytes;
+    }
+    const char *schema = jstr(inst, "schema");
+    const struct jv *parts = jget(inst, "partitions");
+    if (!schema || strcmp(schema, "openbook-install-source/1") || !parts || parts->t != J_ARR) return;
+    // Our boot partition: a new ESP, or an XBOOTLDR partition next to an ESP that is shared.
+    int x = !whole && disk_shared_esp(d);
+    uint64_t span = (uint64_t)jnum(inst, x ? "xbootldr_mib" : "esp_mib", 512) * MiB;
+    for (int i = 0; i < parts->len; i++) {
+        uint64_t mib = (uint64_t)jnum(parts->items[i], "mib", 0);
+        if (mib) span += mib * MiB;
+        else if (i == parts->len - 1) span += USERDATA_ALLOC_MIB * MiB;  // user data: the rest, at least this
+        else return;  // only the last partition can take the rest
+    }
+    f->span = span;
+    f->need = whole ? MiB + span + tail : span;
+    f->known = 1;
+}
+
+int disk_layout_ok(const struct disk *d, const char *layout, const struct jv *inst, const char **why,
+                   struct layout_fit *fit) {
+    struct layout_fit f;
+    layout_fit(inst, d, layout, &f);
+    if (fit) *fit = f;
+    int fits = !f.known || f.have >= f.need;
     *why = NULL;
     if (d->boot_disk) *why = "boot_disk";
     else if (d->read_only) *why = "read_only";
     else if (d->mounted) *why = "mounted";
     else if (!strcmp(layout, "whole")) {
-        if (d->size < min_bytes) *why = "too_small";
+        if (!fits) *why = "too_small";
     } else if (!strcmp(layout, "alongside")) {
         if (strcmp(d->table, "gpt")) *why = "no_gpt";
         else if (d->android_names) *why = "name_clash";
-        else if (d->largest.bytes < min_bytes) *why = "no_space";
+        else if (!fits) *why = "no_space";
         else if (free_slots(d) < 14) *why = "table_full";
     } else {
         *why = "bad_layout";
@@ -529,7 +580,21 @@ int disk_layout_ok(const struct disk *d, const char *layout, uint64_t min_bytes,
     return *why == NULL;
 }
 
-void disk_json(struct jw *w, const struct disk *d, uint64_t min_bytes) {
+static void layout_json(struct jw *w, const struct disk *d, const char *layout, const struct jv *inst) {
+    const char *why;
+    struct layout_fit f;
+    jw_obj(w, layout);
+    jw_bool(w, "ok", disk_layout_ok(d, layout, inst, &why, &f));
+    jw_str(w, "why", why);
+    if (strcmp(layout, "whole")) jw_u64(w, "free_bytes", d->largest.bytes);
+    if (f.known) {
+        jw_u64(w, "need_bytes", f.need);
+        jw_u64(w, "have_bytes", f.have);
+    }
+    jw_endo(w);
+}
+
+void disk_json(struct jw *w, const struct disk *d, const struct jv *inst) {
     jw_obj(w, NULL);
     jw_str(w, "name", d->name);
     jw_str(w, "by_id", d->by_id);
@@ -570,21 +635,12 @@ void disk_json(struct jw *w, const struct disk *d, uint64_t min_bytes) {
     }
     jw_enda(w);
     jw_obj(w, "layouts");
-    const char *why;
-    jw_obj(w, "whole");
-    jw_bool(w, "ok", disk_layout_ok(d, "whole", min_bytes, &why));
-    jw_str(w, "why", why);
-    jw_endo(w);
-    jw_obj(w, "alongside");
-    jw_bool(w, "ok", disk_layout_ok(d, "alongside", min_bytes, &why));
-    jw_str(w, "why", why);
-    jw_u64(w, "free_bytes", d->largest.bytes);
-    jw_endo(w);
+    layout_json(w, d, "whole", inst);
+    layout_json(w, d, "alongside", inst);
     jw_endo(w);
     jw_arr(w, "warnings");
     if (d->external) jw_str(w, NULL, "external");
     if (d->encrypted) jw_str(w, NULL, "encrypted");
     jw_enda(w);
-    jw_u64(w, "min_bytes", min_bytes);
     jw_endo(w);
 }

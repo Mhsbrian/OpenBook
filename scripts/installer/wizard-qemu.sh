@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The installer wizard end to end in QEMU/KVM + OVMF (ANAL-191), image files only (scripts/installer/wizard-qemu.py
-# describes the cases): dryrun and install from a copy of the live stick onto a blank 64 GiB virtual NVMe disk,
-# then the installed disk booted alone (installed: unchanged, screenshots; console: a copy with a serial console
+# describes the cases): dryrun and install from a copy of the live stick onto a blank 17,240 MiB virtual NVMe disk
+# (the smallest the layout fits on; dryrun adds a 16 GiB one, which is refused), then the installed disk booted alone (installed: unchanged, screenshots; console: a copy with a serial console
 # entry). The stick boots a test entry at the G14's 2880x1800 with density 240 on virtio-vga, SELinux enforcing.
 # Results: <data dir>/logs/installer/RUN/<case>/ (serial.log, shot-*.png, sections/) and RUN/results.json + SUMMARY.md.
 #
@@ -64,13 +64,14 @@ if has dryrun || has install; then
       mcopy -o -i 'stick.img@@$ESP_OFF' bootconfig-vm240.img ::/openbook/a/bootconfig-vm240.img
       mcopy -o -i 'stick.img@@$ESP_OFF' openbook-vm240.conf ::/loader/entries/openbook-vm240.conf
       mcopy -o -i 'stick.img@@$ESP_OFF' loader.conf ::/loader/loader.conf"
-    truncate -s 64G "$Q/dryrun-nvme.img"
-    run_case dryrun 1800 --usb "$Q/stick.img" --nvme "$Q/dryrun-nvme.img" --vars "$Q/stick.vars"
+    rm -f "$Q/dryrun-small.img"
+    truncate -s 17240M "$Q/dryrun-nvme.img"; truncate -s 16G "$Q/dryrun-small.img"
+    run_case dryrun 1800 --usb "$Q/stick.img" --nvme "$Q/dryrun-nvme.img" --nvme2 "$Q/dryrun-small.img" --vars "$Q/stick.vars"
     fetch_shots dryrun
   fi
   if has install; then
     rm -f "$Q/nvme.img"
-    truncate -s 64G "$Q/nvme.img"
+    truncate -s 17240M "$Q/nvme.img"
     run_case install 3000 --usb "$Q/stick.img" --nvme "$Q/nvme.img" --vars "$Q/stick.vars"
     fetch_shots install
     "$D" bash -c "sgdisk -v '$Q/nvme.img'; sgdisk -p '$Q/nvme.img'" > "$L/install/nvme-gpt.txt" 2>&1 || true

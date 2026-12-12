@@ -180,15 +180,10 @@ def expect(case):
         return s + poweroff()
     if case == "g-ui":
         s = live()
-        s += W.wait_ui("Choose your language", 180)
-        s += W.tap("Continue", 4)
-        s += W.wait_ui("STEP 2 OF 7", 120)
-        s += W.tap("Continue", 4)
-        s += W.wait_ui("STEP 3 OF 7", 60)
-        s += W.tap("Install OpenBook", 2)
-        s += W.tap("Continue", 4)
-        s += W.wait_ui("STEP 4 OF 7", 90)
-        s += [{"pause": 4}]
+        s += W.wizard_start() + W.to_disk()
+        s += [{"pause": 3}]
+        s += W.tap("Erase disk and install", 2)
+        s += W.tap("More options", 3)
         s += W.shot("g4-disk")
         s += W.tap("Install a Google apps package you provide", 2)
         s += W.shot("g4-disk-advanced-on")
@@ -213,12 +208,9 @@ def expect(case):
         s += W.tap("I understand. Install this package.", 2)
         s += W.shot("g4b-package-confirmed")
         s += W.tap("Continue", 6)
-        s += W.wait_ui("STEP 5 OF 7", 120)
+        s += W.wait_ui("Erase QEMU NVMe Ctrl?", 120)
         s += [{"pause": 3}]
         s += W.shot("g5-confirm")
-        s += W.tap("Type", 2)
-        s += W.send("input text 'QEMU%sNVMe%sCtrl'", 30)
-        s += [{"pause": 3}]
         s += W.tap("Erase and install", 1)
         s += W.shot("g6-install")
         s += W.wait_ui("OpenBook is installed", 1500)

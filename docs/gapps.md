@@ -142,8 +142,8 @@ How it is built and what it showed: §6.
 Built in ANAL-211 (2026-10-18). Engine and test details: `docs/installer.md` §15. Tested with synthetic packages only:
 OpenBook's own dummy APKs and XMLs in LiteGapps' layout (`scripts/gapps/`). No Google package was downloaded or used.
 
-- **The wizard.** The disk screen has an off-by-default switch, "Install a Google apps package you provide
-  (advanced)". Its page:
+- **The wizard.** The Disk screen has an off-by-default switch under "More options", "Install a Google apps package
+  you provide (advanced)". Its page:
   - picks a file with the system file picker, from this stick's storage or a USB drive. OpenBook never downloads,
     mirrors or names a download link;
   - checks the file and lists every app with its package, version, privileged or not, native code, and its signer's
@@ -271,8 +271,8 @@ works as ordinary apps in /data; making that possible is the whole point of `03d
    - A later image that pins a newer microG only upgrades the apps still installed. It grants nothing again, so it
      cannot bring back an app the user removed or undo a permission the user changed.
    - Its own SELinux domain, `openbook_addons`, is modelled on AOSP's `aflags`, which also runs `cmd`.
-3. **The installer.** When the stick carries the add-on, the disk screen shows a switch, **"Google services
-   compatibility (microG)", off by default.**
+3. **The installer.** When the stick carries the add-on, the Disk screen shows a switch under "More options",
+   **"Google services compatibility (microG)", off by default.**
    - **Ticked:** the plan gains a `check_addon` operation. The engine checks the APKs against the image's pins before
      writing anything, copies them to the new disk's EFI partition, and reads them back in `verify`. The installed
      system's first start then installs them as in step 2.

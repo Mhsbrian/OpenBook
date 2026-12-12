@@ -29,8 +29,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,7 +46,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -63,24 +63,14 @@ data class WindowFit(val compact: Boolean, val wide: Boolean)
 
 val LocalWindowFit = staticCompositionLocalOf { WindowFit(compact = false, wide = false) }
 
-/** What the rail shows under each step label, and its bottom note. */
-data class RailModel(
-    val hints: Map<WizardStep, String>,
-    val noteIcon: ImageVector,
-    val note: String,
-)
+/** What the rail shows besides its steps: the note above Help (null: none), and what Help opens. */
+class RailModel(val note: String?, val onHelp: () -> Unit)
 
-@Composable
-fun stepTitle(step: WizardStep): String = stringResource(
-    when (step) {
-        WizardStep.WELCOME -> R.string.rail_language
-        WizardStep.HARDWARE -> R.string.rail_hardware
-        WizardStep.CHOOSE -> R.string.rail_choose
-        WizardStep.DISK -> R.string.rail_disk
-        WizardStep.CONFIRM -> R.string.rail_confirm
-        WizardStep.INSTALL -> R.string.rail_install
-        WizardStep.DONE -> R.string.rail_done
-    },
+/** The steps the rail lists. The first screen and Done are not steps. */
+private val RailSteps = listOf(
+    WizardStep.DISK to R.string.rail_disk,
+    WizardStep.CONFIRM to R.string.rail_confirm,
+    WizardStep.INSTALL to R.string.rail_install,
 )
 
 /** Measures the window once for every screen. */
@@ -93,18 +83,17 @@ fun WindowFitProvider(content: @Composable () -> Unit) {
 }
 
 /**
- * The frame of steps 2-7: the step rail on the left; on the right the overline, headline and lede, scrollable
- * content, and the action row, which always stays visible.
+ * The frame of every screen: the step rail on the left, with Help; on the right the headline (under an overline and
+ * above a lede, where a screen has them), scrollable content, and the action row, which always stays visible.
  */
 @Composable
 fun WizardScaffold(
     step: WizardStep,
     rail: RailModel,
-    overline: String,
     title: String?,
     modifier: Modifier = Modifier,
+    overline: String = "",
     lede: String? = null,
-    overlineColor: Color = MaterialTheme.colorScheme.primary,
     actionsLeading: @Composable FlowRowScope.() -> Unit = {},
     actionsTrailing: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
@@ -116,7 +105,6 @@ fun WizardScaffold(
             overline = overline,
             title = title,
             lede = lede,
-            overlineColor = overlineColor,
             actionsLeading = actionsLeading,
             actionsTrailing = actionsTrailing,
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -125,15 +113,14 @@ fun WizardScaffold(
     }
 }
 
-/** The right-hand column (also used by the Welcome screen next to its brand panel). */
+/** The right-hand column. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ContentColumn(
+private fun ContentColumn(
     overline: String,
     title: String?,
     lede: String?,
     modifier: Modifier = Modifier,
-    overlineColor: Color = MaterialTheme.colorScheme.primary,
     actionsLeading: @Composable FlowRowScope.() -> Unit = {},
     actionsTrailing: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
@@ -149,7 +136,12 @@ fun ContentColumn(
         ) {
             Column(Modifier.widthIn(max = if (fit.wide) 1280.dp else Dp.Unspecified)) {
                 if (overline.isNotEmpty()) {
-                    Text(overline, style = Ob.type.overline, color = overlineColor, modifier = Modifier.padding(bottom = 10.dp))
+                    Text(
+                        overline,
+                        style = Ob.type.overline,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
                 }
                 if (title != null) {
                     Text(
@@ -188,6 +180,7 @@ fun ContentColumn(
     }
 }
 
+/** The rail: the brand, the three steps, the note (on the screens that have one) and Help, on every screen. */
 @Composable
 fun StepRail(current: WizardStep, rail: RailModel, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -198,7 +191,7 @@ fun StepRail(current: WizardStep, rail: RailModel, modifier: Modifier = Modifier
             .drawBehind {
                 drawLine(border, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), 1.dp.toPx())
             }
-            .padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 22.dp),
+            .padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 14.dp),
     ) {
         Row(Modifier.padding(start = 4.dp, bottom = 30.dp), verticalAlignment = Alignment.CenterVertically) {
             OpenBookMark(38.dp)
@@ -220,28 +213,36 @@ fun StepRail(current: WizardStep, rail: RailModel, modifier: Modifier = Modifier
             }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            WizardStep.entries.forEach { s ->
-                RailStep(s, current, rail.hints[s])
+            RailSteps.forEachIndexed { i, (step, title) ->
+                RailStep(stringResource(title), step, current, first = i == 0)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Surface(color = cs.surfaceContainerHigh, contentColor = cs.onSurfaceVariant, shape = RoundedCornerShape(18.dp)) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                Icon(rail.noteIcon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(rail.note, fontSize = 13.sp, lineHeight = 18.sp)
+        rail.note?.let { note ->
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                color = cs.surfaceContainerHigh,
+                contentColor = cs.onSurfaceVariant,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Icon(Icons.Rounded.VerifiedUser, null, tint = cs.primary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(note, fontSize = 13.sp, lineHeight = 18.sp)
+                }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        TextActionButton(stringResource(R.string.action_help), rail.onHelp, icon = Icons.AutoMirrored.Rounded.Help)
     }
 }
 
+/** One step: a dot (a check once the step is behind) and the step's name. Its state is read out, not only drawn. */
 @Composable
-private fun RailStep(step: WizardStep, current: WizardStep, hint: String?) {
+private fun RailStep(label: String, step: WizardStep, current: WizardStep, first: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val done = step.ordinal < current.ordinal || (current == WizardStep.DONE && step != WizardStep.DONE)
+    val done = step.ordinal < current.ordinal
     val now = step == current
     val connectorColor = if (step.ordinal <= current.ordinal) cs.primary else cs.outlineVariant
-    val label = stepTitle(step)
     val stateText = stringResource(
         when {
             now -> R.string.rail_state_current
@@ -249,13 +250,13 @@ private fun RailStep(step: WizardStep, current: WizardStep, hint: String?) {
             else -> R.string.rail_state_upcoming
         },
     )
-    val description = stringResource(R.string.rail_step_description, step.number, WizardStep.entries.size, label, stateText)
+    val description = stringResource(R.string.rail_step_description, label, stateText)
     Row(
         Modifier
             .fillMaxWidth()
             .drawWithContent {
                 drawContent()
-                if (step.ordinal > 0) {
+                if (!first) {
                     val x = 20.dp.toPx()
                     drawLine(connectorColor, Offset(x, -9.dp.toPx()), Offset(x, 9.dp.toPx()), 2.dp.toPx())
                 }
@@ -276,29 +277,17 @@ private fun RailStep(step: WizardStep, current: WizardStep, hint: String?) {
             }
             Box(Modifier.size(32.dp).then(dotModifier), contentAlignment = Alignment.Center) {
                 when {
-                    now && step == WizardStep.DONE ->
-                        Icon(Icons.Rounded.Celebration, null, tint = cs.onPrimary, modifier = Modifier.size(19.dp))
                     done -> Icon(Icons.Rounded.Check, null, tint = cs.onPrimary, modifier = Modifier.size(19.dp))
-                    else -> Text(
-                        step.number.toString(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (now) cs.onPrimary else cs.onSurfaceVariant,
-                    )
+                    now -> Box(Modifier.size(10.dp).background(cs.onPrimary, CircleShape))
                 }
             }
         }
         Spacer(Modifier.width(14.dp))
-        Column {
-            Text(
-                label,
-                fontSize = 15.sp,
-                fontWeight = if (done || now) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (done || now) cs.onSurface else cs.onSurfaceVariant,
-            )
-            if (!hint.isNullOrEmpty() && (now || done)) {
-                Text(hint, fontSize = 12.5.sp, color = cs.onSurfaceVariant, maxLines = 1)
-            }
-        }
+        Text(
+            label,
+            fontSize = 15.sp,
+            fontWeight = if (done || now) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (done || now) cs.onSurface else cs.onSurfaceVariant,
+        )
     }
 }

@@ -250,7 +250,6 @@ static void cmd_hello(long long id) {
         jw_bool(&w, "ac", pw.ac);
         if (pw.have_battery) jw_int(&w, "battery_pct", pw.battery_pct);
         else jw_null(&w, "battery_pct");
-        jw_bool(&w, "ok", pw.ok);
         jw_endo(&w);
     } else {
         jw_null(&w, "power");  // the app reads it (BatteryManager) and sends it with apply
@@ -265,59 +264,112 @@ static void cmd_hello(long long id) {
     disks_free(d, n);
 }
 
-static void cmd_hwinfo(long long id, int to_stick) {
+static void cmd_hwinfo(long long id) {
     struct disk *d;
     int n = disks_scan(&d);
     struct jw w = {0};
     jw_obj(&w, NULL);
     jw_int(&w, "id", id);
     jw_bool(&w, "ok", 1);
-    hwinfo_json(&w, d, n);
+    hwinfo_json(&w, "hw", d, n, NULL);
     jw_endo(&w);
-    if (!to_stick) {
-        send_line(w.b.p);
-    } else {
-        struct source s;
-        source_open(&s, d, n);
-        char path[96] = "";
-        int ok = 0;
-        if (s.disk && !E.logs_mode) {
-            int fd = open(s.disk->dev, O_RDWR | O_CLOEXEC);
-            struct fat f;
-            uint64_t off = s.esp ? s.esp->first * s.disk->sector : 0;
-            uint64_t size = s.esp ? (s.esp->last - s.esp->first + 1) * s.disk->sector : 0;
-            if (fd >= 0) drop_cache(fd);
-            if (fd >= 0 && s.esp && !fat_open(&f, fd, off, size)) {
-                for (int k = 1; k < 1000; k++) {
-                    snprintf(path, sizeof path, "openbook/logs/hwcheck-live-%03d.json", k);
-                    if (!fat_exists(&f, path, NULL)) break;
-                }
-                // the hwinfo object alone, without the id/ok wrapper
-                const char *hw = strstr(w.b.p, "\"hw\":");
-                struct sb body = {0};
-                if (hw) {
-                    sb_puts(&body, hw + 5);
-                    if (body.n) body.p[--body.n] = 0;  // the wrapper's closing brace
-                }
-                ok = !fat_write(&f, path, body.p ? body.p : "{}", body.n);
-                sb_free(&body);
-                fat_close(&f);
-                fsync(fd);
-            }
-            if (fd >= 0) close(fd);
-        }
-        if (ok) {
-            struct sb b = {0};
-            sb_printf(&b, "{\"id\":%lld,\"ok\":true,\"path\":\"%s\"}", id, path);
-            send_line(b.p);
-            sb_free(&b);
-            LOG("hardware report saved to the stick: %s", path);
-        } else {
-            reply_err(id, "io", E.logs_mode ? "this boot saves logs to the stick itself; use the default entry"
-                                            : "could not write to the stick");
-        }
-        source_close(&s);
+    send_line(w.b.p);
+    sb_free(&w.b);
+    disks_free(d, n);
+}
+
+// One line of the report's text version per part: "display   ready    2880 × 1800 (eDP-1)".
+static void report_parts(struct sb *t, const struct jv *list) {
+    for (int i = 0; list && list->t == J_ARR && i < list->len; i++) {
+        const struct jv *c = list->items[i];
+        const char *id = jstr(c, "id"), *state = jstr(c, "state"), *value = jstr(c, "value"), *detail = jstr(c, "detail");
+        sb_printf(t, "  %-9s %-8s %s", id ? id : "?", state ? state : "?", value ? value : "");
+        if (detail && detail[0]) sb_printf(t, "%s(%s)", value && value[0] ? " " : "", detail);
+        sb_puts(t, "\n");
     }
+}
+
+// The saved report as text: the same facts as its JSON (hw), with the app's own readings under their own heading.
+static void report_text(struct sb *t, const struct jv *hw) {
+    const struct jv *m = jget(hw, "machine"), *app = jget(hw, "app");
+    const char *s;
+    sb_printf(t, "OpenBook hardware report (%s)\n\n", (s = jstr(hw, "schema")) ? s : "");
+    sb_printf(t, "Vendor:      %s\n", (s = jstr(m, "vendor")) ? s : "");
+    sb_printf(t, "Product:     %s\n", (s = jstr(m, "product")) ? s : "");
+    sb_printf(t, "Board:       %s\n", (s = jstr(m, "board")) ? s : "");
+    sb_printf(t, "Firmware:    %s\n", (s = jstr(m, "firmware")) ? s : "");
+    sb_printf(t, "Secure Boot: %s\n", (s = jstr(m, "secure_boot")) ? s : "");
+    sb_printf(t, "Memory:      %.0f bytes\n", jnum(m, "ram_bytes", 0));
+    sb_printf(t, "Processor:   %s\n", (s = jstr(m, "cpu")) ? s : "");
+    sb_puts(t, "\nRead by the installer's service:\n");
+    report_parts(t, jget(hw, "components"));
+    if (app) {
+        sb_puts(t, "\nRead by the installer app:\n");
+        report_parts(t, jget(app, "components"));
+    }
+}
+
+// save_report: the hardware facts, with the app's own readings if it sent any, as openbook/logs/hwcheck-live-NNN.json
+// and .txt on the stick's EFI partition.
+static void cmd_save_report(long long id, struct jv *q) {
+    // The install writes its own report to the same FAT when it ends: one writer at a time.
+    if (job.pid && !job.finished) {
+        reply_err(id, "busy", "an install is running: the report can be saved once it has ended");
+        return;
+    }
+    struct jv *app = jget(q, "app");
+    struct jw aw = {0};
+    if (app) {
+        if (app->t == J_OBJ) jw_value(&aw, NULL, app);
+        if (app->t != J_OBJ || aw.b.n > 16384) {
+            reply_err(id, "bad_request", "app: an object of at most 16384 bytes");
+            sb_free(&aw.b);
+            return;
+        }
+    }
+    struct disk *d;
+    int n = disks_scan(&d);
+    struct jw w = {0};
+    hwinfo_json(&w, NULL, d, n, app ? aw.b.p : NULL);
+    sb_free(&aw.b);
+    struct sb text = {0};
+    struct jv *hw = json_parse(w.b.p, NULL, 0);
+    report_text(&text, hw);
+    json_free(hw);
+    struct source s;
+    source_open(&s, d, n);
+    char path[96] = "", tpath[96];
+    int ok = 0;
+    if (s.disk && !E.logs_mode) {
+        int fd = open(s.disk->dev, O_RDWR | O_CLOEXEC);
+        struct fat f;
+        uint64_t off = s.esp ? s.esp->first * s.disk->sector : 0;
+        uint64_t size = s.esp ? (s.esp->last - s.esp->first + 1) * s.disk->sector : 0;
+        if (fd >= 0) drop_cache(fd);
+        if (fd >= 0 && s.esp && !fat_open(&f, fd, off, size)) {
+            for (int k = 1; k < 1000; k++) {
+                snprintf(path, sizeof path, "openbook/logs/hwcheck-live-%03d.json", k);
+                snprintf(tpath, sizeof tpath, "openbook/logs/hwcheck-live-%03d.txt", k);
+                if (!fat_exists(&f, path, NULL) && !fat_exists(&f, tpath, NULL)) break;
+            }
+            ok = !fat_write(&f, path, w.b.p, w.b.n) && !fat_write(&f, tpath, text.p, text.n);
+            fat_close(&f);
+            fsync(fd);
+        }
+        if (fd >= 0) close(fd);
+    }
+    if (ok) {
+        struct sb b = {0};
+        sb_printf(&b, "{\"id\":%lld,\"ok\":true,\"path\":\"%s\"}", id, path);
+        send_line(b.p);
+        sb_free(&b);
+        LOG("hardware report saved to the stick: %s", path);
+    } else {
+        reply_err(id, "io", E.logs_mode ? "this boot saves logs to the stick itself; use the default entry"
+                                        : "could not write to the stick");
+    }
+    source_close(&s);
+    sb_free(&text);
     sb_free(&w.b);
     disks_free(d, n);
 }
@@ -327,13 +379,12 @@ static void cmd_disks(long long id) {
     int n = disks_scan(&d);
     struct source s;
     source_open(&s, d, n);
-    uint64_t min = s.install ? (uint64_t)jnum(s.install, "min_disk_bytes", 64e9) : (uint64_t)64e9;
     struct jw w = {0};
     jw_obj(&w, NULL);
     jw_int(&w, "id", id);
     jw_bool(&w, "ok", 1);
     jw_arr(&w, "disks");
-    for (int i = 0; i < n; i++) disk_json(&w, &d[i], min);
+    for (int i = 0; i < n; i++) disk_json(&w, &d[i], s.install);
     jw_enda(&w);
     jw_endo(&w);
     send_line(w.b.p);
@@ -375,8 +426,17 @@ static void cmd_plan(long long id, struct jv *q) {
     struct sb out = {0};
     char sha[65], why[300];
     const char *code = "internal";
-    if (plan_build(&r, d, n, &s, &out, sha, &code, why, sizeof why)) {
-        reply_err(id, code, why);
+    struct not_eligible ne = {0};
+    if (plan_build(&r, d, n, &s, &out, sha, &code, why, sizeof why, &ne)) {
+        struct jw w = {0};
+        jw_obj(&w, NULL);
+        jw_int(&w, "id", id);
+        jw_bool(&w, "ok", 0);
+        refusal_json(&w, code, why, &ne);
+        jw_endo(&w);
+        send_line(w.b.p);
+        LOG("request %lld: %s (%s)", id, code, why);
+        sb_free(&w.b);
     } else {
         int slot = nplans < MAX_PLANS ? nplans++ : (memmove(plans, plans + 1, sizeof plans[0] * (MAX_PLANS - 1)), MAX_PLANS - 1);
         snprintf(plans[slot].sha, sizeof plans[slot].sha, "%s", sha);
@@ -393,8 +453,11 @@ static void cmd_plan(long long id, struct jv *q) {
     disks_free(d, n);
 }
 
+// A disk's id without the /dev/disk/by-id/ in front of it.
+static const char *bare_id(const char *id) { return !strncmp(id, "/dev/disk/by-id/", 16) ? id + 16 : id; }
+
 static void cmd_apply(long long id, struct jv *q) {
-    const char *sha = jstr(q, "plan_sha256"), *target = jstr(q, "target"), *typed = jstr(q, "typed");
+    const char *sha = jstr(q, "plan_sha256"), *target = jstr(q, "target"), *confirm = jstr(q, "confirm");
     if (job.pid && !job.finished) {
         reply_err(id, "busy", "an install is already running");
         return;
@@ -408,8 +471,9 @@ static void cmd_apply(long long id, struct jv *q) {
         reply_err(id, "bad_request", "the target does not match the plan");
         return;
     }
-    if (!typed) {
-        reply_err(id, "confirm_mismatch", "type the disk's name to confirm");
+    // S3: the confirmation names the plan's disk by its id; apply_run() checks it again against the disk it finds.
+    if (!confirm || strcmp(bare_id(confirm), bare_id(target))) {
+        reply_err(id, "confirm_mismatch", "the confirmation does not name the plan's disk");
         return;
     }
     int pfd[2];
@@ -431,8 +495,8 @@ static void cmd_apply(long long id, struct jv *q) {
     }
     char shacopy[65];
     snprintf(shacopy, sizeof shacopy, "%s", sha);
-    char typedcopy[256];
-    snprintf(typedcopy, sizeof typedcopy, "%s", typed);
+    char confirmcopy[256];
+    snprintf(confirmcopy, sizeof confirmcopy, "%s", confirm);
     pid_t pid = fork();
     if (pid < 0) {
         close(pfd[0]);
@@ -447,7 +511,7 @@ static void cmd_apply(long long id, struct jv *q) {
         g_logfile = NULL;  // the parent logs the child's lines
         sb_free(&g_install_log);
         struct sb result = {0};
-        int rc = apply_run(&req, shacopy, typedcopy, NULL, &result);
+        int rc = apply_run(&req, shacopy, confirmcopy, NULL, &result);
         struct sb e = {0};
         sb_printf(&e, "{\"event\":\"result\",\"result\":%s}", result.p ? result.p : "{\"ok\":false}");
         emit_event(e.p);
@@ -598,8 +662,8 @@ static void handle(const char *line) {
     }
     // Re-read the environment for every request (properties do not change, the boot disk might not be found yet).
     if (!strcmp(cmd, "hello")) cmd_hello(id);
-    else if (!strcmp(cmd, "hwinfo")) cmd_hwinfo(id, 0);
-    else if (!strcmp(cmd, "save_report")) cmd_hwinfo(id, 1);
+    else if (!strcmp(cmd, "hwinfo")) cmd_hwinfo(id);
+    else if (!strcmp(cmd, "save_report")) cmd_save_report(id, q);
     else if (!strcmp(cmd, "disks")) cmd_disks(id);
     else if (!strcmp(cmd, "plan")) cmd_plan(id, q);
     else if (!strcmp(cmd, "apply")) cmd_apply(id, q);

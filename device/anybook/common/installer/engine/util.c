@@ -417,6 +417,34 @@ int jbool(const struct jv *o, const char *key, int def) {
     return v && v->t == J_BOOL ? v->b : def;
 }
 
+void jw_value(struct jw *w, const char *key, const struct jv *v) {
+    if (!v || v->t == J_NULL) {
+        jw_null(w, key);
+    } else if (v->t == J_BOOL) {
+        jw_bool(w, key, v->b);
+    } else if (v->t == J_STR) {
+        jw_str(w, key, v->s);
+    } else if (v->t == J_NUM) {
+        if (v->n - v->n != 0) {  // not a number JSON can carry
+            jw_null(w, key);
+        } else if (v->n >= -9e15 && v->n <= 9e15 && (double)(long long)v->n == v->n) {
+            jw_int(w, key, (long long)v->n);
+        } else {
+            jw_key(w, key);
+            sb_printf(&w->b, "%.17g", v->n);
+        }
+    } else if (w->depth >= (int)ARRAY_LEN(w->need_comma) - 1) {  // deeper than the writer tracks
+        jw_null(w, key);
+    } else {
+        int obj = v->t == J_OBJ;
+        if (obj) jw_obj(w, key);
+        else jw_arr(w, key);
+        for (int i = 0; i < v->len; i++) jw_value(w, obj ? v->keys[i] : NULL, v->items[i]);
+        if (obj) jw_endo(w);
+        else jw_enda(w);
+    }
+}
+
 // ------------------------------------------------------------------ SHA-256 (FIPS 180-4)
 static const uint32_t K256[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,

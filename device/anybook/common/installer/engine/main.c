@@ -5,8 +5,9 @@
 // the daemon (PROTOCOL.md); test automation and the device agent use the CLI. Output is JSON on stdout, the log
 // on stderr.
 //
-//   openbook-install [GLOBAL] disks                    the disks, their partitions, and whether each may be a target
-//   openbook-install [GLOBAL] hwinfo                   the hardware check
+//   openbook-install [GLOBAL] disks                    the disks, their partitions, and whether each may be a target:
+//                                                      per layout, what it needs and what the disk has, in bytes
+//   openbook-install [GLOBAL] hwinfo                   what this boot found in the PC: facts, no judgement of it
 //   openbook-install [GLOBAL] plan --target BY-ID --layout whole|alongside [--locale L] [--keyboard K]
 //                              [--set-default] [--addon NAME]... [--gapps SHA256] [--out PLAN.json]
 //                                                      the dry run: opens every disk read-only, prints every operation.
@@ -17,8 +18,9 @@
 //                                                      layout) and stage what it may install (docs/gapps.md section 5)
 //   openbook-install [GLOBAL] apply --plan PLAN.json --confirm-disk /dev/disk/by-id/BY-ID [--events]
 //                                                      the install, unattended: OPENBOOK_INSTALL_ERASE must name the
-//                                                      same /dev/disk/by-id/ path (S3). --events: progress as JSON
-//                                                      lines on stdout before the report
+//                                                      same /dev/disk/by-id/ path (S3; the app confirms with the
+//                                                      disk's id in its "apply" request instead). --events: progress
+//                                                      as JSON lines on stdout before the report
 //   openbook-install [GLOBAL] nvram                    the firmware's boot entries and BootOrder (read-only)
 //   openbook-install [GLOBAL] addons                   the image's add-ons and whether the stick carries them
 //   openbook-install [GLOBAL] daemon [--socket PATH]   openbook-installd (init passes its socket; PATH for tests)
@@ -121,18 +123,17 @@ int main(int argc, char **argv) {
         if (!strcmp(cmd, "disks")) {
             struct source s;
             source_open(&s, d, n);
-            uint64_t min = s.install ? (uint64_t)jnum(s.install, "min_disk_bytes", 64e9) : (uint64_t)64e9;
             jw_obj(&w, "source");
             jw_str(&w, "label", s.label);
             jw_bool(&w, "ok", s.ok);
             jw_str(&w, "why", s.ok ? NULL : s.why);
             jw_endo(&w);
             jw_arr(&w, "disks");
-            for (int k = 0; k < n; k++) disk_json(&w, &d[k], min);
+            for (int k = 0; k < n; k++) disk_json(&w, &d[k], s.install);
             jw_enda(&w);
             source_close(&s);
         } else {
-            hwinfo_json(&w, d, n);
+            hwinfo_json(&w, "hw", d, n, NULL);
         }
         jw_endo(&w);
         puts(w.b.p);
@@ -175,13 +176,13 @@ int main(int argc, char **argv) {
         struct sb plan = {0};
         char sha[65], why[300];
         const char *code = "internal";
-        int rc = plan_build(&r, d, n, &s, &plan, sha, &code, why, sizeof why);
+        struct not_eligible ne = {0};
+        int rc = plan_build(&r, d, n, &s, &plan, sha, &code, why, sizeof why, &ne);
         if (rc) {
             struct jw w = {0};
             jw_obj(&w, NULL);
             jw_bool(&w, "ok", 0);
-            jw_str(&w, "code", code);
-            jw_str(&w, "error", why);
+            refusal_json(&w, code, why, &ne);
             jw_endo(&w);
             puts(w.b.p);
             LOG("plan refused (%s): %s", code, why);

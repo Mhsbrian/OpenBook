@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Warning
@@ -52,10 +51,11 @@ import org.openbook.installer.daemon.GappsApp
 import org.openbook.installer.daemon.GappsCheck
 
 /**
- * Step 4, advanced (ANAL-211, docs/gapps.md section 5): a Google apps package the user provides. Off unless the disk
- * screen's switch is on. The file comes from the system file picker (this stick's storage or a USB drive); the
- * daemon checks it and stages what it may install. The user sees every app it brings with its signing certificate,
- * and must confirm that this system will not be certified before the plan includes it. OpenBook never downloads one.
+ * The Disk step's advanced page (ANAL-211, docs/gapps.md section 5): a Google apps package the user provides. Off
+ * unless the disk screen's switch is on. The file comes from the system file picker (this stick's storage or a USB
+ * drive); the daemon checks it and stages what it may install. The user sees every app it brings with its signing
+ * certificate, and must confirm that this system will not be certified before the plan includes it. OpenBook never
+ * downloads one.
  */
 @Composable
 fun GappsScreen(vm: InstallerViewModel, rail: RailModel) {
@@ -67,27 +67,14 @@ fun GappsScreen(vm: InstallerViewModel, rail: RailModel) {
     WizardScaffold(
         step = WizardStep.DISK,
         rail = rail,
-        overline = stringResource(
-            R.string.overline_step_named,
-            4,
-            WizardStep.entries.size,
-            stringResource(R.string.gapps_overline),
-        ),
+        overline = stringResource(R.string.gapps_overline),
         title = stringResource(R.string.gapps_title),
         lede = stringResource(R.string.gapps_lede),
-        actionsLeading = {
-            TextActionButton(
-                stringResource(R.string.action_view_plan),
-                onClick = { vm.requestPlan(toConfirm = false) },
-                icon = Icons.Rounded.Description,
-                enabled = vm.canPlan && !vm.planLoading,
-            )
-        },
         actionsTrailing = {
             TonalButton(stringResource(R.string.action_back), vm::back, icon = Icons.AutoMirrored.Rounded.ArrowBack)
             PrimaryButton(
                 stringResource(R.string.action_continue),
-                onClick = { vm.requestPlan(toConfirm = true) },
+                onClick = vm::requestPlan,
                 enabled = vm.canPlan,
                 busy = vm.planLoading,
                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -121,7 +108,7 @@ fun GappsScreen(vm: InstallerViewModel, rail: RailModel) {
         }
         vm.planError?.let {
             Spacer(Modifier.height(14.dp))
-            ErrorNotice(stringResource(R.string.plan_failed, it))
+            PlanErrorNotice(it)
         }
     }
 }

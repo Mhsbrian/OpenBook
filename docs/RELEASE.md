@@ -194,8 +194,8 @@ The downloads page reads the site's `releases.json` (`openbook-releases/1`, defi
 | `SHA256SUMS`, `SHA256SUMS.sig` | `checksums`, `signature` | **Checksums**, **Signature** |
 | (flags) `--summary`, `--note`, `--evidence` | `summary`, `notes`, `evidence` | the text and the evidence link |
 
-`release.json` also carries what the page doesn't show yet: both info hashes, the stick and install sizes
-(`stick_min_gb`, `install_min_gb`), the build fingerprint and kernel, the signing public key, and the gates.
+`release.json` also carries what the page doesn't show yet: both info hashes, the stick size
+(`stick_min_gb`), the build fingerprint and kernel, the signing public key, and the gates.
 
 ## 6. Tests
 

@@ -86,18 +86,6 @@ static void layout_free(struct layout *L) {
     memset(L, 0, sizeof *L);
 }
 
-int normalized_equal(const char *a, const char *b) {
-    if (!a || !b) return 0;
-    for (;;) {
-        while (*a && isspace((unsigned char)*a)) a++;
-        while (*b && isspace((unsigned char)*b)) b++;
-        if (!*a || !*b) return !*a && !*b;
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-        a++;
-        b++;
-    }
-}
-
 struct power g_power_override;
 int g_power_override_set;
 
@@ -131,7 +119,7 @@ void power_read(struct power *p) {
         }
     }
     if (dir) closedir(dir);
-    p->ok = p->ac || !p->have_battery || p->battery_pct >= 50;  // S8
+    p->ok = p->ac || !p->have_battery || p->battery_pct >= 50;
 }
 
 int plan_seed(struct plan_req *r) {
@@ -224,7 +212,10 @@ static const char *basename_of(const char *p) {
 
 // ------------------------------------------------------------------ layout
 static int compute_layout(const struct plan_req *r, struct disk *d, int n, struct source *src, struct layout *L,
-                          const char **code, char *why, size_t wl) {
+                          const char **code, char *why, size_t wl, struct not_eligible *ne) {
+    struct not_eligible unused;
+    if (!ne) ne = &unused;
+    memset(ne, 0, sizeof *ne);
     memset(L, 0, sizeof *L);
     L->r = r;
     L->src = src;
@@ -243,14 +234,26 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
         return -1;
     }
     struct disk *t = L->t;
-    uint64_t min = (uint64_t)jnum(L->inst, "min_disk_bytes", 64e9);
+    L->whole = !strcmp(r->layout, "whole");
+    // What this layout needs and what the disk has for it (the same numbers as the disk list), then every other rule.
+    struct layout_fit fit;
     const char *w;
-    if (!disk_layout_ok(t, r->layout, min, &w)) {
+    if (!disk_layout_ok(t, r->layout, L->inst, &w, &fit)) {
         *code = "not_eligible";
-        snprintf(why, wl, "%s", w);
+        ne->why = w;
+        if (!strcmp(w, "too_small") || !strcmp(w, "no_space")) {
+            ne->sized = 1;
+            ne->need = fit.need;
+            ne->have = fit.have;
+            snprintf(why, wl, L->whole ? "the disk is too small: OpenBook needs %llu bytes and this disk has %llu bytes"
+                                       : "not enough free space in one piece: OpenBook needs %llu bytes and the "
+                                         "largest free space on this disk is %llu bytes",
+                     (unsigned long long)fit.need, (unsigned long long)fit.have);
+        } else {
+            snprintf(why, wl, "%s", w);
+        }
         return -1;
     }
-    L->whole = !strcmp(r->layout, "whole");
     if (guid_from_str(r->disk_guid, L->disk_guid)) {
         *code = "bad_request";
         snprintf(why, wl, "bad seeds");
@@ -259,22 +262,16 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
     if (!L->whole) memcpy(L->disk_guid, t->gpt.disk_guid, 16);
     struct jv *parts = jget(L->inst, "partitions");
     struct jv *mparts = jget(src->manifest, "partitions");
-    if (!parts || parts->t != J_ARR || parts->len < 3 || parts->len > 20) {
+    if (!fit.known || !parts || parts->t != J_ARR || parts->len < 3 || parts->len > 20) {
         *code = "no_source";
         snprintf(why, wl, "install data: bad partition list");
         return -1;
     }
-    uint32_t sector = t->sector;
-    uint64_t esect_bytes = 16384;  // a 128-entry GPT array
-    uint64_t lo, hi;
+    uint64_t lo = fit.lo, hi = fit.hi;  // where the partitions go: the space the fit was worked out for
     int idx[24], nidx = 0;
     if (L->whole) {
-        lo = MiB;
-        hi = (t->size - sector - (esect_bytes + sector - 1) / sector * sector) / MiB * MiB;
         for (int i = 0; i < 24; i++) idx[nidx++] = i + 1;
     } else {
-        lo = t->largest.start;
-        hi = t->largest.start + t->largest.bytes;
         // the lowest free GPT entry numbers
         for (uint32_t i = 1; i <= t->gpt.n_entries && nidx < 24; i++) {
             int used = 0;
@@ -282,8 +279,7 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
                 if (t->gpt.p[k].index == (int)i) used = 1;
             if (!used) idx[nidx++] = i;
         }
-        for (int k = 0; k < t->nparts; k++)
-            if (t->parts[k].index == t->esp_index && !strcmp(t->parts[k].fs, "vfat")) L->shared_esp = &t->parts[k];
+        L->shared_esp = disk_shared_esp(t);
     }
     uint64_t cur = lo;
     int gi = 0;
@@ -316,16 +312,8 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
         p->type = GUID_LINUX;
         snprintf(p->uuid, sizeof p->uuid, "%s", r->part_guids[gi++]);
         p->start = cur;
-        if (mib) {
-            p->bytes = mib * MiB;
-        } else {  // the rest (userdata, last)
-            p->bytes = hi > cur ? hi - cur : 0;
-            if (i != parts->len - 1 || p->bytes < 4096 * MiB) {
-                *code = "not_eligible";
-                snprintf(why, wl, L->whole ? "too_small" : "no_space");
-                return -1;
-            }
-        }
+        if (mib) p->bytes = mib * MiB;
+        else p->bytes = hi > cur ? hi - cur : 0;  // the rest: user data, last, USERDATA_ALLOC_MIB or more
         cur += p->bytes;
         if (s) {
             struct jv *m = jget(mparts, s);
@@ -347,9 +335,9 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
             p->content = !strcmp(name, "misc") ? C_ZERO_ALL : C_ZERO_HEAD;
         }
     }
-    if (cur > hi) {
-        *code = "not_eligible";
-        snprintf(why, wl, L->whole ? "too_small" : "no_space");
+    if (cur - lo < fit.span || cur > hi) {  // never outside the space the fit was worked out for (S7)
+        *code = "internal";
+        snprintf(why, wl, "the layout does not fit the space it was checked against");
         return -1;
     }
     // super: the installed super's size must match its metadata (install.super.device_bytes).
@@ -475,6 +463,7 @@ static int compute_layout(const struct plan_req *r, struct disk *d, int n, struc
             if (!L->f[i].shared) fb += L->f[i].bytes;
         if (fb + 32 * MiB > L->p[L->boot].bytes) {
             *code = "not_eligible";
+            ne->why = "boot_partition_full";
             snprintf(why, wl, "boot_partition_full");
             return -1;
         }
@@ -677,7 +666,6 @@ static void plan_core(struct layout *L, struct jw *w) {
     jw_str(w, "table", t->table);
     jw_str(w, "table_sha256", t->table_sha256);
     jw_endo(w);
-    jw_str(w, "confirm_text", t->model);
     jw_arr(w, L->whole ? "erases" : "keeps");
     for (int i = 0; i < t->nparts; i++) {
         const struct part_info *p = &t->parts[i];
@@ -871,9 +859,9 @@ static void plan_core(struct layout *L, struct jw *w) {
 }
 
 int plan_build(const struct plan_req *r, struct disk *d, int n, struct source *src, struct sb *out,
-               char plan_sha256[65], const char **code, char *why, size_t wl) {
+               char plan_sha256[65], const char **code, char *why, size_t wl, struct not_eligible *ne) {
     struct layout L;
-    if (compute_layout(r, d, n, src, &L, code, why, wl)) {
+    if (compute_layout(r, d, n, src, &L, code, why, wl, ne)) {
         layout_free(&L);
         return -1;
     }
@@ -886,6 +874,17 @@ int plan_build(const struct plan_req *r, struct disk *d, int n, struct source *s
     sb_free(&w.b);
     layout_free(&L);
     return 0;
+}
+
+void refusal_json(struct jw *w, const char *code, const char *error, const struct not_eligible *ne) {
+    jw_str(w, "code", code);
+    jw_str(w, "error", error);
+    if (!ne || !ne->why || strcmp(code, "not_eligible")) return;
+    jw_str(w, "why", ne->why);
+    if (ne->sized) {
+        jw_u64(w, "need_bytes", ne->need);
+        jw_u64(w, "have_bytes", ne->have);
+    }
 }
 
 int plan_req_add_addon(struct plan_req *r, const char *name) {
@@ -1125,7 +1124,7 @@ static void report_to_stick(struct source *s, const char *json, const char *ts) 
     close(fd);
 }
 
-int apply_run(const struct plan_req *r, const char *expect_sha, const char *typed, const char *confirm_disk,
+int apply_run(const struct plan_req *r, const char *expect_sha, const char *confirm_id, const char *confirm_disk,
               struct sb *result) {
     double t0 = now_s();
     char ts[32], started[32], err[300] = "";
@@ -1153,20 +1152,22 @@ int apply_run(const struct plan_req *r, const char *expect_sha, const char *type
         src.label[0] ? src.label : "no source", E.selinux);
 
     // ---- the plan, re-computed with the confirmed seeds
-    if (plan_build(r, d, n, &src, &plan, sha, &code, err, sizeof err)) goto fail_early;
+    if (plan_build(r, d, n, &src, &plan, sha, &code, err, sizeof err, NULL)) goto fail_early;
     if (expect_sha && strcmp(expect_sha, sha)) {
         code = "plan_changed";
         snprintf(err, sizeof err, "the plan changed since it was shown (now %.16s, confirmed %.16s): the disk or the "
                                   "stick changed. Look at the disk again.", sha, expect_sha);
         goto fail_early;
     }
-    if (compute_layout(r, d, n, &src, &L, &code, err, sizeof err)) goto fail_early;
+    if (compute_layout(r, d, n, &src, &L, &code, err, sizeof err, NULL)) goto fail_early;
     have_layout = 1;
-    // ---- S3: typed confirmation, or the unattended pair --confirm-disk + OPENBOOK_INSTALL_ERASE
-    if (typed) {
-        if (!normalized_equal(typed, L.t->model)) {
+    // ---- S3: the confirmation names this disk by its id. The app sends the id of the disk the user confirmed;
+    // unattended, --confirm-disk and OPENBOOK_INSTALL_ERASE must both name it.
+    if (confirm_id) {
+        if (!strncmp(confirm_id, "/dev/disk/by-id/", 16)) confirm_id += 16;
+        if (strcmp(confirm_id, L.t->by_id)) {
             code = "confirm_mismatch";
-            snprintf(err, sizeof err, "the typed name does not match the disk's name");
+            snprintf(err, sizeof err, "the confirmation does not name this disk (%s)", L.t->by_id);
             goto fail_early;
         }
     } else {
@@ -1181,19 +1182,22 @@ int apply_run(const struct plan_req *r, const char *expect_sha, const char *type
             goto fail_early;
         }
     }
-    // ---- S8
-    if (!L.pw.known) {
-        if (g_power_override_set) {
-            L.pw = g_power_override;
-            LOG("power from the app: AC %s, battery %d %%", L.pw.ac ? "on" : "off", L.pw.battery_pct);
-        } else {
-            // Fail closed: under SELinux only the health HAL reads the supplies; the app sends BatteryManager's view.
-            code = "power";
-            snprintf(err, sizeof err, "the battery and the charger can't be read, and no reading was given (S8)");
-            goto fail_early;
-        }
+    // ---- S8, by layout. Under SELinux only the health HAL reads the supplies, so the app sends BatteryManager's
+    // view; it counts when the engine has no reading of its own. The reading is logged either way.
+    int from_app = !L.pw.known && g_power_override_set;
+    if (from_app) L.pw = g_power_override;
+    const char *who = from_app ? " from the app" : "", *ac = L.pw.ac ? "on" : "off";
+    if (!L.pw.known) LOG("power: no reading");
+    else if (!L.pw.have_battery) LOG("power%s: AC %s, no battery", who, ac);
+    else LOG("power%s: AC %s, battery %d %%", who, ac, L.pw.battery_pct);
+    // A whole-disk install is not held back for power. Next to another system it needs the charger or half a
+    // battery, and without any reading it fails closed.
+    if (!L.whole && !L.pw.known) {
+        code = "power";
+        snprintf(err, sizeof err, "the battery and the charger can't be read, and no reading was given (S8)");
+        goto fail_early;
     }
-    if (!L.pw.ok) {
+    if (!L.whole && !L.pw.ok) {
         code = "power";
         snprintf(err, sizeof err, "connect the charger: the battery is at %d %%", L.pw.battery_pct);
         goto fail_early;

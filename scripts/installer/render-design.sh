@@ -26,6 +26,6 @@ shot(){ # name query width height
     --window-size="$3,$4" --virtual-time-budget=4000 --screenshot="$OUT/$1.png" "file://$D/index.html$2" 2>/dev/null
   echo "$OUT/$1.png"
 }
-for s in welcome hardware choose disk confirm progress "done" boot; do shot "$s" "?screen=$s" 1440 900; done
-for s in welcome disk progress; do shot "$s-dark" "?screen=$s&theme=dark" 1440 900; done
-shot gallery "" 1600 2270
+for s in choose disk confirm progress "done" boot; do shot "$s" "?screen=$s" 1440 900; done
+for s in choose disk progress; do shot "$s-dark" "?screen=$s&theme=dark" 1440 900; done
+shot gallery "" 1600 1740

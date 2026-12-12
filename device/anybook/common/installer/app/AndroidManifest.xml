@@ -9,7 +9,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.openbook.installer">
 
-    <!-- Apply the chosen language system-wide (LocalePicker). -->
+    <!-- Apply the language an install was given, on the installed system's first boot (LocalePicker). -->
     <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
     <!-- Accessibility toggles: font scale (System), high-contrast text (Secure), animation scales (Global). -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />

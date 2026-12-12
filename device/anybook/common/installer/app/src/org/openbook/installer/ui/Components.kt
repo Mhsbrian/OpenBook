@@ -138,7 +138,7 @@ fun OutlinedPillButton(text: String, onClick: () -> Unit, modifier: Modifier = M
     ) { ButtonContent(text, null, iconAfter = false) }
 }
 
-/** Text button with a leading icon (Help, Save report to USB, View the plan, Show details). */
+/** Text button with a leading icon (Help, Save report to USB, Details, Show details). */
 @Composable
 fun TextActionButton(
     text: String,
@@ -182,7 +182,7 @@ fun DangerButton(
 /** The tones of [StatusPill] (here, not in Texts.kt, so this file builds into OpenBookSetup on its own). */
 enum class Tone { OK, WARN, OFF, INFO, ERROR }
 
-/** Status pill: Ready / Quieter / New / Off / Not found, and the progress screen's chips. */
+/** Status pill: a short state with an optional icon (a disk that is in use or can't be used). */
 @Composable
 fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     val ext = Ob.colors
@@ -218,7 +218,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Tonal note with an icon: explainer on Disk, rail assurance, Done notice. */
+/** Tonal note with an icon (why installing isn't possible, a plan's warnings, the Done screen's boot line). */
 @Composable
 fun Notice(
     icon: ImageVector,

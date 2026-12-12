@@ -285,7 +285,6 @@ img = {
     "compression": {"format": "xz", "level": int(xzl), "blocks": blocks, "ratio": round(size / b["bytes"], 4)},
     "image": {"file": f"{name}.img", "bytes": b["bytes"], "sha256": b["sha256"]},
     "stick_min_gb": next(g for g in (4, 8, 16, 32, 64) if g * 10**9 * 0.94 > b["bytes"]),
-    "install_min_gb": 64,
     "urls": [m + f"{name}.img.xz" for m in mirrors],
 }
 if t:

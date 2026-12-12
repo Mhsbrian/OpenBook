@@ -64,21 +64,23 @@ def boot(snapdev=None):
 
 def wizard_disk(addon):
     """The wizard (it starts by itself on a live stick) up to its disk screen, where the first eligible disk is
-    preselected. With the add-on on the stick, its switch must be there and off; ticked, "View the plan" lists the
-    add-on check. Without it, there is no switch."""
-    s = W.wait_ui("Choose your language", 180) + W.tap("Continue", 4)
-    s += W.wait_ui("STEP 2 OF 7", 120) + W.tap("Continue", 4)
-    s += W.wait_ui("STEP 3 OF 7", 60) + W.tap("Install OpenBook", 2) + W.tap("Continue", 4)
-    s += W.wait_ui("STEP 4 OF 7", 90) + [{"pause": 5}]
+    preselected. With the add-on on the stick, its switch must be under "More options" and off; ticked, the plan's
+    "Details" list the add-on check. Without it, there is no switch."""
+    s = W.wizard_start() + W.to_disk() + [{"pause": 3}]
+    s += W.tap("Erase disk and install", 2)
+    s += W.tap_optional("More options", 3)
     s += section("WIZARD-DISK", "ui; cat /data/local/tmp/ui.xml; echo", 60)
     s += W.shot("wizard-disk")
     if addon:
         s += W.tap("Google services compatibility (microG)", 3)
         s += section("WIZARD-SWITCH", "ui; cat /data/local/tmp/ui.xml; echo", 60)
-        s += W.tap("View the plan", 12)
+        s += W.tap("Continue", 8)
+        s += W.wait_ui("Erase ", 120)
+        s += W.tapx("Details", 4)
+        s += W.wait_ui("Writes ", 30)
         s += section("WIZARD-PLAN", "ui; cat /data/local/tmp/ui.xml; echo", 60)
         s += W.shot("wizard-plan-addon")
-    s += [{"send": "input keyevent 111\n"}, {"wait": PROMPT, "timeout": 30}, {"pause": 2}]
+        s += W.tapx("Close", 2) + W.tapx("Back", 3)
     return s
 
 
@@ -125,7 +127,7 @@ def expect(case):
     if case == "install":
         s = boot() + wizard_disk(True)
         s += section("ADDON-LIST", "openbook-install addons", 120)
-        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole --locale en-US --keyboard us "
+        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole "
                              f"--addon microg --out /data/local/tmp/plan.json >/dev/null; echo PLAN-RC=$?; "
                              f"grep -o '\"request\":{{[^}}]*}}' /data/local/tmp/plan.json; grep -o '\"op\":\"check_addon\",\"text\":\"[^\"]*\"' /data/local/tmp/plan.json", 120)
         s += section("APPLY", f"OPENBOOK_INSTALL_ERASE=/dev/disk/by-id/{TARGET} openbook-install apply --plan /data/local/tmp/plan.json "
@@ -263,7 +265,7 @@ def check(run):
             chk(case, "tapping it turns it on", switch_state(sw) is True, switch_state(sw))
             # uiautomator writes the operation's inner quotes unescaped, so look for the text, not the attribute.
             wp = sec.get("WIZARD-PLAN", "")
-            chk(case, "\"View the plan\" then lists the add-on check",
+            chk(case, "the plan's \"Details\" then list the add-on check",
                 re.search(r"2\. Check the add-on .Google services compatibility \(microG\). 0\.3\.17\.252432", wp), wp[-300:])
             a = sec.get("ADDON-LIST", "")
             chk(case, "the stick carries the add-on (openbook-install addons)", '"on_stick":true' in a, a[-300:])

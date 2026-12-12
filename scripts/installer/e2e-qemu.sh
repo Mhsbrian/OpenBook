@@ -98,11 +98,11 @@ for c in $CASES; do
       mcopy -o -i 'stick.img@@$ESP_OFF' openbook-vm240.conf ::/loader/entries/openbook-vm240.conf
       mcopy -o -i 'stick.img@@$ESP_OFF' loader.conf ::/loader/loader.conf
       rm -f bc-vm.img bc-vm240.txt bootconfig-vm240.img vm.conf openbook-vm240.conf loader.conf"
-    # The disks: a Windows-like 200 GiB disk (alongside), a 32 GiB blank one (too small), a Windows-like 128 GiB disk
+    # The disks: a Windows-like 200 GiB disk (alongside), a blank one of 17,239 MiB (1 MiB too small), a Windows-like 128 GiB disk
     # (the whole-disk runs erase it).
     "$D" $P mkdisk windows "$Q/win.img" --gib 200 --mark "$Q/mark.efi" >&2
     "$D" $P mkdisk windows "$Q/whole.img" --gib 128 --mark "$Q/mark.efi" >&2
-    rm -f "$Q/small.img"; truncate -s 32G "$Q/small.img"
+    rm -f "$Q/small.img"; truncate -s 17239M "$Q/small.img"
     inspect "$Q/win.img" windows-before
     inspect "$Q/whole.img" whole-before
     inspect "$Q/stick.img" stick-prep

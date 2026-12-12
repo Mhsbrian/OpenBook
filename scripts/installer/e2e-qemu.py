@@ -5,10 +5,10 @@ runs the cases; this file writes their disks and expect scripts, inspects the di
 
 Disks: a Windows-like disk (GPT: an ESP whose EFI/Microsoft/Boot/bootmgfw.efi and EFI/BOOT/BOOTX64.EFI are a
 stand-in boot manager that prints a marker and powers off, MSR, a 100 GiB NTFS partition, a recovery partition,
-about 99 GiB free), a 32 GiB blank disk, and a second Windows-like disk for the whole-disk runs.
+about 99 GiB free), a blank disk of 17,239 MiB (1 MiB short of what the layout needs), and a second Windows-like disk for the whole-disk runs.
 
 Cases (each is one QEMU boot; the live ones boot a 16 GiB copy of the stick, SELinux enforcing):
-  live-a          stick + Windows-like disk + 32 GiB disk: `disks`; the small disk refused (plan); the wizard's disk
+  live-a          stick + Windows-like disk + the small disk: `disks`; the small disk refused (plan); the wizard's disk
                   screen; an alongside plan; apply without OPENBOOK_INSTALL_ERASE (refused); the unattended
                   alongside install (--confirm-disk + OPENBOOK_INSTALL_ERASE, --events); `disks` again
   al-windows      the alongside disk alone, fresh NVRAM: the firmware's fallback path still starts "Windows"
@@ -311,17 +311,10 @@ def poweroff():
 
 
 def wizard_to_disks(name):
-    s = W.wait_ui("Choose your language", 180)
-    s += W.tap("Continue", 4)
-    s += W.wait_ui("STEP 2 OF 7", 120)
-    s += W.tap("Continue", 4)
-    s += W.wait_ui("STEP 3 OF 7", 60)
-    s += W.tap("Install OpenBook", 2)
-    s += W.tap("Continue", 4)
-    s += W.wait_ui("STEP 4 OF 7", 90)
+    s = W.wizard_start() + W.to_disk()
     s += [{"pause": 5}]
     s += W.shot(name)
-    s += [{"send": "input keyevent 111\n"}, {"wait": PROMPT, "timeout": 30}, {"pause": 2}]
+    s += section("DISK-UI", "uitext", 60)
     return s
 
 
@@ -343,8 +336,8 @@ def expect(case):
         s = live_common()
         s += section("DISKS", "openbook-install disks", 120)
         s += section("PLAN-SMALL", f"openbook-install plan --target /dev/disk/by-id/{SMALL} --layout whole; echo PLAN-RC=$?", 120)
-        s += wizard_to_disks("4-disk-windows-and-small")
-        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout alongside --locale en-US --keyboard us --out /data/local/tmp/plan-a.json", 120)
+        s += wizard_to_disks("2-disk-windows-and-small")
+        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout alongside --out /data/local/tmp/plan-a.json", 120)
         s += section("APPLY-NOENV", apply_cmd("/data/local/tmp/plan-a.json", env=False, events=False), 120)
         s += section("APPLY", apply_cmd("/data/local/tmp/plan-a.json"), 900)
         s += section("DISKS-AFTER", "openbook-install disks", 120)
@@ -355,7 +348,7 @@ def expect(case):
     elif case.startswith("cut-") or case == "install":
         s = W.steps_common_boot()
         s += section("PRE-DISKS", "openbook-install disks", 120)
-        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole --locale en-US --keyboard us --out /data/local/tmp/plan.json", 120)
+        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole --out /data/local/tmp/plan.json", 120)
         if case == "install":
             s += section("APPLY", apply_cmd("/data/local/tmp/plan.json"), 900)
             s += section("AVC", "logcat -d -b all | grep -E 'avc: +denied' | head -n 200", 120)
@@ -385,7 +378,7 @@ def expect(case):
         s = live_common()
         s += section("DISKS", "openbook-install disks", 120)
         s += wizard_to_disks("4-disk-installed-openbook")
-        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole --locale en-US --keyboard us --out /data/local/tmp/plan-r.json", 120)
+        s += section("PLAN", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout whole --out /data/local/tmp/plan-r.json", 120)
         s += section("PLAN-ALONGSIDE", f"openbook-install plan --target /dev/disk/by-id/{TARGET} --layout alongside; echo PLAN-RC=$?", 120)
         s += section("APPLY", apply_cmd("/data/local/tmp/plan-r.json"), 900)
         s += section("AVC", "logcat -d -b all | grep -E 'avc: +denied' | head -n 200", 120)
@@ -492,16 +485,19 @@ def check(a):
         chk("live-a", "disks: the Windows-like disk shows Windows; alongside and whole both possible",
             "Windows" in win.get("os", []) and win.get("layouts", {}).get("alongside", {}).get("ok") and
             win.get("layouts", {}).get("whole", {}).get("ok"), win.get("layouts"))
-        chk("live-a", "disks: the 32 GiB disk is refused for both layouts (whole: too_small)",
-            small.get("layouts", {}).get("whole", {}).get("why") == "too_small" and
+        sw = small.get("layouts", {}).get("whole", {})
+        chk("live-a", "disks: the 17,239 MiB disk is refused for both layouts (whole: too_small, 1 MiB short, both sizes)",
+            sw.get("why") == "too_small" and sw.get("need_bytes") == 18076418560 and sw.get("have_bytes") == 17239 << 20 and
             not small.get("layouts", {}).get("alongside", {}).get("ok"), small.get("layouts"))
         ps = json_lines(sec.get("PLAN-SMALL", ""))
-        chk("live-a", "plan on the 32 GiB disk: refused (not_eligible: too_small)", ps and ps[0].get("code") == "not_eligible" and
-            ps[0].get("error") == "too_small" and
-            "PLAN-RC=1" in sec.get("PLAN-SMALL", ""), sec.get("PLAN-SMALL", "")[:200])
-        chk("live-a", "the wizard's disk screen captured (screenshot)",
-            os.path.exists(f"{R}/live-a/screens/shots/4-disk-windows-and-small.png") or
-            os.path.exists(f"{R}/live-a/shot-4-disk-windows-and-small.png"))
+        chk("live-a", "plan on the 17,239 MiB disk: refused (not_eligible: too_small, both sizes)",
+            ps and ps[0].get("code") == "not_eligible" and ps[0].get("why") == "too_small" and
+            ps[0].get("need_bytes") == 18076418560 and ps[0].get("have_bytes") == 17239 << 20 and
+            "PLAN-RC=1" in sec.get("PLAN-SMALL", ""), sec.get("PLAN-SMALL", "")[:300])
+        chk("live-a", "the wizard's disk screen: captured, and the small disk's card gives both sizes",
+            (os.path.exists(f"{R}/live-a/screens/shots/2-disk-windows-and-small.png") or
+             os.path.exists(f"{R}/live-a/shot-2-disk-windows-and-small.png")) and
+            "Too small: OpenBook needs" in sec.get("DISK-UI", ""), [l for l in sec.get("DISK-UI", "").splitlines() if "QEMU" in l])
         pa = json_lines(sec.get("PLAN", ""))
         pa = pa[0] if pa else {}
         chk("live-a", "alongside plan: keeps the 4 Windows partitions, erases none",

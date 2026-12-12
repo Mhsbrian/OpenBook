@@ -16,7 +16,10 @@ B=$A/installer/build/openbook-install-host
 # Work files (copies of the stick, sparse targets) under $W; results and logs under $L.
 "$D" python3 "$S/engine-test.py" --engine "$B" --image "$IMG" --run "$W"
 cp "$W/results.json" "$W/SUMMARY.md" "$L/"
-for d in plan whole alongside refuse-changed refuse-bad-stick refuse-mounted refuse-small; do
-  [ -d "$W/$d" ] && mkdir -p "$L/$d" && find "$W/$d" -maxdepth 1 -name '*.json' -o -maxdepth 1 -name '*.log' -o -maxdepth 1 -name 'lpdump.txt' | xargs -r cp -t "$L/$d/"
+for d in plan whole alongside refuse-changed refuse-bad-stick refuse-mounted fit-whole fit-alongside fit-sizes \
+         old-manifest old-manifest-none hwinfo hwinfo-unreadable hwinfo-nodirs hwinfo-g14 firmware-fb \
+         power-whole-battery-5 power-whole-unreadable power-alongside-battery-41 power-alongside-unreadable \
+         daemon daemon-alongside report; do
+  [ -d "$W/$d" ] && mkdir -p "$L/$d" && find "$W/$d" -maxdepth 1 -name '*.json' -o -maxdepth 1 -name '*.log' -o -maxdepth 1 -name '*.txt' | xargs -r cp -t "$L/$d/"
 done
 echo "results: $L/SUMMARY.md"

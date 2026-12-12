@@ -36,7 +36,7 @@ Deterministic: the same inputs, --label and --epoch give the same image, byte fo
 
 usage: mklive.py --inputs DIR --live-init FILE --work DIR --out IMG [--label L] [--userdata-mib N]
                  [--super-margin-mib N] [--menu-timeout T] [--epoch S] [--vm-bundle DIR]
-                 [--firmware-manifest TSV|JSON]... [--install-super-mib N] [--install-min-gb N]
+                 [--firmware-manifest TSV|JSON]... [--install-super-mib N]
 """
 import argparse
 import hashlib
@@ -323,7 +323,6 @@ def main():
                          "to map firmware files to licences; repeatable")
     ap.add_argument("--provenance", help="text file copied to openbook/PROVENANCE.txt")
     ap.add_argument("--install-super-mib", type=int, default=12288, help="super on an installed disk (3.2)")
-    ap.add_argument("--install-min-gb", type=int, default=64, help="smallest disk (or free space) to install to")
     a = ap.parse_args()
     if os.path.exists(a.out) and not os.path.isfile(a.out):
         sys.exit(f"refusing {a.out}: not a regular file")
@@ -526,7 +525,7 @@ Licences: LICENSES/README.txt.
     live_only = ("androidboot.openbook.live", "androidboot.boot_part_uuid", "androidboot.serialno")
     install = {
         "schema": "openbook-install-source/1",
-        "min_disk_bytes": a.install_min_gb * 1000 ** 3,
+        # The installer works out what a disk needs from these sizes.
         "esp_mib": 512, "xbootldr_mib": 512,
         # docs/installer.md 3.2: A/B boot partitions; slot B stays blank until the first update (bootsync, later).
         "partitions": [{"name": "misc", "mib": 4}] +
