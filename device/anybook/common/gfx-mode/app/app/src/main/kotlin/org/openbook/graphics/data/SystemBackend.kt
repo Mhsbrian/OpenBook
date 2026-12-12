@@ -6,13 +6,16 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The system's getprop and setprop, run in this app's own SELinux domain (openbook_graphics_app): it may read the
- * switcher's state (vendor.openbook.gfx.*, which the vendor policy lets system apps read) and set only
- * openbook.gfx.request (the OpenBook layer's platform policy). No hidden API is used.
+ * switcher's state and the graphics decision (vendor.openbook.gfx.* and vendor.anybook.gpu.*, which the vendor
+ * policy lets system apps read) and set only openbook.gfx.request (the OpenBook layer's platform policy). No hidden
+ * API is used.
  */
 object SystemBackend : GfxBackend {
     private const val TAG = "OpenBookGraphics"
 
     override fun read(): GfxState? = run("/system/bin/getprop")?.let { GfxState.fromGetprop(it) }
+
+    override fun display(): Display? = run("/system/bin/getprop")?.let { Display.fromGetprop(it) }
 
     override fun send(value: String): Boolean {
         val ok = run("/system/bin/setprop", "openbook.gfx.request", value) != null

@@ -21,6 +21,9 @@ TESTS=(
   "python3 $R/tests/apps/native-builds-test.py"
   "python3 $R/tests/apps/chromium-desktop-test.py"
   "python3 $R/tests/g14-lock-test.py"
+  # anybook_gpu_probe's read of a card's display outputs, against a stand-in for the kernel: needs a C++ compiler
+  # and the kernel's DRM headers.
+  "bash $R/tests/graphics/kms-read-test.sh"
   # The instruction scanner, on instructions assembled here: needs GNU as and objdump (binutils).
   "python3 $R/tests/isa-scan-test.py"
   # The firmware staging is compared with the list before an image is built from it (scripts/g14-stage-kernel.sh).

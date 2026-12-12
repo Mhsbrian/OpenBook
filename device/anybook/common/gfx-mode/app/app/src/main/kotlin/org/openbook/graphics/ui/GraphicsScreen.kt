@@ -74,6 +74,11 @@ fun GraphicsScreen(
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val gfx = ui.gfx
+                // The basic display is said first, whatever this PC has in the way of a graphics switch.
+                ui.display?.takeIf { !ui.loading && it.basic }?.let {
+                    Note(if (it.radeonIdle) R.string.note_basic_display_radeon else R.string.note_basic_display,
+                         "basic-display")
+                }
                 when {
                     ui.loading -> Centered { CircularProgressIndicator() }
                     gfx == null -> Note(R.string.note_no_switcher)
@@ -188,8 +193,9 @@ private fun AppsCard(ui: UiState, onApps: () -> Unit, onAppsOn: (Boolean) -> Uni
 }
 
 @Composable
-private fun Note(text: Int) = Card(Modifier.fillMaxWidth()) {
-    Text(stringResource(text), Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium)
+private fun Note(text: Int, tag: String? = null) = Card(Modifier.fillMaxWidth()) {
+    Text(stringResource(text), Modifier.padding(20.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+         style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

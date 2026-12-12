@@ -3,7 +3,7 @@
 # OpenBook Graphics and the OpenBook NVK driver package in the G14 product, in QEMU/KVM + OVMF (ANAL-323, ANAL-327;
 # docs/nvidia-graphics-modes.md §7, docs/nvk-openbook.md §6). One boot of a fresh copy of IMG through
 # scripts/g14-qemu.sh, with an expect script made here:
-#   pkg      the app is a privileged system_ext app, platform-signed, version 1.3, with REBOOT,
+#   pkg      the app is a privileged system_ext app, platform-signed, version 1.4, with REBOOT,
 #            WRITE_SECURE_SETTINGS and POST_NOTIFICATIONS granted; org.openbook.nvk is a system package in
 #            /vendor/app (vendor_app_file), the image's bytes (NVK_APK_SHA256), and nothing offers it here (no NVIDIA)
 #   boot     the games rule's boot sync (with an app driver now) and its periodic job

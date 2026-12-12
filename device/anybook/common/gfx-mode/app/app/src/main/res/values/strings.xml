@@ -39,6 +39,8 @@
     <string name="lock_on">Graphics stay in %1$s, even if the firmware is changed from another system.</string>
     <string name="lock_off">Turn on to keep %1$s.</string>
 
+    <string name="note_basic_display">Basic display. OpenBook has no driver for the graphics the monitor is connected to, so the desktop is drawn in software.</string>
+    <string name="note_basic_display_radeon">Basic display. OpenBook has no driver for the graphics card the monitor is connected to, so the desktop is drawn in software. This PC also has Radeon graphics that OpenBook can use. For full graphics, connect the monitor to a video output on the motherboard, if it has one, and restart.</string>
     <string name="note_no_switcher">This version of OpenBook cannot switch graphics.</string>
     <string name="note_unsupported">This laptop has no graphics switch that OpenBook can use.</string>
     <string name="note_writes_off">Switching is not turned on in this version of OpenBook yet. You can see the current mode, but nothing will be changed.</string>

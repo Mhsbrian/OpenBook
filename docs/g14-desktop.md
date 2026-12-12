@@ -144,7 +144,7 @@ Problems that only the laptop showed, and what fixed them (C unless marked):
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every enforcing boot black | `firmware_load` denied, amdgpu never initialised | §4 |
-| SurfaceFlinger aborts at boot ("couldn't find an OpenGL ES implementation"), init restarts it | SurfaceFlinger could start before `ro.hardware.egl` was set. Property triggers for values set at early-init only run after `on boot` | the GPU probe's rc queues an init event (`vendor-anybook-gpu-<hal>`) that runs before `early-fs` |
+| SurfaceFlinger aborts at boot ("couldn't find an OpenGL ES implementation"), init restarts it | SurfaceFlinger could start before `ro.hardware.egl` was set. Property triggers for values set at early-init only run after `on boot` | the GPU probe's rc queues init events (`vendor-anybook-gpu-<hal>`, then `-checked`) that run before `early-fs`, and sets the properties at `early-fs` from the decision they left |
 | First boot of a fresh stick sits on a black screen for about a minute | compressed APEXes are decompressed into `/data` first (34 s for 20 APEXes on the stick) | §11 |
 | vold treats the boot stick as an unreadable USB drive, and SystemUI offers to set it up; that wizard formats the disk | vold `disk:8,0 failed to identify` | `aosp/patches/system/vold`: vold skips the disk holding the running system's partitions (it logs `Not managing disk 8:0`). The QEMU matrix checks it |
 | Screen goes off 10 s after the desktop appears | the boot lock screen's display timeout (`activityTimeoutWM=10000`) | `config_disableLockscreenByDefault`: a lock screen only once a PIN, pattern or password is set |

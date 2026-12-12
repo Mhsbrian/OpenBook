@@ -12,7 +12,8 @@ it, then install it onto a whole disk or into free space next to Windows.
 - A laptop with UEFI firmware and an x86-64 AMD CPU. Today that means the G14 (Ryzen AI 9 HX 370, Radeon 890M). Other
   machines are untested.
 - **A Radeon GPU driving the screen**, for the full desktop. On a PC whose only GPU is NVIDIA or Intel, OpenBook
-  shows a basic display, drawn in software: slow, but enough to try it and to install (§8, item 8).
+  shows a basic display, drawn in software: slow, but enough to try it and to install (§8, item 8). On a desktop
+  with a Radeon in the processor and a graphics card, connect the monitor to the motherboard's video output.
   - 0.1.0-preview.4 and older carry the Radeon firmware of the Ryzen 7040, 8040, AI 300 and AI Max 300 series only,
     and the Radeon driver cannot start on another Ryzen chip there. Newer images carry the firmware for laptop chips
     back to Ryzen 2000. Apart from the G14's chip, none has been run (`docs/HARDWARE.md`, "Other AMD laptops").
@@ -194,6 +195,12 @@ reference laptop (`CONTRIBUTING.md`). Details of the tests: `docs/installer.md` 
    - The basic display, the "show boot messages" entry and the `anybook_gpu_probe` line are new after
      0.1.0-preview.4; an older stick can still save its logs. Checked in a VM whose display adapter has no driver
      in the image, not yet on an NVIDIA-only PC.
+   - **A desktop with a Radeon in the processor and the monitor on a graphics card** (NVIDIA, Intel Arc) gets the
+     same basic display, on the card's monitor: OpenBook follows the screen, and has no driver for that card. For
+     full graphics, connect the monitor to a video output on the motherboard, if it has one, and restart.
+     Settings › Display › OpenBook Graphics says so. Older images start the desktop on the Radeon instead, where
+     no monitor is, so the screen stays on the firmware's picture (`docs/HARDWARE.md`, "A monitor on a GPU
+     OpenBook has no driver for"). Shown in a VM, not yet on such a PC.
 
 ## 9. Release checklist (the owner approves before anything is published)
 

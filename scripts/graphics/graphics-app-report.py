@@ -36,7 +36,7 @@ def main(boot, out, apk_sha=""):
     path = re.search(r"package:(\S+)", pkg)
     check("installed as a system_ext priv-app", path and path.group(1) == "/system_ext/priv-app/OpenBookGraphics/OpenBookGraphics.apk",
           path.group(1) if path else "no path")
-    check("version 1.3 (4)", "versionName=1.3" in pkg and re.search(r"versionCode=4\b", pkg))
+    check("version 1.4 (5)", "versionName=1.4" in pkg and re.search(r"versionCode=5\b", pkg))
     check("privileged", re.search(r"privateFlags=\[[^\]]*PRIVILEGED", pkg))
     for perm in ("REBOOT", "WRITE_SECURE_SETTINGS", "POST_NOTIFICATIONS", "QUERY_ALL_PACKAGES", "RECEIVE_BOOT_COMPLETED"):
         check(f"{perm} granted", re.search(rf"android\.permission\.{perm}: granted=true", pkg))

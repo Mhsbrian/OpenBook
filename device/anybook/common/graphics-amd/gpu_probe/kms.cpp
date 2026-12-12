@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // ReadKms(): what a KMS card says about itself, for the check of the firmware's framebuffer (gpu_probe.h,
-// ANAL-546). Plain DRM ioctls, so the probe needs no libdrm. The host build, which only decides from captures,
-// has no card to read.
+// ANAL-546). ReadOutputs(): what is connected to a card OpenBook drives (ANAL-551). Plain DRM ioctls, so the probe
+// needs no libdrm. The host build, which only decides from captures, has no card to read; the host test of
+// ReadOutputs() (kms_read_test.cpp) asks for this code with ANYBOOK_GPU_PROBE_KMS and answers its ioctls itself.
 
 #include "gpu_probe.h"
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(ANYBOOK_GPU_PROBE_KMS)
 
 #include <errno.h>
 #include <fcntl.h>
@@ -15,11 +16,15 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <vector>
+
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 
 namespace anybook::gpu_probe {
 namespace {
+
+namespace gfx = openbook::gfx;
 
 // drmIoctl()'s retry: these calls can be interrupted.
 int Ioctl(int fd, unsigned long request, void* arg) {
@@ -30,7 +35,77 @@ int Ioctl(int fd, unsigned long request, void* arg) {
     return ret;
 }
 
+// A connector's name as the kernel builds it for sysfs: the type's name and the number within that type.
+std::string ConnectorName(uint32_t type, uint32_t id) {
+    static const char* const kTypes[] = {"Unknown", "VGA",       "DVI-I",  "DVI-D", "DVI-A", "Composite", "SVIDEO",
+                                         "LVDS",    "Component", "DIN",    "DP",    "HDMI-A", "HDMI-B",   "TV",
+                                         "eDP",     "Virtual",   "DSI",    "DPI",   "Writeback", "SPI",   "USB"};
+    const size_t count = sizeof(kTypes) / sizeof(kTypes[0]);
+    return std::string(type < count ? kTypes[type] : "Unknown") + "-" + std::to_string(id);
+}
+
+// How often the list of connectors is asked for before a list that keeps growing counts as no answer.
+constexpr int kListReads = 4;
+
 }  // namespace
+
+OutputsRead ReadOutputs(const std::string& node) {
+    OutputsRead r;
+    // As in ReadKms() below: the first opener is the card's DRM master, which is what makes the kernel look at each
+    // output now. The node is closed again before any graphics service starts.
+    const int fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        r.error = "open-" + std::to_string(errno);
+        return r;
+    }
+    auto fail = [&](const char* call) {
+        r.error = std::string(call) + "-" + std::to_string(errno);
+        r.displays.clear();
+        close(fd);
+        return r;
+    };
+
+    // The count first, then the list. DRM_CLIENT_CAP_WRITEBACK_CONNECTORS is not set, so no writeback output is
+    // in it. A driver without modesetting on this card answers EOPNOTSUPP: it has no display, which is an answer
+    // and not a failure.
+    // The kernel copies only as many IDs as there is room for, and returns how many there are. A list that grew
+    // since the count (a dock's outputs appearing) is asked for again with that room; a part of the list is never
+    // taken for the whole, and one that is still growing after kListReads is not an answer.
+    std::vector<uint32_t> ids;
+    bool whole = false;
+    for (int read = 0; read < kListReads && !whole; read++) {
+        drm_mode_card_res res = {};
+        res.count_connectors = ids.size();
+        res.connector_id_ptr = reinterpret_cast<uintptr_t>(ids.data());
+        if (Ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) {
+            if (errno != EOPNOTSUPP) return fail("resources");
+            r.state = gfx::Outputs::kNoKms;
+            close(fd);
+            return r;
+        }
+        whole = res.count_connectors <= ids.size();
+        ids.resize(res.count_connectors);
+    }
+    if (!whole) {
+        r.error = "resources-changed";
+        close(fd);
+        return r;
+    }
+    for (const uint32_t id : ids) {
+        // No room for modes: the master's call makes the driver detect the output, and returns its state.
+        drm_mode_get_connector conn = {};
+        conn.connector_id = id;
+        if (Ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn)) return fail("connector");
+        if (conn.connector_type == DRM_MODE_CONNECTOR_WRITEBACK) continue;
+        r.displays.push_back({ConnectorName(conn.connector_type, conn.connector_type_id),
+                              conn.connection == 1   ? "connected"  // DRM_MODE_CONNECTED
+                              : conn.connection == 2 ? "disconnected"
+                                                     : "unknown"});
+    }
+    r.state = gfx::Outputs::kRead;
+    close(fd);
+    return r;
+}
 
 KmsFacts ReadKms(const std::string& node) {
     KmsFacts k;
@@ -111,6 +186,12 @@ KmsFacts ReadKms(const std::string& node) {
 #else
 
 namespace anybook::gpu_probe {
+
+OutputsRead ReadOutputs(const std::string&) {
+    OutputsRead r;
+    r.error = "not-read-on-the-host";
+    return r;
+}
 
 KmsFacts ReadKms(const std::string&) {
     KmsFacts k;

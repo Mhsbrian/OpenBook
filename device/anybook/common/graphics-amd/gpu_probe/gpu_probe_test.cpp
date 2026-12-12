@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
+
 #include <android-base/file.h>
 #include <android-base/strings.h>
 #include <gtest/gtest.h>
@@ -53,10 +55,41 @@ Fixture LoadFixture(const std::string& name) {
     return f;
 }
 
+// The same from lines given in the test.
+Fixture FromLines(const std::vector<std::string>& lines) {
+    Fixture f;
+    for (const auto& line : lines) {
+        if (line.rfind("fb ", 0) == 0) {
+            auto fb = ParseFirmwareFb(line);
+            EXPECT_TRUE(fb) << line;
+            if (fb) f.fb = *fb;
+            continue;
+        }
+        auto d = Parse(line);
+        EXPECT_TRUE(d) << line;
+        if (d) f.devices.push_back(*d);
+    }
+    return f;
+}
+
 struct Expectation {
     const char* fixture;
     Result want;
 };
+
+void ExpectResult(const Result& r, const Result& want) {
+    EXPECT_EQ(r.hal, want.hal);
+    EXPECT_EQ(r.pci_id, want.pci_id);
+    EXPECT_EQ(r.driver, want.driver);
+    EXPECT_EQ(r.source, want.source);
+    EXPECT_EQ(r.others, want.others);
+    EXPECT_EQ(r.pci_slot, want.pci_slot);
+    EXPECT_EQ(r.display_card, want.display_card);
+    EXPECT_EQ(r.render_node, want.render_node);
+    EXPECT_EQ(r.mode, want.mode);
+    EXPECT_EQ(r.dgpu, want.dgpu);
+    EXPECT_EQ(r.note, want.note);
+}
 
 // Captures from real machines (see each file's header) and synthetic corner cases. Fields: hal pci_id driver
 // source others pci_slot display_card render_node mode dgpu note.
@@ -114,24 +147,244 @@ const Expectation kExpectations[] = {
          {"amdgpu", "1002:150e", "unbound", "pci", "", "0000:65:00.0", "", "", "unknown", "absent", ""}},
         {"efifb-g14-ultimate-no-nouveau.txt",
          {"none", "", "", "", "amd,nvidia", "", "", "", "ultimate", "display", "no-display-gpu"}},
+        // Early init cannot follow the screen (ANAL-551): sysfs has no state for an output nobody has asked, so
+        // the first supported GPU is taken, and a Radeon amdgpu will not take still looks as if it were waiting.
+        // kChecked below has what --pin makes of the same machines.
+        {"g14-hybrid-boot.txt",
+         {"amdgpu", "1002:150e", "amdgpu", "drm", "nvidia", "0000:65:00.0", "card0", "renderD128", "hybrid", "present",
+          "no-connected-panel"}},
+        {"desktop-radeon-nvidia.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+          "present", "no-connected-panel"}},
+        {"desktop-two-radeons.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "amd", "0000:0b:00.0", "card0", "renderD128", "unknown", "absent",
+          "no-connected-panel"}},
+        {"radeon-unbound-nvidia.txt",
+         {"amdgpu", "1002:164e", "unbound", "pci", "nvidia", "0000:12:00.0", "", "", "unknown", "present", ""}},
+        {"vm-std-vga-virtio-no-output.txt",
+         {"virtio", "1af4:1050", "virtio_gpu", "drm", "0x1234", "0000:00:03.0", "card0", "renderD128", "unknown",
+          "absent", ""}},
 };
 
 TEST(GpuProbe, Fixtures) {
     for (const auto& e : kExpectations) {
         SCOPED_TRACE(e.fixture);
         const Fixture f = LoadFixture(e.fixture);
-        const Result r = Decide(f.devices, f.fw, f.fb);
-        EXPECT_EQ(r.hal, e.want.hal);
-        EXPECT_EQ(r.pci_id, e.want.pci_id);
-        EXPECT_EQ(r.driver, e.want.driver);
-        EXPECT_EQ(r.source, e.want.source);
-        EXPECT_EQ(r.others, e.want.others);
-        EXPECT_EQ(r.pci_slot, e.want.pci_slot);
-        EXPECT_EQ(r.display_card, e.want.display_card);
-        EXPECT_EQ(r.render_node, e.want.render_node);
-        EXPECT_EQ(r.mode, e.want.mode);
-        EXPECT_EQ(r.dgpu, e.want.dgpu);
-        EXPECT_EQ(r.note, e.want.note);
+        ExpectResult(Decide(f.devices, f.fw, f.fb), e.want);
+    }
+}
+
+// What --pin decides (ANAL-551) once the drivers have loaded and the cards OpenBook drives were asked for their
+// outputs: the screen is followed. Same fields as above.
+const Expectation kChecked[] = {
+        // The monitor on a graphics card nothing here drives, next to a Radeon with no screen: the basic desktop on
+        // the firmware's picture, and the note says what was passed over.
+        {"desktop-radeon-nvidia.txt",
+         {"efifb", "10de:2684", "unbound", "firmware", "amd", "0000:01:00.0", "", "", "unknown", "present",
+          "no-monitor-on-amdgpu"}},
+        {"desktop-radeon-arc.txt",
+         {"efifb", "8086:56a0", "unbound", "firmware", "amd", "0000:03:00.0", "", "", "unknown", "absent",
+          "no-monitor-on-amdgpu"}},
+        // A screen on the Radeon wins, whatever else has one.
+        {"desktop-radeon-nvidia-on-radeon.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+          "present", ""}},
+        {"desktop-radeon-nvidia-on-both.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+          "present", ""}},
+        // The firmware's picture is there and cannot be used: the Radeon stays, and the note says why.
+        {"desktop-radeon-nvidia-bound.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+          "present", "firmware-screen-held-by-a-driver"}},
+        {"desktop-radeon-nvidia-boot-messages.txt",
+         {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+          "present", "boot-messages-on-firmware-screen"}},
+        // Two Radeons: the one with the monitor, not the first.
+        {"desktop-two-radeons.txt",
+         {"amdgpu", "1002:7480", "amdgpu", "drm", "amd", "0000:03:00.0", "card1", "renderD129", "unknown", "absent",
+          ""}},
+        // A Radeon amdgpu did not take is not waited for: the firmware's picture, wherever it is, or nothing.
+        {"radeon-unbound-nvidia.txt",
+         {"efifb", "10de:2684", "unbound", "firmware", "amd", "0000:01:00.0", "", "", "unknown", "present",
+          "amdgpu-did-not-bind"}},
+        {"radeon-unbound.txt",
+         {"efifb", "1002:6779", "unbound", "firmware", "", "0000:01:00.0", "", "", "unknown", "absent",
+          "amdgpu-did-not-bind"}},
+        {"radeon-unbound-no-firmware-screen.txt",
+         {"none", "", "", "", "amd", "", "", "", "unknown", "absent", "amdgpu-did-not-bind"}},
+        // The G14 keeps its GPU: the panel is connected once the card is asked.
+        {"g14-hybrid-boot.txt",
+         {"amdgpu", "1002:150e", "amdgpu", "drm", "nvidia", "0000:65:00.0", "card0", "renderD128", "hybrid", "present",
+          ""}},
+        // The virtual machine that stands in for the desktop PC, and the same with a screen on its virtio GPU.
+        {"vm-std-vga-virtio-no-output.txt",
+         {"efifb", "1234:1111", "unbound", "firmware", "virtio", "0000:00:01.0", "", "", "unknown", "absent",
+          "no-outputs-on-virtio"}},
+        {"vm-std-vga-virtio.txt",
+         {"virtio", "1af4:1050", "virtio_gpu", "drm", "0x1234", "0000:00:03.0", "card0", "renderD128", "unknown",
+          "absent", ""}},
+};
+
+TEST(GpuProbe, CheckedFixtures) {
+    for (const auto& e : kChecked) {
+        SCOPED_TRACE(e.fixture);
+        const Fixture f = LoadFixture(e.fixture);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked), e.want);
+    }
+}
+
+// Where there is nothing to follow, the checked stage decides as early init did: in Ultimate, which has its own
+// rule; with no card OpenBook drives and no Radeon or virtio GPU left without one; and with the panel connected.
+TEST(GpuProbe, CheckedAgreesWithEarly) {
+    for (const char* name :
+         {"g14-ultimate.txt", "g14-ultimate-igpu-hidden.txt", "g14-ultimate-no-nouveau.txt",
+          "g14-ultimate-panel-on-amdgpu.txt", "efifb-g14-ultimate-no-nouveau.txt", "g14-eco.txt", "g14-hybrid.txt",
+          "g14-hybrid-nouveau-headless.txt", "nvidia-only.txt", "radeon-legacy.txt", "no-gpu.txt", "vm-std-vga.txt",
+          "efifb-vm-std-vga.txt", "efifb-vm-std-vga-bound.txt", "efifb-intel-nvidia-laptop.txt",
+          "efifb-no-pci-parent.txt", "efifb-boot-messages.txt", "efifb-held-by-a-driver.txt"}) {
+        SCOPED_TRACE(name);
+        const Fixture f = LoadFixture(name);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked), Decide(f.devices, f.fw, f.fb));
+    }
+}
+
+// The checked stage, case by case. The PC is desktop-radeon-nvidia.txt's unless a case says otherwise: the
+// firmware's picture on an NVIDIA card nothing drives, and a Radeon that amdgpu has bound.
+TEST(GpuProbe, CheckedOutputs) {
+    const std::string fb = "fb efi-framebuffer.0 pci=0000:01:00.0 console=0";
+    const std::string nvidia = "pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000";
+    const std::string radeon = "pci 0000:0b:00.0 driver=amdgpu vendor=0x1002 device=0x15bf class=0x030000";
+    const std::string card = "drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000";
+    const struct {
+        const char* what;
+        std::string outputs;  // of the Radeon's card
+        const char* hal;
+        const char* note;
+    } cases[] = {
+            {"every output disconnected", " kms=DP-1:disconnected,HDMI-A-1:disconnected", "efifb", "no-monitor-on-amdgpu"},
+            {"an output connected", " kms=DP-1:disconnected,HDMI-A-1:connected", "amdgpu", ""},
+            {"a panel connected", " kms=DP-1:disconnected,eDP-1:connected", "amdgpu", ""},
+            // Not known is not disconnected: the supported GPU stays.
+            {"an output unknown", " kms=DP-1:unknown,HDMI-A-1:disconnected", "amdgpu", "output-state-unknown"},
+            {"an output without a state", " kms=DP-1:-,HDMI-A-1:disconnected", "amdgpu", "output-state-unknown"},
+            {"the read failed", " kms=failed:open-13", "amdgpu", "outputs-not-read"},
+            {"the read failed, sysfs says connected", " conn=DP-1:connected kms=failed:connector-22", "amdgpu",
+             "outputs-not-read"},
+            // No display on the card is an answer.
+            {"no modesetting", " kms=none", "efifb", "no-outputs-on-amdgpu"},
+            {"no display outputs", " kms=-", "efifb", "no-outputs-on-amdgpu"},
+            // A writeback output is no screen: not in what the card answers, whatever sysfs has stored for it, and
+            // not when sysfs is all there is.
+            {"writeback connected in sysfs", " conn=DP-1:unknown,Writeback-1:connected kms=DP-1:disconnected", "efifb",
+             "no-monitor-on-amdgpu"},
+            {"only sysfs, writeback connected", " conn=DP-1:disconnected,Writeback-1:connected", "efifb",
+             "no-monitor-on-amdgpu"},
+            {"only sysfs, nothing asked yet", " conn=DP-1:unknown,Writeback-1:unknown", "amdgpu", "output-state-unknown"},
+            {"only sysfs, an output connected", " conn=DP-1:connected,Writeback-1:unknown", "amdgpu", ""},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        const Fixture f = FromLines({fb, card + c.outputs, nvidia, radeon});
+        const Result r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+        EXPECT_EQ(r.hal, c.hal);
+        EXPECT_EQ(r.note, c.note);
+        EXPECT_EQ(r.pci_slot, std::string(c.hal) == "efifb" ? "0000:01:00.0" : "0000:0b:00.0");
+    }
+
+    // Without a firmware framebuffer there is nothing to fall back to: the Radeon, and the note says what it lacks.
+    Fixture f = FromLines({card + " kms=DP-1:disconnected", nvidia, radeon});
+    Result r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "amdgpu");
+    EXPECT_EQ(r.note, "no-monitor-on-amdgpu");
+    // A framebuffer the kernel names no display controller for counts as held while any driver has one.
+    f = FromLines({"fb efi-framebuffer.0 pci=- console=0", card + " kms=DP-1:disconnected", nvidia, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "amdgpu");
+    EXPECT_EQ(r.note, "firmware-screen-held-by-a-driver");
+
+    // Two cards OpenBook drives. One that could not be read keeps the choice off the firmware's screen, even when
+    // the other is known to have nothing connected; a screen on either one is followed all the same.
+    const std::string second = "drm card1 driver=amdgpu pci=0000:03:00.0 vendor=0x1002 device=0x7480 class=0x030000";
+    const std::string second_pci = "pci 0000:03:00.0 driver=amdgpu vendor=0x1002 device=0x7480 class=0x030000";
+    const std::string elsewhere = "fb efi-framebuffer.0 pci=0000:01:00.0 console=0";
+    f = FromLines({elsewhere, card + " kms=DP-1:disconnected", second + " kms=failed:open-2", nvidia, second_pci, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "amdgpu");
+    EXPECT_EQ(r.pci_slot, "0000:0b:00.0");
+    EXPECT_EQ(r.note, "outputs-not-read");
+    f = FromLines({elsewhere, card + " kms=failed:open-2", second + " kms=DP-2:connected", nvidia, second_pci, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "amdgpu");
+    EXPECT_EQ(r.pci_slot, "0000:03:00.0");
+    EXPECT_EQ(r.note, "");
+    // With nothing connected anywhere, the card that has outputs is the one a monitor can still go on.
+    f = FromLines({card + " kms=none", second + " kms=DP-2:disconnected", nvidia, second_pci, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.pci_slot, "0000:03:00.0");
+    EXPECT_EQ(r.note, "no-monitor-on-amdgpu");
+
+    // A Radeon with no screen and a virtio GPU with one (a VM with a GPU passed through): the screen wins. And
+    // amdgpu's card before virtio-gpu's when both have one.
+    const std::string vio = "drm card1 driver=virtio_gpu pci=0000:00:03.0 vendor=0x1af4 device=0x1050 class=0x038000";
+    const std::string vio_pci = "pci 0000:00:03.0 driver=virtio-pci vendor=0x1af4 device=0x1050 class=0x038000";
+    f = FromLines({card + " kms=DP-1:disconnected", vio + " kms=Virtual-1:connected", vio_pci, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "virtio");
+    EXPECT_EQ(r.pci_slot, "0000:00:03.0");
+    f = FromLines({card + " kms=DP-1:connected", vio + " kms=Virtual-1:connected", vio_pci, radeon});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "amdgpu");
+    // A virtio GPU whose one output is off, and one whose driver made no card.
+    const std::string vga = "pci 0000:00:01.0 driver=- vendor=0x1234 device=0x1111 class=0x030000";
+    const std::string vga_fb = "fb efi-framebuffer.0 pci=0000:00:01.0 console=0";
+    const std::string vio0 = "drm card0 driver=virtio_gpu pci=0000:00:03.0 vendor=0x1af4 device=0x1050 class=0x038000";
+    f = FromLines({vga_fb, vio0 + " kms=Virtual-1:disconnected", vga, vio_pci});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "efifb");
+    EXPECT_EQ(r.note, "no-monitor-on-virtio");
+    f = FromLines({vga_fb, vga, vio_pci});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "efifb");
+    EXPECT_EQ(r.note, "virtio-gpu-did-not-bind");
+    f = FromLines({vga, vio_pci});
+    r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked);
+    EXPECT_EQ(r.hal, "none");
+    EXPECT_EQ(r.note, "virtio-gpu-did-not-bind");
+}
+
+// --pin decides again only where that can change the choice. The slot is the GPU early init chose.
+TEST(GpuProbe, NeedsCheck) {
+    const struct {
+        const char* fixture;
+        const char* slot;
+        bool want;
+    } cases[] = {
+            // One GPU OpenBook drives, with its card, and no firmware framebuffer left: pinned without another look.
+            {"g14-hybrid-boot.txt", "0000:65:00.0", false},
+            {"g14-hybrid.txt", "0000:65:00.0", false},
+            {"g14-eco.txt", "0000:65:00.0", false},
+            {"g14-ga403wr.txt", "0000:65:00.0", false},
+            {"g14-hybrid-nouveau-headless.txt", "0000:65:00.0", false},  // nouveau's card is not one of them
+            {"cuttlefish-virtio.txt", "0000:00:02.0", false},
+            {"desktop-radeon-nvidia-on-radeon.txt", "0000:0b:00.0", false},
+            // Ultimate has its own rule.
+            {"g14-ultimate.txt", "0000:64:00.0", false},
+            {"g14-ultimate-panel-on-amdgpu.txt", "0000:65:00.0", false},
+            {"efifb-g14-ultimate-no-nouveau.txt", "0000:65:00.0", false},
+            // The firmware's framebuffer outlived the driver, so it is on another display controller.
+            {"desktop-radeon-nvidia.txt", "0000:0b:00.0", true},
+            {"vm-std-vga-virtio.txt", "0000:00:03.0", true},
+            // A second card OpenBook drives.
+            {"desktop-two-radeons.txt", "0000:0b:00.0", true},
+            // The chosen GPU has no card.
+            {"radeon-unbound-nvidia.txt", "0000:12:00.0", true},
+            {"radeon-unbound-no-firmware-screen.txt", "0000:01:00.0", true},
+            {"g14-ga403wr-early.txt", "0000:65:00.0", true},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.fixture);
+        const Fixture f = LoadFixture(c.fixture);
+        EXPECT_EQ(NeedsCheck(f.devices, f.fw, f.fb, c.slot), c.want);
     }
 }
 
@@ -189,9 +442,47 @@ TEST(GpuProbe, ParseRejectsGarbage) {
     EXPECT_FALSE(Parse("drm card0 conn=:connected"));
     EXPECT_FALSE(Parse("drm card0 conn=eDP-1"));
     EXPECT_FALSE(Parse("pci 0000:65:00.0 conn=eDP-1:connected"));
+    EXPECT_FALSE(Parse("drm card0 kms=DP-1"));
+    EXPECT_FALSE(Parse("drm card0 kms=failed:"));
+    EXPECT_FALSE(Parse("drm card0 kms=none kms=none"));
+    EXPECT_FALSE(Parse("render renderD128 kms=none"));
+    EXPECT_FALSE(Parse("pci 0000:65:00.0 kms=none"));
     EXPECT_FALSE(ParseFirmware("fw mux=2 dgpu=0"));
     EXPECT_FALSE(ParseFirmware("fw mux=1 dgpu=0 extra"));
     EXPECT_FALSE(ParseFirmware("fw mux=1"));
+}
+
+// A card that was asked for its outputs says so in its line: the outputs, none at all, no display, or the failure.
+TEST(GpuProbe, OutputsLine) {
+    using openbook::gfx::Outputs;
+    const std::string card = "drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000";
+    const struct {
+        const char* tail;
+        Outputs state;
+        size_t displays;
+        const char* error;
+    } cases[] = {
+            {"", Outputs::kStored, 0, ""},
+            {" conn=DP-1:unknown", Outputs::kStored, 0, ""},
+            {" conn=DP-1:unknown,Writeback-1:connected kms=DP-1:disconnected", Outputs::kRead, 1, ""},
+            {" kms=DP-1:disconnected,HDMI-A-1:connected", Outputs::kRead, 2, ""},
+            {" kms=-", Outputs::kRead, 0, ""},
+            {" kms=none", Outputs::kNoKms, 0, ""},
+            {" kms=failed:open-13", Outputs::kFailed, 0, "open-13"},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.tail);
+        const auto d = Parse(card + c.tail);
+        ASSERT_TRUE(d);
+        EXPECT_EQ(d->outputs, c.state);
+        EXPECT_EQ(d->displays.size(), c.displays);
+        EXPECT_EQ(d->read_error, c.error);
+        EXPECT_EQ(Format(*d), card + c.tail);
+    }
+    // On the host there is no card to ask, and that is a failed read, never "nothing connected".
+    const OutputsRead read = ReadOutputs("/dev/dri/card0");
+    EXPECT_EQ(read.state, Outputs::kFailed);
+    EXPECT_EQ(read.error, "not-read-on-the-host");
 }
 
 // Collect() against a sysfs-shaped tree with the symlinks the kernel creates.
@@ -285,6 +576,28 @@ TEST(GpuProbe, CollectFromSysfs) {
     const Pins v = FindPins(s.root(), dev.path, "0000:00:02.0", 0);  // card1 is not under /dev/dri here
     EXPECT_EQ(v.card, "");
     EXPECT_EQ(v.render, "");
+
+    // A Radeon amdgpu has no card for. While the module has not finished loading, or is not there at all, its card
+    // may still come and is waited for. Once the module is live and the Radeon has no driver, none will: the wait
+    // ends at once.
+    const std::string old = "devices/pci0000:00/0000:00:01.0/0000:01:00.0";
+    s.File(old + "/vendor", "0x1002\n");
+    s.File(old + "/device", "0x6779\n");
+    s.File(old + "/class", "0x030000\n");
+    s.Link("bus/pci/devices/0000:01:00.0", "../../../" + old);
+    EXPECT_FALSE(PassedOver(s.root(), "0000:01:00.0"));
+    s.File("module/amdgpu/initstate", "coming\n");
+    EXPECT_FALSE(PassedOver(s.root(), "0000:01:00.0"));
+    s.File("module/amdgpu/initstate", "live\n");
+    EXPECT_TRUE(PassedOver(s.root(), "0000:01:00.0"));
+    EXPECT_FALSE(PassedOver(s.root(), "0000:65:00.0"));  // bound
+    EXPECT_FALSE(PassedOver(s.root(), "0000:00:02.0"));  // not a Radeon
+    EXPECT_FALSE(PassedOver(s.root(), "0000:09:00.0"));  // not there
+    const auto start = std::chrono::steady_clock::now();
+    const Pins none = FindPins(s.root(), dev.path, "0000:01:00.0", 5000);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    EXPECT_EQ(none.card, "");
+    EXPECT_EQ(none.render, "");
 }
 
 // hal=efifb is only a candidate until the framebuffer's driver has made a card Android can draw on.

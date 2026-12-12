@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openbook.graphics.GamesJob
 import org.openbook.graphics.R
+import org.openbook.graphics.data.Display
 import org.openbook.graphics.data.GfxBackend
 import org.openbook.graphics.data.GfxState
 import org.openbook.graphics.data.Mode
@@ -52,6 +53,8 @@ data class UiState(
     val appsOn: Boolean = true,
     /** This user may change which apps use the NVIDIA GPU (SystemDriverBackend.runsHere). */
     val appsOwner: Boolean = false,
+    /** What draws the desktop in this boot; read once, with the first state. Null: the image does not say. */
+    val display: Display? = null,
 )
 
 class GraphicsViewModel(app: Application) : AndroidViewModel(app) {
@@ -68,7 +71,8 @@ class GraphicsViewModel(app: Application) : AndroidViewModel(app) {
             val rule = GamesJob.rule(getApplication<Application>())
             if (_state.value.loading) {
                 val driver = withContext(Dispatchers.IO) { runCatching { rule.hasAppDriver() }.getOrDefault(false) }
-                _state.update { it.copy(appDriver = driver) }
+                val display = withContext(Dispatchers.IO) { backend.display() }
+                _state.update { it.copy(appDriver = driver, display = display) }
             }
             val on = withContext(Dispatchers.IO) { runCatching { rule.appsOn() }.getOrDefault(true) }
             _state.update { it.copy(appsOn = on) }

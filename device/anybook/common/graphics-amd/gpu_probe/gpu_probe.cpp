@@ -35,6 +35,9 @@ Device FromCard(const gfx::Card& c, const std::string& source) {
     d.device = c.device;
     d.pci_class = c.pci_class;
     d.connectors = c.connectors;
+    d.outputs = c.outputs;
+    d.displays = c.displays;
+    d.read_error = c.read_error;
     return d;
 }
 
@@ -47,7 +50,27 @@ gfx::Card ToCard(const Device& d) {
     c.device = d.device;
     c.pci_class = d.pci_class;
     c.connectors = d.connectors;
+    c.outputs = d.outputs;
+    c.displays = d.displays;
+    c.read_error = d.read_error;
     return c;
+}
+
+std::string JoinConnectors(const std::vector<gfx::Connector>& list) {
+    std::vector<std::string> out;
+    for (const auto& c : list) out.push_back(c.name + ":" + (c.status.empty() ? "-" : c.status));
+    return android::base::Join(out, ",");
+}
+
+// "eDP-1:connected,DP-1:-" into LIST; false for anything else.
+bool SplitConnectors(const std::string& text, std::vector<gfx::Connector>* list) {
+    for (const auto& c : android::base::Split(text, ",")) {
+        const auto colon = c.find(':');
+        if (colon == std::string::npos || colon == 0) return false;
+        const std::string status = c.substr(colon + 1);
+        list->push_back({c.substr(0, colon), status == "-" ? "" : status});
+    }
+    return true;
 }
 
 }  // namespace
@@ -72,10 +95,12 @@ std::string Format(const Device& d) {
     const std::string pci = d.source == "pci" ? "" : " pci=" + (d.pci_slot.empty() ? "-" : d.pci_slot);
     std::string line = d.source + " " + d.node + " driver=" + (d.driver.empty() ? "-" : d.driver) + pci +
                        " vendor=" + Hex(d.vendor, 4) + " device=" + Hex(d.device, 4) + " class=" + Hex(d.pci_class, 6);
-    if (!d.connectors.empty()) {
-        std::vector<std::string> conns;
-        for (const auto& c : d.connectors) conns.push_back(c.name + ":" + (c.status.empty() ? "-" : c.status));
-        line += " conn=" + android::base::Join(conns, ",");
+    if (!d.connectors.empty()) line += " conn=" + JoinConnectors(d.connectors);
+    switch (d.outputs) {
+        case gfx::Outputs::kStored: break;
+        case gfx::Outputs::kRead: line += " kms=" + (d.displays.empty() ? "-" : JoinConnectors(d.displays)); break;
+        case gfx::Outputs::kNoKms: line += " kms=none"; break;
+        case gfx::Outputs::kFailed: line += " kms=failed:" + (d.read_error.empty() ? "unknown" : d.read_error); break;
     }
     return line;
 }
@@ -101,11 +126,18 @@ std::optional<Device> Parse(const std::string& line) {
             if (!android::base::ParseUint(v, &n)) return std::nullopt;
             (k == "vendor" ? d.vendor : k == "device" ? d.device : d.pci_class) = n;
         } else if (k == "conn" && d.source == "drm" && !v.empty()) {
-            for (const auto& c : android::base::Split(v, ",")) {
-                auto colon = c.find(':');
-                if (colon == std::string::npos || colon == 0) return std::nullopt;
-                std::string status = c.substr(colon + 1);
-                d.connectors.push_back({c.substr(0, colon), status == "-" ? "" : status});
+            if (!SplitConnectors(v, &d.connectors)) return std::nullopt;
+        } else if (k == "kms" && d.source == "drm" && d.outputs == gfx::Outputs::kStored) {
+            if (v == "none") {
+                d.outputs = gfx::Outputs::kNoKms;
+            } else if (v.rfind("failed:", 0) == 0) {
+                if (v.size() == 7) return std::nullopt;
+                d.outputs = gfx::Outputs::kFailed;
+                d.read_error = v.substr(7);
+            } else if (v.empty() || SplitConnectors(v, &d.displays)) {
+                d.outputs = gfx::Outputs::kRead;
+            } else {
+                return std::nullopt;
             }
         } else {
             return std::nullopt;
@@ -148,6 +180,14 @@ std::optional<gfx::Firmware> ParseFirmware(const std::string& line) {
     return gfx::Firmware{.present = true, .mux = mux, .dgpu = dgpu};
 }
 
+bool PassedOver(const std::string& sysfs, const std::string& slot) {
+    using namespace openbook::gfx::util;
+    const std::string fn = sysfs + "/bus/pci/devices/" + slot;
+    std::string state;
+    return ReadHex(fn + "/vendor") == 0x1002 && LinkBasename(fn + "/driver").empty() &&
+           ReadFile(sysfs + "/module/amdgpu/initstate", &state) && Trim(state) == "live";
+}
+
 Pins FindPins(const std::string& sysfs, const std::string& dev, const std::string& slot, int wait_ms) {
     auto exists = [&](const std::string& node) {
         struct stat st;
@@ -170,8 +210,24 @@ Pins FindPins(const std::string& sysfs, const std::string& dev, const std::strin
             }
         }
         if ((!p.card.empty() && !p.render.empty()) || std::chrono::steady_clock::now() >= deadline) return p;
+        if (p.card.empty() && p.render.empty() && PassedOver(sysfs, slot)) return p;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+}
+
+bool CanDrive(const Device& d) { return d.source == "drm" && gfx::CanDrive(ToCard(d)); }
+
+bool NeedsCheck(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb,
+                const std::string& slot) {
+    if (gfx::ModeOf(fw) == gfx::Mode::kUltimate) return false;
+    int driven = 0;
+    bool has_card = false;
+    for (const auto& d : devices) {
+        if (!CanDrive(d)) continue;
+        driven++;
+        has_card |= d.pci_slot == slot;
+    }
+    return fb.device || driven > 1 || !has_card;
 }
 
 std::string FindFirmwareCard(const std::string& sysfs, const std::string& dev, int wait_ms) {
@@ -212,7 +268,8 @@ int FirmwareDensity(int width, int height) {
     return longer <= 3200 ? 240 : 320;
 }
 
-Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb) {
+Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb,
+              gfx::Stage stage) {
     std::vector<gfx::Card> cards, renders;
     std::vector<gfx::PciFn> pci;
     for (const auto& d : devices) {
@@ -224,7 +281,7 @@ Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const
         }
     }
     const gfx::Mode mode = gfx::ModeOf(fw);
-    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb);
+    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb, stage);
     char id[16] = "";
     if (s.vendor) snprintf(id, sizeof(id), "%04x:%04x", s.vendor, s.device);
     return {.hal = s.hal, .pci_id = id, .driver = s.driver, .source = s.source, .others = s.others,

@@ -1,0 +1,4 @@
+# Synthetic: a PC whose only GPU is a Radeon that amdgpu did not take (too old for it, or no firmware for it in the
+# image), as --pin sees it once amdgpu has loaded. The firmware's picture is on that Radeon and nothing took it over.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=0
+pci 0000:01:00.0 driver=- vendor=0x1002 device=0x6779 class=0x030000

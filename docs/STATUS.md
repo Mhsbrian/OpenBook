@@ -61,6 +61,10 @@ and `docs/COMPAT-MATRIX.md` the ARM app matrix.
   up, at the firmware's resolution, with its GPU unused. Checked in a VM whose display adapter has no driver in the
   image, not on such a PC. 0.1.0-preview.4 and older show no picture there. `docs/HARDWARE.md`, "PCs without a
   Radeon GPU", has the limits (ANAL-546).
+- A desktop with a Radeon in the processor and the monitor on a graphics card OpenBook has no driver for (NVIDIA,
+  Intel Arc) gets that basic display too, on the card's monitor. For full graphics the monitor has to be on the
+  motherboard's video output; Settings › Display › OpenBook Graphics says so. The GPU is chosen once, at boot.
+  Shown in a VM, not on such a PC. `docs/HARDWARE.md`, "A monitor on a GPU OpenBook has no driver for" (ANAL-551).
 - No release includes OpenBook's Linux environment image yet, so Quire's agents need it installed from a build host.
 - After an update from preview.3, Themes says your desk isn't one of your themes until a theme is applied (seen in a VM).
 - Previews are `userdebug` builds with test keys. Release keys and a `user` build come with the public beta (M2).

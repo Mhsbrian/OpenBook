@@ -1,0 +1,8 @@
+# Synthetic: a desktop PC with two Radeon GPUs that amdgpu has bound, the one built into the CPU and a graphics card,
+# and the monitor on the card. The firmware's picture was on the card, and amdgpu took its framebuffer over.
+drm card0 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000 conn=DP-1:unknown,HDMI-A-1:unknown,Writeback-1:unknown kms=DP-1:disconnected,HDMI-A-1:disconnected
+drm card1 driver=amdgpu pci=0000:03:00.0 vendor=0x1002 device=0x7480 class=0x030000 conn=DP-2:unknown,DP-3:unknown,HDMI-A-2:unknown,Writeback-2:unknown kms=DP-2:connected,DP-3:disconnected,HDMI-A-2:disconnected
+render renderD128 driver=amdgpu pci=0000:0b:00.0 vendor=0x1002 device=0x15bf class=0x030000
+render renderD129 driver=amdgpu pci=0000:03:00.0 vendor=0x1002 device=0x7480 class=0x030000
+pci 0000:03:00.0 driver=amdgpu vendor=0x1002 device=0x7480 class=0x030000
+pci 0000:0b:00.0 driver=amdgpu vendor=0x1002 device=0x15bf class=0x030000

@@ -84,17 +84,23 @@ data class GfxState(
                             event?.takeIf { it.isNotBlank() })
         }
 
-        /** `getprop` output: "[name]: [value]" lines. Only the properties this app may read are listed. */
+        /** From `getprop` output. */
         fun fromGetprop(text: String): GfxState? {
-            val props = HashMap<String, String>()
-            for (line in text.lineSequence()) {
-                val m = PROP.matchEntire(line.trim()) ?: continue
-                props[m.groupValues[1]] = m.groupValues[2]
-            }
+            val props = getprops(text)
             return parse(props["vendor.openbook.gfx.summary"], props["vendor.openbook.gfx.last_failure"],
                          props["vendor.openbook.gfx.event"])
         }
-
-        private val PROP = Regex("""\[([^\]]+)\]: \[(.*)\]""")
     }
 }
+
+/** `getprop` output: "[name]: [value]" lines. Only the properties this app may read are listed. */
+internal fun getprops(text: String): Map<String, String> {
+    val props = HashMap<String, String>()
+    for (line in text.lineSequence()) {
+        val m = PROP.matchEntire(line.trim()) ?: continue
+        props[m.groupValues[1]] = m.groupValues[2]
+    }
+    return props
+}
+
+private val PROP = Regex("""\[([^\]]+)\]: \[(.*)\]""")

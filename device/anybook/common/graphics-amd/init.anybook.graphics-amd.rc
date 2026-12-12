@@ -8,15 +8,24 @@
 #               the properties below.
 #   hal=virtio  virtio-gpu: nothing here. VM products configure their virtual GPU themselves
 #               (Cuttlefish: androidboot.hardware.* from the launcher, init_graphics.vendor.rc).
-#   hal=efifb   no supported GPU, but the firmware's picture is still on the screen: a basic, software-rendered
-#               desktop on that framebuffer. The product's init loads its driver and sets the HAL properties
-#               (init.openbook.rc), after `anybook_gpu_probe --pin` has checked the card.
+#   hal=efifb   no screen on a supported GPU, but the firmware's picture is still on the screen: a basic,
+#               software-rendered desktop on that framebuffer. The product's init loads its driver and sets the HAL
+#               properties (init.openbook.rc), after `anybook_gpu_probe --pin` has checked the card.
 #   hal=none    no supported GPU: no HAL is chosen, so nothing will be drawn. `anybook_gpu_probe --none` says so
 #               in the kernel log and in logcat (below).
 # Gralloc needs no switch: minigbm picks its backend from the DRM driver name (amdgpu, virtio_gpu).
 # On a laptop with an ASUS MUX the probe follows the panel (ANAL-246): the GPU whose card drives the connected
 # internal panel. After each HAL event, `anybook_gpu_probe --pin` pins drm_hwcomposer (vendor.hwc.drm.device) and
 # minigbm (vendor.minigbm.render_node) to that GPU, so neither can move to another, such as the dGPU in Hybrid.
+#
+# The early decision is not the last word (ANAL-551). sysfs does not say what is connected until someone asks the
+# hardware, so `--pin` asks, where the answer can change the choice, and publishes a second decision over the first:
+# another supported GPU that has the screen, the firmware's framebuffer when no supported GPU has one, or none. So
+# two events are queued at early-init, and both run before early-fs:
+#   vendor-anybook-gpu-<hal>    the early decision: load what its driver needs, then `--pin`
+#   vendor-anybook-gpu-checked  after it, whatever it was: init picks an event's actions when it takes the event
+#                               off the queue, so a test of vendor.anybook.gpu.hal here sees what `--pin` decided
+# The HAL properties are ro., so they wait for the final decision: they are set at early-fs, by its hal.
 
 # It writes what it found to the kernel log itself (stdio_to_kmsg's /dev/kmsg_debug is unlabelled on Ruby), where
 # it may: /dev/kmsg is root's alone, so as user system these lines reach no log. --pin and --none repeat the decision.
@@ -26,8 +35,9 @@ service vendor.anybook-gpu-probe /vendor/bin/anybook_gpu_probe
     oneshot
     disabled
 
-# Waits up to 5 s for the chosen GPU's card and render node, then sets the pins it found. With hal=efifb it checks
-# the firmware framebuffer's card first, and puts hal back to none if Android cannot draw on it.
+# Waits up to 5 s for the chosen GPU's card and render node, less for a Radeon amdgpu did not take. Decides again
+# where the screen may be elsewhere, then sets the pins it found. With hal=efifb it checks the firmware framebuffer's
+# card first, and goes back to the supported GPU, or to none, if Android cannot draw on it.
 service vendor.anybook-gpu-pin /vendor/bin/anybook_gpu_probe --pin
     user system
     group system
@@ -50,25 +60,36 @@ on early-init
     # values set during early-init only after the whole late-init chain, `on boot` included, where the HALs and
     # SurfaceFlinger start; on the G14 SurfaceFlinger then sometimes started before ro.hardware.egl was set and
     # aborted ("couldn't find an OpenGL ES implementation", ANAL-176 live-002). An event queued here runs right
-    # after late-init's own commands, before early-fs.
-    trigger vendor-anybook-gpu-${vendor.anybook.gpu.hal:-none}
+    # after late-init's own commands, before early-fs. An event queued from inside that one would run after `boot`,
+    # so the second one is queued here too.
+    trigger vendor-anybook-gpu-${vendor.anybook.gpu.hal:-undecided}
+    trigger vendor-anybook-gpu-checked
+
+# amdgpu loaded with the other modules at early-init, so its card is there. `--pin` decides again if the screen may
+# be elsewhere, and pins the composer and gralloc to the GPU it ends on.
+on vendor-anybook-gpu-amdgpu
+    exec_start vendor.anybook-gpu-pin
 
 # Vulkan: Mesa RADV. GLES: ANGLE on RADV (as on Google's own desktop builds); radeonsi stays
 # installed as the fallback, e.g. `setprop persist.graphics.egl mesa` or androidboot.hardware.egl=mesa.
 # Gralloc0 (gralloc.minigbm) serves Mesa's "cros" buffer-info queries. Composer: drm_hwcomposer.
 # A value the bootloader passes as androidboot.hardware.* still wins.
-on vendor-anybook-gpu-amdgpu
+on early-fs && property:vendor.anybook.gpu.hal=amdgpu
     setprop ro.hardware.vulkan ${ro.boot.hardware.vulkan:-radv}
     setprop ro.hardware.egl ${ro.boot.hardware.egl:-angle}
     setprop ro.hardware.gralloc ${ro.boot.hardware.gralloc:-minigbm}
     setprop ro.hardware.hwcomposer ${ro.boot.hardware.hwcomposer:-drm}
     setprop ro.opengles.version ${ro.boot.opengles.version:-196610}
-    exec_start vendor.anybook-gpu-pin
 
 # No GPU OpenBook can draw on (docs/HARDWARE.md, "PCs without a Radeon GPU"): the screen stays as the firmware left
 # it. Say why, where a person looks: the kernel log, which the stick's "show boot messages" entry puts on that
-# screen, and logcat, which its "save logs" entry saves.
-on vendor-anybook-gpu-none
+# screen, and logcat, which its "save logs" entry saves. At early-fs, because hal=none can also be where `--pin`
+# ends: a Radeon amdgpu did not take, or a firmware framebuffer Android cannot draw on, with nothing else there.
+on early-fs && property:vendor.anybook.gpu.hal=none
+    start vendor.anybook-gpu-none
+
+# The early probe published no decision at all. `--none` says that instead.
+on vendor-anybook-gpu-undecided
     start vendor.anybook-gpu-none
 
 # In that state minigbm's allocator finds no device and exits, and init starts it again every 5 s, with SurfaceFlinger

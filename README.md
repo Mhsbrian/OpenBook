@@ -217,7 +217,8 @@ and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:*
 [`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). Apart from installing the read-only tools it uses (`--no-install`
 skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine.
 A PC without a Radeon GPU, such as one whose only GPU is NVIDIA, gets a basic display drawn in software, with its
-GPU unused ([known issues](docs/INSTALL.md#8-known-issues)).
+GPU unused. So does a desktop whose monitor is on such a card: connect it to the motherboard's video output for the
+Radeon in the processor ([known issues](docs/INSTALL.md#8-known-issues)).
 
 ## Quire
 

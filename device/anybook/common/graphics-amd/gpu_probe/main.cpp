@@ -21,25 +21,35 @@
 //   vendor.anybook.gpu.display_card, vendor.anybook.gpu.render_node   the same names, or "none"
 // It waits up to --wait-ms for them to appear, and pins nothing it cannot find.
 //
-// --pin with hal=efifb (ANAL-546), after init loaded the firmware framebuffer's driver: the early decision only saw
-// the firmware's device. The display is used only if that driver bound it and made a card with one connected output,
+// Before it pins, --pin follows the screen (ANAL-551). Early init cannot: sysfs does not say what is connected
+// until someone asks the hardware. Where the answer can change the choice (gpu_probe.h's NeedsCheck: another card
+// OpenBook drives, a firmware framebuffer that outlived the driver, a GPU its driver did not take), it asks each of
+// those cards for its outputs and decides again (gfx_select.h's checked stage), publishes that decision over the
+// early one, and pins what it chose. A decision for the firmware's framebuffer is only a candidate: init loads its
+// driver next and runs --pin again.
+//
+// --pin with hal=efifb (ANAL-546), after init loaded the firmware framebuffer's driver: the decision only saw the
+// firmware's device. The display is used only if that driver bound it and made a card with one connected output,
 // a mode, and Android's pixel format on its plane. Then:
 //   vendor.hwc.drm.device           /dev/dri/cardN, that card
 //   vendor.minigbm.dma_heap         system: gralloc allocates from the system dma-buf heap and opens no DRM node
 //   vendor.anybook.gpu.density      the display density: androidboot.lcd_density, or by rule from the mode
-// Otherwise it puts vendor.anybook.gpu.hal back to none and the reason in vendor.anybook.gpu.note, and init sets
-// up no HAL, as for any other PC it cannot draw on.
+// Otherwise it decides once more without the firmware's framebuffer and puts the reason in vendor.anybook.gpu.note:
+// back to the supported GPU with its pins, if there is one, and to hal=none if not, where init sets up no HAL, as
+// for any other PC it cannot draw on.
 //
-// --none, after the HAL event of hal=none and again after each failed start of the allocator: one plain line in the
-// kernel log and in logcat that says nothing will be drawn and what was found (gpu_probe.h's NoDisplayLine). No HAL
-// is chosen in that state, so nothing else would say why the screen stays as the firmware left it. init runs it as
-// root, the only user that may write the kernel log, and with no capabilities.
+// --none, at early-fs when the decision is hal=none (or right after an early probe that decided nothing) and again
+// after each failed start of the allocator: one plain line in the kernel log and in logcat that says nothing will be
+// drawn and what was found (gpu_probe.h's NoDisplayLine). No HAL is chosen in that state, so nothing else would say
+// why the screen stays as the firmware left it. init runs it as root, the only user that may write the kernel log,
+// and with no capabilities.
 //
 // usage: anybook_gpu_probe [--sysfs DIR] [--fw DIR] [--dev DIR] [--cmdline FILE]
-//                          [--list | --dry-run | --from FILE | --pin [--wait-ms N] | --none]
+//                          [--list | --dry-run | --from FILE [--checked] | --pin [--wait-ms N] | --none]
 //   --list      print the GPUs found, one per line (the format of gpu_probe/testdata)
 //   --dry-run   print the decision instead of setting properties
 //   --from FILE decide from a --list capture instead of sysfs (implies --dry-run)
+//   --checked   with --from: the decision --pin makes from that capture, whose cards carry kms=
 
 #include <cstdio>
 #include <cstring>
@@ -74,23 +84,54 @@ void Note(const std::string& line, bool error = false) {
 #endif
 }
 
-bool Set(bool dry_run, const char* name, const std::string& value) {
+// An empty VALUE leaves the property as it is, unless CLEAR: a decision that replaces an earlier one has to.
+bool Set(bool dry_run, const char* name, const std::string& value, bool clear = false) {
     if (dry_run) {
         printf("%s=%s\n", name, value.c_str());
         return true;
     }
 #ifdef __ANDROID__
-    if (!value.empty() && !android::base::SetProperty(name, value)) {
+    if ((clear || !value.empty()) && !android::base::SetProperty(name, value)) {
         fprintf(stderr, "anybook_gpu_probe: cannot set %s\n", name);
         return false;
     }
+#else
+    (void)clear;
 #endif
     return true;
 }
 
-// The composer and gralloc pins for the GPU the early-init decision chose (its PCI function).
-int Pin(const std::string& sysfs, const std::string& dev, const std::string& slot, int wait_ms, bool dry_run) {
-    const Pins p = FindPins(sysfs, dev, slot, wait_ms);
+// The decision's properties. hal goes last: init acts on it, and its actions may read the others. AGAIN: this
+// decision replaces an earlier one, so what it leaves empty is cleared.
+bool Publish(bool dry_run, const Result& r, bool again) {
+    const std::pair<const char*, const std::string*> props[] = {
+            {"vendor.anybook.gpu.pci_id", &r.pci_id},     {"vendor.anybook.gpu.driver", &r.driver},
+            {"vendor.anybook.gpu.source", &r.source},     {"vendor.anybook.gpu.others", &r.others},
+            {"vendor.anybook.gpu.pci_slot", &r.pci_slot}, {"vendor.anybook.gpu.mode", &r.mode},
+            {"vendor.anybook.gpu.dgpu", &r.dgpu},         {"vendor.anybook.gpu.hal", &r.hal},
+    };
+    if (!Set(dry_run, "vendor.anybook.gpu.note", r.note.empty() ? "none" : r.note)) return false;
+    for (const auto& [name, value] : props) {
+        if (!Set(dry_run, name, *value, again)) return false;
+    }
+    return true;
+}
+
+std::string DecisionLine(const Result& r) {
+    return "hal=" + r.hal + " pci_id=" + r.pci_id + " driver=" + r.driver + " source=" + r.source + " others=" +
+           r.others + " mode=" + r.mode + " card=" + (r.display_card.empty() ? "-" : r.display_card) + " render=" +
+           (r.render_node.empty() ? "-" : r.render_node) + " dgpu=" + r.dgpu + (r.note.empty() ? "" : " note=" + r.note);
+}
+
+// What the decision is made from.
+struct Inputs {
+    std::vector<Device> devices;
+    gfx::Firmware fw;
+    gfx::FirmwareFb fb;
+};
+
+// The composer and gralloc pins for the chosen GPU (its PCI function), once P has its card and render node.
+int Pin(const std::string& dev, const std::string& slot, const Pins& p, bool dry_run) {
     Note("pin " + slot + ": card " + (p.card.empty() ? "-" : p.card) +
          (p.card.empty() || p.kms ? "" : " (no connectors: not pinned)") + " render " + (p.render.empty() ? "-" : p.render));
     bool ok = true;
@@ -101,9 +142,40 @@ int Pin(const std::string& sysfs, const std::string& dev, const std::string& slo
     return ok ? 0 : 1;
 }
 
+// Follow the screen: ask each card OpenBook drives for its outputs, decide again from the answers, publish that
+// decision over the earlier one and pin what it chose. FIRMWARE_FAILED: the firmware's framebuffer was tried and
+// cannot be used, for this reason, so the decision is made without it and carries the reason as its note.
+int Recheck(Inputs in, const std::string& sysfs, const std::string& dev, const std::string& firmware_failed,
+            bool dry_run) {
+    for (auto& d : in.devices) {
+        if (!CanDrive(d)) continue;
+        const OutputsRead read = ReadOutputs(dev + "/" + d.node);
+        d.outputs = read.state;
+        d.displays = read.displays;
+        d.read_error = read.error;
+        Note(Format(d));
+    }
+    if (!firmware_failed.empty()) in.fb = {};
+    Result r = Decide(in.devices, in.fw, in.fb, gfx::Stage::kChecked);
+    if (!firmware_failed.empty()) r.note = firmware_failed;
+    Note("checked: " + DecisionLine(r), r.hal == "none");
+    if (!Publish(dry_run, r, true)) return 1;
+    if (r.hal == "efifb") {
+        Note("the firmware's framebuffer is next: its driver loads, and its card is checked before anything is pinned");
+        return 0;
+    }
+    if (r.pci_slot.empty()) {
+        bool ok = Set(dry_run, "vendor.anybook.gpu.display_card", "none");
+        ok &= Set(dry_run, "vendor.anybook.gpu.render_node", "none");
+        return ok ? 0 : 1;
+    }
+    return Pin(dev, r.pci_slot, FindPins(sysfs, dev, r.pci_slot, 0), dry_run);
+}
+
 // hal=efifb: check the card the firmware framebuffer's driver made, then pin the composer to it and gralloc to the
-// system heap. A card that cannot show Android's picture puts the decision back to hal=none, with the reason.
-int PinFirmware(const std::string& sysfs, const std::string& dev, int wait_ms, bool dry_run) {
+// system heap. Returns why Android cannot draw on that card, empty when it is pinned; *OK is false if a property
+// could not be set.
+std::string PinFirmware(const std::string& sysfs, const std::string& dev, int wait_ms, bool dry_run, bool* ok) {
     const std::string card = FindFirmwareCard(sysfs, dev, wait_ms);
     KmsFacts k;
     std::string why = "firmware-fb-driver-not-bound";
@@ -114,12 +186,9 @@ int PinFirmware(const std::string& sysfs, const std::string& dev, int wait_ms, b
     if (!why.empty()) {
         Note("the firmware's framebuffer cannot be used (" + why + "): card " + (card.empty() ? "-" : card) +
                      " driver " + (k.driver.empty() ? "-" : k.driver) + " connected " + (k.connected ? "1" : "0") +
-                     " modes " + std::to_string(k.modes) + " formats " + std::to_string(k.formats.size()) +
-                     "; hal=none",
+                     " modes " + std::to_string(k.modes) + " formats " + std::to_string(k.formats.size()),
              true);
-        bool ok = Set(dry_run, "vendor.anybook.gpu.note", why);
-        ok &= Set(dry_run, "vendor.anybook.gpu.hal", "none");
-        return ok ? 0 : 1;
+        return why;
     }
     int density = FirmwareDensity(k.width, k.height);
     std::string density_from = "by rule";
@@ -134,13 +203,13 @@ int PinFirmware(const std::string& sysfs, const std::string& dev, int wait_ms, b
     Note("pin the firmware's framebuffer: card " + card + " driver " + k.driver + " mode " + std::to_string(k.width) +
          "x" + std::to_string(k.height) + " density " + std::to_string(density) + " " + density_from +
          "; gralloc on the system dma-buf heap");
-    bool ok = Set(dry_run, "vendor.hwc.drm.device", dev + "/" + card);
-    ok &= Set(dry_run, "vendor.minigbm.dma_heap", "system");
-    ok &= Set(dry_run, "vendor.anybook.gpu.driver", k.driver);
-    ok &= Set(dry_run, "vendor.anybook.gpu.density", std::to_string(density));
-    ok &= Set(dry_run, "vendor.anybook.gpu.display_card", card);
-    ok &= Set(dry_run, "vendor.anybook.gpu.render_node", "none");
-    return ok ? 0 : 1;
+    *ok = Set(dry_run, "vendor.hwc.drm.device", dev + "/" + card);
+    *ok &= Set(dry_run, "vendor.minigbm.dma_heap", "system");
+    *ok &= Set(dry_run, "vendor.anybook.gpu.driver", k.driver);
+    *ok &= Set(dry_run, "vendor.anybook.gpu.density", std::to_string(density));
+    *ok &= Set(dry_run, "vendor.anybook.gpu.display_card", card);
+    *ok &= Set(dry_run, "vendor.anybook.gpu.render_node", "none");
+    return "";
 }
 
 }  // namespace
@@ -148,12 +217,12 @@ int PinFirmware(const std::string& sysfs, const std::string& dev, int wait_ms, b
 int main(int argc, char** argv) {
     std::string sysfs = "/sys", fw_dir = "/sys/devices/platform/asus-nb-wmi", dev = "/dev/dri", from;
     std::string cmdline = "/proc/cmdline";
-    bool list = false, dry_run = false, pin = false, none = false;
+    bool list = false, dry_run = false, pin = false, none = false, checked = false;
     int wait_ms = 5000;
     auto usage = [&]() {
         fprintf(stderr,
-                "usage: %s [--sysfs DIR] [--fw DIR] [--dev DIR] [--cmdline FILE] [--list | --dry-run | --from FILE | "
-                "--pin [--wait-ms N] | --none]\n",
+                "usage: %s [--sysfs DIR] [--fw DIR] [--dev DIR] [--cmdline FILE] [--list | --dry-run | "
+                "--from FILE [--checked] | --pin [--wait-ms N] | --none]\n",
                 argv[0]);
         return 2;
     };
@@ -179,10 +248,17 @@ int main(int argc, char** argv) {
             pin = true;
         } else if (!strcmp(argv[i], "--none")) {
             none = true;
+        } else if (!strcmp(argv[i], "--checked")) {
+            checked = true;
         } else {
             return usage();
         }
     }
+    if (checked && from.empty()) return usage();
+
+    auto read_inputs = [&]() {
+        return Inputs{Collect(sysfs), gfx::ReadFirmware(fw_dir), gfx::ReadFirmwareFb(sysfs, cmdline)};
+    };
 
     if (pin) {
         std::string slot, hal;
@@ -190,24 +266,36 @@ int main(int argc, char** argv) {
         auto prop = [](const char* name) { return android::base::GetProperty(name, ""); };
         slot = prop("vendor.anybook.gpu.pci_slot");
         hal = prop("vendor.anybook.gpu.hal");
-        Note("early init chose hal=" + hal + " mode=" + prop("vendor.anybook.gpu.mode") +
+        Note("decided so far: hal=" + hal + " mode=" + prop("vendor.anybook.gpu.mode") +
              " source=" + prop("vendor.anybook.gpu.source") + " note=" + prop("vendor.anybook.gpu.note"));
 #endif
-        if (hal == "efifb") return PinFirmware(sysfs, dev, wait_ms, dry_run);
+        if (hal == "efifb") {
+            bool ok = true;
+            const std::string why = PinFirmware(sysfs, dev, wait_ms, dry_run, &ok);
+            if (why.empty()) return ok ? 0 : 1;
+            // Back to what the drivers offer: the supported GPU with its pins, or hal=none.
+            return Recheck(read_inputs(), sysfs, dev, why, dry_run);
+        }
         if (slot.empty()) {
-            Note("pin: no GPU was chosen at early-init; nothing pinned");
+            Note("pin: no GPU was chosen; nothing pinned");
             return 0;
         }
-        return Pin(sysfs, dev, slot, wait_ms, dry_run);
+        const Pins p = FindPins(sysfs, dev, slot, wait_ms);
+        if (hal == "amdgpu" || hal == "virtio") {
+            Inputs in = read_inputs();
+            if (NeedsCheck(in.devices, in.fw, in.fb, slot)) return Recheck(std::move(in), sysfs, dev, "", dry_run);
+        }
+        return Pin(dev, slot, p, dry_run);
     }
 
     std::vector<Device> devices;
     gfx::Firmware fw;
     gfx::FirmwareFb fb;
     if (from.empty()) {
-        devices = Collect(sysfs);
-        fw = gfx::ReadFirmware(fw_dir);
-        fb = gfx::ReadFirmwareFb(sysfs, cmdline);
+        Inputs in = read_inputs();
+        devices = std::move(in.devices);
+        fw = in.fw;
+        fb = in.fb;
     } else {
         std::string text;
         if (!android::base::ReadFileToString(from, &text)) {
@@ -275,30 +363,18 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const Result r = Decide(devices, fw, fb);
-    // hal goes last: init acts on it, and its actions may read the others.
-    const std::pair<const char*, const std::string*> props[] = {
-            {"vendor.anybook.gpu.pci_id", &r.pci_id},     {"vendor.anybook.gpu.driver", &r.driver},
-            {"vendor.anybook.gpu.source", &r.source},     {"vendor.anybook.gpu.others", &r.others},
-            {"vendor.anybook.gpu.pci_slot", &r.pci_slot}, {"vendor.anybook.gpu.mode", &r.mode},
-            {"vendor.anybook.gpu.dgpu", &r.dgpu},         {"vendor.anybook.gpu.hal", &r.hal},
-    };
+    const Result r = Decide(devices, fw, fb, checked ? gfx::Stage::kChecked : gfx::Stage::kEarly);
     // The GPUs seen go to the kernel log at boot, so they are on record.
     if (!dry_run) {
         if (fw.present) Note(FormatFirmware(fw));
         if (fb.device) Note(FormatFirmwareFb(fb));
         for (const auto& d : devices) Note(Format(d));
     }
-    if (!Set(dry_run, "vendor.anybook.gpu.note", r.note.empty() ? "none" : r.note)) return 1;
-    for (const auto& [name, value] : props) {
-        if (!Set(dry_run, name, *value)) return 1;
-    }
+    if (!Publish(dry_run, r, false)) return 1;
     if (dry_run) {
         printf("display_card=%s\nrender_node=%s\n", r.display_card.c_str(), r.render_node.c_str());
     } else {
-        Note("hal=" + r.hal + " pci_id=" + r.pci_id + " driver=" + r.driver + " source=" + r.source + " others=" +
-             r.others + " mode=" + r.mode + " card=" + (r.display_card.empty() ? "-" : r.display_card) + " render=" +
-             (r.render_node.empty() ? "-" : r.render_node) + " dgpu=" + r.dgpu + (r.note.empty() ? "" : " note=" + r.note));
+        Note(DecisionLine(r));
     }
     return 0;
 }
