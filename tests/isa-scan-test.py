@@ -156,20 +156,24 @@ class Scan(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "root reads files and directories whatever their mode")
     def test_a_file_or_directory_without_permission_is_incomplete(self):
         good = (self.root / "avx512.o").read_bytes()
-        for kind in ("file", "directory"):
+        # what is locked, its mode, and the path the report has to name
+        cases = {"file": ("sub/a.o", 0, "sub/a.o"), "directory": ("sub", 0, "sub"),
+                 # r--r--r-- on a directory: its names can be listed, its files cannot even be looked at
+                 "directory-listed-not-entered": ("sub", 0o444, "sub/a.o")}
+        for kind, (lock, mode, named) in cases.items():
             with self.subTest(kind):
                 top = Path(self.tmp.name) / f"locked-{kind}"
                 (top / "sub").mkdir(parents=True)
                 (top / "sub" / "a.o").write_bytes(good)
                 (top / "b.o").write_bytes(good)
-                locked = top / "sub" / "a.o" if kind == "file" else top / "sub"
-                locked.chmod(0)
+                locked = top / lock
+                locked.chmod(mode)
                 try:
                     p, r = self.scan("--target", "zen2", root=top)
                 finally:
                     locked.chmod(0o700)
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-                self.assertEqual((r["complete"], list(r["unread_files"])), (False, [str(locked)]))
+                self.assertEqual((r["complete"], list(r["unread_files"])), (False, [str(top / named)]))
                 self.assertEqual(self.counted(r), {"b": {"AVX-512": 11}})
 
     def test_a_readable_file_that_is_no_elf_is_not_an_error(self):
@@ -177,6 +181,8 @@ class Scan(unittest.TestCase):
         top.mkdir()
         (top / "notes.txt").write_text("not an ELF\n")
         (top / "empty").write_bytes(b"")
+        (top / "link.o").symlink_to(self.root / "avx512.o")  # links are skipped: their target is found where it is
+        (top / "broken").symlink_to(top / "nowhere")
         one = top / "one.o"
         one.write_bytes((self.root / "gfni.o").read_bytes())
         p, r = self.scan("--target", "zen2", root=top)

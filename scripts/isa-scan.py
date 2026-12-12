@@ -12,13 +12,14 @@ which is nothing else in 64-bit code), and so do the VEX-encoded ones that name 
 A hit is not a verdict: a library may pick such code only after asking the CPU (BoringSSL, dav1d and the kernel's
 crypto do). Each file keeps its first hits with their function, so a person can read the check around them.
 Whatever could not be read makes the result incomplete, never clean: a root that is missing, a directory that
-cannot be listed, a file that cannot be opened, a file objdump fails on. Each is listed and the exit status is 1.
+cannot be listed or entered, a file that cannot be opened, a file objdump fails on. Each is listed and the exit
+status is 1.
 Only ELF files under the roots are read: unpack APKs and APEXes first, and give the kernel as vmlinux (bzImage is
 compressed).
 
 Usage: isa-scan.py [--target zen2|zen3|zen4] OUT.json ROOT [ROOT...]
 """
-import json, os, re, subprocess, sys
+import json, os, re, stat, subprocess, sys
 from concurrent.futures import ProcessPoolExecutor
 
 CORES = ['zen2', 'zen3', 'zen4', 'zen5']
@@ -82,31 +83,42 @@ def is_x86_64_elf(path):
 
 
 def find(roots):
-    """The x86-64 ELF files under the roots (a root may be one file), and what could not be read, with why."""
+    """The x86-64 ELF files under the roots (a root may be one file), and what could not be read, with why.
+    Every question to the filesystem is asked where its refusal is caught: os.path.isfile() and its like answer
+    False for a path they may not look at, and a file skipped that way would pass as read."""
     files, unread = [], {}
 
-    def take(p):
-        if os.path.islink(p) or not os.path.isfile(p):  # links lead to files found elsewhere; no devices or pipes
-            return
+    def failed(e, path=None):
+        unread[path or e.filename] = e.strerror or str(e)
+
+    def read(p):
         try:
             if is_x86_64_elf(p):
                 files.append(p)
         except OSError as e:
-            unread[p] = e.strerror or str(e)
-
-    def failed(e):
-        unread[e.filename] = e.strerror or str(e)
+            failed(e, p)
 
     for r in roots:
-        if os.path.isdir(r):
-            for d, _, fs in os.walk(r, onerror=failed):
-                for f in fs:
-                    take(os.path.join(d, f))
-        elif os.path.isfile(r):
-            take(r)
-        else:
-            unread[r] = 'no such file or directory' if not os.path.lexists(r) else 'not a directory or a file'
+        try:
+            mode = os.stat(r).st_mode  # a root may be a link
+        except OSError as e:
+            failed(e, r)
+            continue
+        if stat.S_ISREG(mode):
+            read(r)
+        elif not stat.S_ISDIR(mode):
+            unread[r] = 'not a directory or a regular file'
+        for d, _, fs in os.walk(r, onerror=failed) if stat.S_ISDIR(mode) else ():
+            for p in (os.path.join(d, f) for f in fs):
+                try:
+                    mode = os.lstat(p).st_mode
+                except OSError as e:
+                    failed(e, p)
+                    continue
+                if stat.S_ISREG(mode):  # not links (they lead to files found elsewhere), devices or pipes
+                    read(p)
     return files, unread
+
 
 def scan(job):
     target, path = job
