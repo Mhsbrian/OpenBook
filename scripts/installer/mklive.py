@@ -19,10 +19,11 @@ ESP (FAT32 "OPENBOOK", systemd-boot at the removable-media path, Boot Loader Spe
   openbook/a/{kernel, vendor_ramdisk.img, ramdisk.img, live.img, bootconfig*.img}
       live.img is a cpio with /openbook-live-init (scripts/installer/live-init.c), started as rdinit=.
   Entries: "OpenBook" (default), "OpenBook - save logs to this USB stick", "OpenBook - safe graphics" and
-      "OpenBook - safe graphics, save logs", "OpenBook - show boot messages", "OpenBook - start fresh", "OpenBook -
-      serial console (virtual machines)". Bootconfig per entry = vendor_boot's static values + the loader's runtime
+      "OpenBook - safe graphics, save logs", "OpenBook - basic display", "OpenBook - show boot messages",
+      "OpenBook - start fresh", "OpenBook - serial console (virtual machines)". Bootconfig per entry = vendor_boot's static values + the loader's runtime
       values (slot _a, orange AVB state, vbmeta digest/size, boot_part_uuid = this disk's ESP, serialno) +
-      androidboot.openbook.live=1 (+ live_reset=1, or logs=1 and selinux=permissive, or hardware.egl=mesa).
+      androidboot.openbook.live=1 (+ live_reset=1, or logs=1 and selinux=permissive, or hardware.egl=mesa, or
+      openbook.display=basic).
       "show boot messages" changes the kernel's options instead (BOOT_MESSAGES_OPTIONS).
   LICENSES/: the firmware licence files taken from the vendor image itself, systemd-boot's and the kernel's licence
       texts and a README naming each component, its licence and where its source is.
@@ -412,6 +413,9 @@ def main():
     # GLES straight on Mesa radeonsi instead of ANGLE on RADV; Vulkan stays RADV. The GPU HAL selection lets a
     # bootloader-set androidboot.hardware.* win (init.anybook.graphics-amd.rc).
     safe = {"androidboot.hardware.egl": "mesa"}
+    # The firmware's picture even where the image would try NVIDIA's own driver for the screen (anybook_gpu_probe
+    # reads ro.boot.openbook.display, ANAL-547). On every other PC it changes nothing.
+    basic = {"androidboot.openbook.display": "basic"}
     vm = {"androidboot.lcd_density": str(a.vm_density)}
     variants = {  # file stem: (bootconfig, extra kernel options, title, sort key, in the image?)
         "live": (base, "", "OpenBook", "openbook-1", True),
@@ -419,12 +423,14 @@ def main():
         "safe": ({**base, **safe}, "", "OpenBook - safe graphics (Mesa GL, no ANGLE)", "openbook-3", True),
         "safe-logs": ({**base, **safe, **logs}, "", "OpenBook - safe graphics, save logs to this USB stick",
                       "openbook-4", True),
-        "messages": (base, BOOT_MESSAGES_OPTIONS, "OpenBook - show boot messages", "openbook-5", True),
-        "reset": ({**base, **reset}, "", "OpenBook - start fresh (erase this stick's saved data)", "openbook-6", True),
-        "vm": ({**base, **vm}, VM_OPTIONS, "OpenBook - serial console (virtual machines)", "openbook-7", True),
-        "vm-reset": ({**base, **vm, **reset}, VM_OPTIONS, "OpenBook - VM test: start fresh", "openbook-8", False),
+        "basic": ({**base, **basic}, "", "OpenBook - basic display (without NVIDIA's driver)", "openbook-5", True),
+        "messages": (base, BOOT_MESSAGES_OPTIONS, "OpenBook - show boot messages", "openbook-6", True),
+        "reset": ({**base, **reset}, "", "OpenBook - start fresh (erase this stick's saved data)", "openbook-7", True),
+        "vm": ({**base, **vm}, VM_OPTIONS, "OpenBook - serial console (virtual machines)", "openbook-8", True),
+        "vm-reset": ({**base, **vm, **reset}, VM_OPTIONS, "OpenBook - VM test: start fresh", "openbook-9a", False),
         "vm-logs": ({**base, **vm, **logs, "androidboot.openbook.logs_timeout": "300"}, VM_OPTIONS,
-                    "OpenBook - VM test: save logs", "openbook-9", False),
+                    "OpenBook - VM test: save logs", "openbook-9b", False),
+        "vm-basic": ({**base, **vm, **basic}, VM_OPTIONS, "OpenBook - VM test: basic display", "openbook-9c", False),
     }
 
     # ---- ESP
@@ -507,6 +513,9 @@ Start a computer from this stick (UEFI, Secure Boot off). Hold a key while it st
                                             (within about 10 minutes). For bug reports.
   OpenBook - safe graphics                  draws with Mesa's OpenGL ES driver directly instead of ANGLE. Try it
                                             if the screen stays black; "safe graphics, save logs" saves logs too.
+  OpenBook - basic display                  for a computer whose monitor is on an NVIDIA graphics card: the picture
+                                            stays the one the firmware set up, and NVIDIA's driver is not loaded.
+                                            Try it if "OpenBook" shows no picture there. Elsewhere it changes nothing.
   OpenBook - show boot messages             the same as "OpenBook", with the kernel's messages on the screen while it
                                             starts. If OpenBook has no display driver for this computer's graphics
                                             card, nothing else appears, and lines that begin "anybook_gpu_probe:" say

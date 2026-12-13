@@ -64,6 +64,8 @@
 //   --from FILE decide from a --list capture instead of sysfs (implies --dry-run)
 //   --checked   with --from: the decision --pin makes from that capture, whose cards carry kms=
 
+#include <sys/stat.h>
+
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -256,6 +258,12 @@ std::string PinNvidia(const std::string& sysfs, const std::string& dev, const st
     if (!armed) {
         Note("NVIDIA's driver was not loaded: the attempt is not on record", true);
         return "nvidia-not-armed";
+    }
+    // init waited for the load to end. If the module is not there now, it failed, and no card will come.
+    struct stat st;
+    if (stat((sysfs + "/module/nvidia_drm").c_str(), &st) != 0) {
+        Note("NVIDIA's driver did not load: no nvidia_drm module", true);
+        return "nvidia-not-loaded";
     }
     const Pins p = FindPins(sysfs, dev, slot, wait_ms);
     KmsFacts k;

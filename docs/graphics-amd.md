@@ -49,6 +49,7 @@ aosp/patches/external/minigbm/0003-OPENBOOK-gralloc-...patch  minigbm on the sys
 aosp/patches/external/drm_hwcomposer/0001-OPENBOOK-drm-send-the-CTM-only-when-it-changes.patch
 aosp/patches/external/drm_hwcomposer/0003-OPENBOOK-drm-no-framebuffer-...patch   no framebuffer outside the size limits
 aosp/patches/external/drm_hwcomposer/0004-OPENBOOK-drm-a-copy-mode-...patch      the copy mode (card's own dumb buffers)
+aosp/patches/external/drm_hwcomposer/0005-OPENBOOK-hwc-report-a-frame-...patch   the copy mode's report of a frame on screen
 mesa/patches/upstream/       RADV patches (deferred swapchain bind, modifier-less layout, YV12)
 vendor/anybook/mesa/         (AOSP tree only, never committed) Mesa prebuilts, staged by a script
 ```
@@ -246,6 +247,72 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
   may read them too (`gfx-mode/sepolicy/vendor/readers.te`): the Graphics app says when the desktop is on the
   basic display.
 
+## NVIDIA's driver for the firmware's screen (ANAL-547)
+
+A PC whose monitor is on an NVIDIA graphics card gets the basic display above. `hal=nvidia` is the same
+software-rendered desktop shown by NVIDIA's own open driver (`nvidia-drm`) instead of `efidrm`: the driver sets the
+mode, so the limits of the firmware's one mode can go. Nothing is rendered on the GPU.
+
+**It is switched off.** No product sets `ro.vendor.openbook.gfx.nvidia_display`, and public images carry no GSP
+firmware, without which the driver cannot start a card. It has not run on an NVIDIA card. In a VM, with the VM's
+display controller taken for an NVIDIA one by a test build, the steps below ran up to the load, which fails there,
+and the fallback after it.
+
+- **The decision** (`gfx_select.cpp`, `NvidiaDisplay`). Where the answer would be `hal=efifb`, it is `hal=nvidia`
+  when all of this holds, at early-init or when `--pin` decides again:
+  - the image takes the path (`ro.vendor.openbook.gfx.nvidia_display=1`);
+  - the firmware's framebuffer is on an NVIDIA display controller, and the kernel says which;
+  - the card is one the open driver takes (GTX 16, RTX 20 or newer, by PCI device ID), and the image has the GSP
+    firmware of its family under `/vendor/firmware/nvidia/<version>/` (`gsp_ga10x.bin`, or `gsp_tu10x.bin` for
+    GTX 16 and RTX 20);
+  - nothing refuses: the attempt record says `clear`, and the loader did not pass
+    `androidboot.openbook.display=basic` (the stick's "basic display" entry).
+
+  `vendor.anybook.gpu.nvidia` says `chosen` or why not: `card-too-old`, `no-firmware`, `screen-not-located`,
+  `basic-display-asked`, `no-record-check`, or the record's word.
+- **The attempt record** (`gfx-mode/nvidia_display.cpp`, kept by `openbook-gfx-mode nvidia-display …` in
+  `/metadata/openbook/gfx/nvidia-display`). Loading the driver onto the card with the picture can end with no
+  picture, and a boot that hangs there cannot say so. So the attempt is written down before the load and taken back
+  only when the desktop is known to be on the screen.
+  - `check`, at early-init before the selector: `clear`, or `tried-and-failed` (a record is left over; one still
+    marked as loading becomes failed), `record-unreadable`, or `no-record-store` (`/metadata` is not a mounted,
+    writable filesystem of its own). Only `clear` lets the selector choose the driver.
+  - `arm`, before the load: the record is written to a new file, synced, renamed, the directory synced, and read
+    back. Only then is `vendor.openbook.gfx.nvidia_display` `loading`.
+  - The record is removed when both have happened, in either order: the composer's `flip_completed` report for the
+    pinned card, and boot completion.
+  - A failed attempt stays on record. `openbook-gfx-mode nvidia-display reset` as root lets the next boot try again.
+  - On the first boot of a new stick or a new installation `/metadata` is still blank at early-init and is
+    formatted later in that boot, so that boot answers `no-record-store` and takes the basic display.
+- **The steps in init** (`init.openbook.rc`). init cannot decide inside an action, so each step is an event queued
+  at early-init, and each tests the properties the step before it set:
+  - `checked`, with `hal=nvidia`: `arm`.
+  - `attempt`: only with the record at `loading`, `modprobe nvidia-drm modeset=1 fbdev=1`. Then
+    `anybook_gpu_probe --pin` looks at the result before any graphics service starts.
+  - `settled`: what a failed attempt needs (below).
+- **The check.** `--pin` wants the `nvidia_drm` module loaded and a DRM card on the chosen controller within 5 s,
+  and reads it with plain DRM ioctls (`ReadCardKms()`): NVIDIA's DRM driver, an output that is connected and has a
+  mode, and ABGR8888, XBGR8888, ARGB8888 or XRGB8888 on a primary plane. If it holds, it pins the composer to the
+  card with `vendor.hwc.drm.copy_to_dumb_buffers=1` (the driver shows only its own memory; "The copy mode" below),
+  gralloc to the system heap, and the density by the rule of the basic display.
+- **A failed attempt** is recorded as failed, whatever the reason (`nvidia-not-armed`, `nvidia-not-loaded`,
+  `nvidia-no-card`, `nvidia-not-connected`, `nvidia-no-mode`, `nvidia-no-rgb32`, …), and then:
+  - no driver holds the controller and the firmware's framebuffer is still there and on it
+    (`vendor.anybook.gpu.nvidia_attempt=failed`): `--pin` has decided again without NVIDIA's driver, and the boot
+    goes on from that decision, which is the basic display on such a PC;
+  - anything else (`restart`): the picture is gone, and the PC restarts. The next boot reads the record and takes
+    the basic display.
+- **What nothing here recovers.** A kernel that hangs in the load needs a reset by hand; the boot after it takes
+  the basic display. A card that passes the check and then never shows a frame leaves the screen dark until
+  someone restarts the PC, and the boot after that takes the basic display too.
+- **The HALs** are those of the basic display, set at `early-fs`.
+- **The lab** does not unload NVIDIA's driver while `hal=nvidia` (`openbook-pc-setup`): the screen is on it.
+- **SELinux.** The probe may list `/vendor/firmware` and read the switcher's properties. The record is in the
+  switcher's directory in `/metadata`, under its own rules.
+- **Tests.** `anybook_gpu_probe_test` (the decision, the inputs, the recovery rule, the card check);
+  `tests/graphics/kms-read-test.sh` (the card read against a stand-in for the kernel);
+  `tests/graphics/nvidia-display-record-test.sh` (the record).
+
 ## Components and why
 
 ### Mesa: prebuilts from the pinned NDK build
@@ -337,7 +404,10 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
     the new ones is on screen, because removing a framebuffer that is on screen turns its plane off.
   - The frame is read after its fence, inside `DMA_BUF_IOCTL_SYNC`, and the display's memory is only written.
   - Cost: three buffers per display (95 MiB at 3840x2160) and one whole-frame copy per frame on the composer's
-    thread.
+    thread. While the frames change size, up to two replaced sets are kept beside the current one, so for that
+    moment it can be three times as much (about 285 MiB at that size).
+  - Patch 0005: once a frame drawn this way is known to be on screen (its flip completed without an error), the
+    composer sets `vendor.hwc.openbook.flip_completed` to `CARD:CONNECTOR`, for any kind of output.
   - Tests: `drm_hwcomposer_unittests` (`ScanoutRingTest`, `CheckFenceTest`, `ScanoutSetsTest`, `ScanoutFormatTest`,
     `CopyPixelsTest`).
   - To try it on a running `userdebug` image: `setprop vendor.hwc.drm.copy_to_dumb_buffers 1`, `stop`, kill

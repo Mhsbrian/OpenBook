@@ -475,6 +475,9 @@ lab() {
       if [ $want = present ] && [ -n "$other" ] && firmware_screen; then
         log "lab: $act refused: $FIRMWARE_SCREEN"; lab_report "$req"; return 4
       fi
+      if [ "$act" = nvidia-unload ] && nvidia_screen; then
+        log "lab: $act refused: $NVIDIA_SCREEN"; lab_report "$req"; return 4
+      fi
       # init runs the fixed command for this value (init.openbook.rc); idle first, so a repeat is a change too.
       if [ "$act" = nvidia-unload ] && [ "$(getp vendor.openbook.nvk.offer)" = 1 ]; then
         log "lab: note: OpenBook NVK is offered to apps this boot; apps opted in to it fail to start until NVIDIA's driver is loaded again or the laptop restarts"
@@ -513,6 +516,11 @@ dgpu_driver_shutdown() {
 # so no GPU driver is loaded in such a boot: neither the Hybrid boot load nor the lab's.
 firmware_screen() { [ "$(getp vendor.anybook.gpu.hal)" = efifb ]; }
 FIRMWARE_SCREEN="the screen is the firmware's framebuffer (basic display), and a GPU driver could take it away; no GPU driver is loaded in this boot"
+# NVIDIA's driver as the display card (hal=nvidia, ANAL-547): the desktop is shown by that driver, and unloading it
+# takes the picture away with nothing to bring it back in this boot. So the lab does not unload it. Its loads are
+# refused already: NVIDIA's driver is loaded, and nouveau would drive the same GPU.
+nvidia_screen() { [ "$(getp vendor.anybook.gpu.hal)" = nvidia ]; }
+NVIDIA_SCREEN="the screen is on NVIDIA's driver (hal=nvidia), and unloading it would take the picture away"
 
 dgpu_driver() {
   case ${1:-} in
