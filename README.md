@@ -48,6 +48,11 @@ on the G14. [Install it →](#install)
 The G14 evidence for hardware comes mostly from OpenBook builds of October and early November 2026. Nothing merged
 after 2026-11-09 has been checked on the G14 yet; each row below says where it was shown (host, VM or G14).
 
+**Next:** 0.1.0-preview.5 is being prepared. It is a candidate, not a release yet, and will carry the work marked
+*on `main`* below: a basic display for PCs OpenBook has no graphics driver for, Radeon firmware and network drivers
+for other AMD laptops, and a plainer installer. No PC other than the G14 has started OpenBook, so for other PCs this
+is what the image carries, not what is known to work.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/desktop-dark.jpg">
   <img src="assets/readme/desktop-light.jpg" alt="OpenBook's desktop: Settings and Files open as windows, with OpenBook Launcher's All Apps panel open above the taskbar" width="100%">
@@ -118,6 +123,10 @@ Each feature carries its state and where it was shown to work.
 | Apps on the RTX start as fast as on the Radeon (today about 2.6 s against 0.16 s, while the GPU wakes) | Planned | not yet |
 | Switching between the Eco and Hybrid graphics modes. The switcher ships with firmware writes off | In progress | VM, against a simulated firmware |
 | Ultimate mode (the RTX drives the panel) and HDMI output, which is wired to the RTX | Planned | not yet |
+| **A basic display on a PC without a supported GPU** (only NVIDIA or Intel graphics): the desktop, setup and the installer drawn in software on the firmware's picture, with the GPU unused | On `main` | VM, with a display adapter the image has no driver for. No such PC yet |
+| On a desktop PC with the monitor on such a card and a Radeon in the processor, the basic display follows the screen, and OpenBook Graphics names the better option | On `main` | VM |
+| **Radeon firmware for Ryzen laptops back to Ryzen 2000,** so the Radeon driver can start on them | On `main` | not yet: files checked against linux-firmware, no such laptop run |
+| Drivers and firmware for other laptops' Intel, Qualcomm and Realtek Wi-Fi, Realtek and USB Ethernet, and PS/2 touchpads, each loaded only where the device is ([the table](docs/HARDWARE.md#network-cards-and-pointers-of-other-laptops)) | On `main` | VM: the loading only. No such card run |
 
 Known limits on the Radeon: one dEQP case that renders into an Android hardware buffer gives a wrong image, and a GPU
 hang resets the whole GPU and restarts the UI.
@@ -182,6 +191,7 @@ Quire is OpenBook's agent layer: the AI coding agents you already use, built int
 | Feature | State | Shown on |
 |---|---|---|
 | A live session from a USB stick that leaves the laptop untouched | Released | VM: preview.4's stick, 40/40 checks. G14: development sticks |
+| "OpenBook - show boot messages" on the stick: the kernel's messages on the screen, with the reason when no picture can be drawn | On `main` | VM |
 | An install wizard that names the disk and lists what is on it before it erases anything | Released | G14, from a development stick; VM |
 | The wizard in five screens: no language or hardware-check screen and no typed disk name. It refuses a disk only when OpenBook does not fit on it (about 18 GB), and a whole-disk install is no longer refused on a low battery | On `main` | VM |
 | Install on a whole disk | Released | G14 (2026-10-18) |
@@ -217,9 +227,11 @@ Most rows come from OpenBook builds of 2026-10-16 to 10-19 and haven't been repe
 and firmware map is in [`docs/HARDWARE.md`](docs/HARDWARE.md). **Other laptops:** run
 [`scripts/hw-inventory.sh`](scripts/hw-inventory.sh). Apart from installing the read-only tools it uses (`--no-install`
 skips that), it changes nothing. It redacts serial numbers, and its output is how we plan support for a new machine.
-A PC without a Radeon GPU, such as one whose only GPU is NVIDIA, gets a basic display drawn in software, with its
-GPU unused. So does a desktop whose monitor is on such a card: connect it to the motherboard's video output for the
-Radeon in the processor ([known issues](docs/INSTALL.md#8-known-issues)).
+On 0.1.0-preview.4 a PC without a Radeon GPU, such as one whose only GPU is NVIDIA, shows no picture. On `main`, for
+the next release, it gets a basic display drawn in software, with its GPU unused. So does a desktop whose monitor is
+on such a card: connect it to the motherboard's video output for the Radeon in the processor
+([known issues](docs/INSTALL.md#8-known-issues)). For other AMD laptops, [`docs/HARDWARE.md`](docs/HARDWARE.md) lists
+the chips and network cards the image has firmware and drivers for, and says that none but the G14's has been run.
 
 ## Quire
 
@@ -295,8 +307,8 @@ design: [`docs/quire-design.md`](docs/quire-design.md). Setup: [`docs/quire-setu
    ssh-keygen -Y verify -f allowed_signers -I release@openbook.page -n openbook-release -s SHA256SUMS.sig < SHA256SUMS
    sha256sum -c --ignore-missing SHA256SUMS
    ```
-3. Write the image to a USB stick of 4 GB or more, boot the G14 from it (hold **Esc** at power-on), and try OpenBook
-   live. The installer offers to install it from there.
+3. Write the image to a USB stick of 4 GB or more, boot the PC from it through the firmware's boot menu (on the G14,
+   hold **Esc** at power-on), and try OpenBook live. The installer offers to install it from there.
 
 Every step, what you need and the known issues: [`docs/INSTALL.md`](docs/INSTALL.md). Each release also carries
 the complete source of its GPL and LGPL parts, with the scripts that built them.

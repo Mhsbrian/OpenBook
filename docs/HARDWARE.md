@@ -261,7 +261,8 @@ OpenBook image has bound one, brought up an interface, scanned or held a link. N
   built. So on an AMD laptop such a touchpad works through psmouse, without the SMBus mode's extra precision. Read
   from the source, not run.
 - **acpi-cpufreq** is there for CPUs that amd-pstate does not drive (Zen and Zen+ laptops, firmware without CPPC).
-  Not run on one. On the G14 it is asked for and refuses, as it should next to amd-pstate.
+  Not run on one. On the G14 it is expected to be asked for and to refuse, as it should next to amd-pstate; that
+  has not been seen on the G14 yet.
 - **Where the limits are.** In a VM: psmouse for QEMU's PS/2 mouse at boot, cdc_ether and an interface for a USB
   network adapter plugged in later, and iwlwifi bringing iwlmvm and iwlmld with it. That shows the loading, not a
   card.

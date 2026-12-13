@@ -20,6 +20,79 @@ use. The first target is the ASUS ROG Zephyrus G14 (2025, GA403WR).
   - A whole-disk install is no longer refused on a low battery: the Confirm screen asks for the charger instead.
     Installing alongside another system still needs the charger or 50 % charge.
 
+## [0.1.0-preview.5] - candidate
+
+Not published yet. This section describes the candidate that is being built and tested from `main`.
+
+The first release made to start on PCs other than the G14: a basic display where OpenBook has no graphics driver,
+Radeon firmware and network drivers for other AMD laptops, and an installer that asks less. **No PC other than the
+G14 has started OpenBook.** What is new for other PCs was checked in virtual machines, or by comparing the image's
+files with a list, and each item below says which.
+
+### Added
+
+- **A basic display for PCs without a supported GPU.** A PC whose only GPU is NVIDIA or Intel used to start with no
+  picture. It now gets the desktop, setup and the installer drawn in software on the picture the firmware set up:
+  slow, at the firmware's resolution, on one screen, with the GPU unused. Enough to try OpenBook and to install it.
+  Checked in a VM whose display adapter has no driver in the image.
+- **The desktop follows the screen.** On a desktop PC with a Radeon in the processor and the monitor on a graphics
+  card OpenBook has no driver for, the basic display appears on that monitor. Settings › Display › OpenBook Graphics
+  says so and names the better option: connect the monitor to the motherboard's video output. Checked in VMs.
+- **A PC that still shows no picture can say why.** The stick's new entry "OpenBook - show boot messages" puts the
+  kernel's messages on the screen, and one of them names the display controllers OpenBook found and the reason.
+- **Radeon firmware for Ryzen laptops back to Ryzen 2000.** The image had the files for the Ryzen 7040, 8040, AI 300
+  and AI Max 300 series only, and the Radeon driver cannot start without them. It now has them for every laptop
+  chip family in the kernel's table (93 more files). Only the G14's chip has been run; for the others the files
+  were checked against linux-firmware, and nothing was started.
+- **Drivers and firmware for other laptops' network cards and pointers:** Intel Wi-Fi (AX200, AX201, AX210, AX211,
+  BE200), Qualcomm (QCA6174, QCA9377, QCA6390, WCN6855, WCN7850), Realtek (RTL8822BE, 8822CE, 8821CE, 8723DE),
+  Realtek Ethernet, common USB Ethernet adapters, and PS/2 touchpads and TrackPoints. Each driver loads only on a
+  PC that has the device. None of these cards has been run: the loading was checked in VMs.
+  `docs/HARDWARE.md` has the table.
+
+### Changed
+
+- **The installer is five screens: Start, Disk, Confirm, Install, Done.**
+  - No minimum disk size beyond what the system needs: a disk is refused only when OpenBook does not fit on it
+    (about 18 GB), and the screen gives both numbers. The 64 GB rule is gone.
+  - No hardware check and no verdict on the PC. "Save report to USB" is in Help on every screen and writes facts
+    only.
+  - Nothing is typed to confirm. You choose "Erase disk and install" yourself, and Confirm names the disk again
+    before anything is written.
+  - A whole-disk install is no longer refused on battery; a low battery gets one line asking for the charger.
+  - The language and keyboard are asked once, by setup, when the installed system first starts.
+- **A new kernel build on every PC,** the G14 included. It keeps the firmware's picture as a device until a graphics
+  driver takes over, and carries the drivers above.
+- An NVIDIA card that shows the firmware's picture and has no driver bound is left powered.
+
+### Fixed
+
+- Applying or undoing a theme could crash the launcher or SystemUI and roll the apply back.
+- An apply or Undo could fail with "not read back within 5000 ms" when SystemUI's wallpaper handling overtook the
+  colour.
+- After updating from preview.3, Themes said your desk wasn't one of your themes until you applied one.
+
+### Known issues
+
+- **Other PCs are untried.** Graphics on a Radeon other than the G14's, every network card other than the G14's
+  MediaTek MT7925, and sound, special keys and screen density on other laptops have not been run.
+- The basic display draws everything on the CPU, at the firmware's resolution, on one screen, with no brightness
+  control. Firmware pictures of 16 or 24 bits per pixel are not supported; such a PC still shows no picture.
+- NVIDIA and Intel GPUs have no display driver. The NVIDIA driver in the image runs apps on the G14's RTX and
+  drives no screen.
+- A disk of about 18 GB leaves about 4 GB for apps and files. Disks sold as 16 GB do not fit.
+- Installing alongside another system on battery below 50 % charge is still refused.
+- Under heavy multi-context Vulkan stress, the RTX 5070 Ti Laptop GPU (GB205) can still hit driver errors.
+- After the RTX drops off the bus (Xid 79), the kernel's hotplug thread can hang in `nvidia-modeset`. Reading the
+  source suggests this blocks reboot and suspend; it hasn't been observed.
+- Switching between the Eco and Hybrid graphics modes stays off: the switcher ships with firmware writes off.
+- The G14's touchpad can send bursts of empty input while a game renders on the RTX.
+- This release includes no Linux environment image, so Quire's agents need OpenBook's image installed from a build
+  host.
+- Apps on the RTX take longer to start than apps on the Radeon, because the GPU wakes from its deepest power state
+  first.
+- The images use AOSP's public test keys and report an unlocked (orange) verified-boot state.
+
 ## [0.1.0-preview.4] - 2026-12-01
 
 The first release of OpenBook's theme engine. A theme and an icon pack can be picked, applied and undone. Themes and
