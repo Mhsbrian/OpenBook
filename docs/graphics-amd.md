@@ -330,12 +330,16 @@ GPU". Checked in a VM (QEMU's standard VGA under OVMF), not on such a PC.
     the display's card and flips to it. No client buffer gets a framebuffer.
   - It needs a card whose dumb buffers can be allocated, mapped and shown as ABGR8888, XBGR8888, ARGB8888 or
     XRGB8888. Where the plane takes only the other byte order, the copy swaps red and blue.
-  - A buffer is written again only after the present fence of a later frame has signalled. A wait that timed out
-    and a failed commit free nothing. When no buffer is known to be off screen, new ones are allocated.
+  - A buffer is written again only after the present fence of a later frame has signalled without an error. A
+    wait that timed out, a failed commit and a fence that signalled an error free nothing. When no buffer is known
+    to be off screen, the frame is dropped: a flip that never completes costs frames, not the picture.
+  - The composer owns the buffers. When the frames change size or format, the old buffers are kept until a frame in
+    the new ones is on screen, because removing a framebuffer that is on screen turns its plane off.
   - The frame is read after its fence, inside `DMA_BUF_IOCTL_SYNC`, and the display's memory is only written.
   - Cost: three buffers per display (95 MiB at 3840x2160) and one whole-frame copy per frame on the composer's
     thread.
-  - Tests: `drm_hwcomposer_unittests` (`ScanoutRingTest`, `ScanoutFormatTest`, `CopyPixelsTest`).
+  - Tests: `drm_hwcomposer_unittests` (`ScanoutRingTest`, `CheckFenceTest`, `ScanoutSetsTest`, `ScanoutFormatTest`,
+    `CopyPixelsTest`).
   - To try it on a running `userdebug` image: `setprop vendor.hwc.drm.copy_to_dumb_buffers 1`, `stop`, kill
     `android.hardware.composer.hwc3-service.drm`, `start`. The composer logs "Copy mode: 3 dumb buffers of …" with
     the format it chose.
