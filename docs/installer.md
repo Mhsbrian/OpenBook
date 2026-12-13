@@ -90,9 +90,11 @@ formats them again (§11.2, §11.3).
 
 **lz4 pitfall (C).** The ramdisks are lz4 legacy streams. The kernel's `unlz4` goes straight from one stream to the next
 magic number, but 1–3 stray zero bytes between streams make it read a bogus chunk length (`lib/decompress_unlz4.c`).
-GRUB starts every initrd on a 4-byte boundary, and systemd-boot pads them. So every ramdisk file we put on the ESP is
-padded to a multiple of 4 with at least 4 zero bytes. A zero chunk length ends the stream cleanly, and initramfs skips
-the rest (`mkproto.py: copy_padded`).
+GRUB starts every initrd on a 4-byte boundary, and systemd-boot pads them. So a ramdisk file we put on the ESP whose
+length is not a multiple of 4 is padded to one, plus 4 zero bytes. A zero chunk length ends the stream cleanly, and
+initramfs skips the rest (`mkproto.py: copy_padded`). The live stick's generic ramdisk gets the 4 zero bytes whatever
+its length: `live.img`, an uncompressed cpio, is loaded after it, and without them a ramdisk whose length is a
+multiple of 4 ends in "Decoding failed" and a kernel that finds no init (`tests/installer/copy-padded-test.py`).
 
 **AVB in the orange state (C).** On hardware the user owns, with Secure Boot off, the loader reports
 `orange`/`unlocked`. In Android 17, first-stage init treats `orange` as unlocked: verification errors are allowed, but

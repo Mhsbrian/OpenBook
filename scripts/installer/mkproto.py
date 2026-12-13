@@ -396,13 +396,16 @@ def bootconfig_params(params, loader, slot, parts, bad_digest, static_part_uuid)
     return bc, p
 
 
-def copy_padded(src, dst):
+def copy_padded(src, dst, always=False):
     """Copy an lz4 ramdisk for a loader that starts every initrd on a 4-byte boundary (GRUB's grub_initrd_init).
-    1-3 zero bytes between two lz4 streams make the kernel's unlz4 read a bogus chunk length, so pad to a multiple
-    of 4 with at least 4 zero bytes (a zero chunk length ends the stream cleanly; initramfs skips the rest)."""
+    The kernel's unlz4 takes what follows a stream as its next chunk length (lib/decompress_unlz4.c): the lz4 magic
+    number starts the next stream, a zero ends this one cleanly (initramfs skips the zeros), and anything else is
+    "Decoding failed", which loses every initrd after it. 1-3 zero bytes are such a length, so a stream that needs
+    padding gets it plus 4 zero bytes. ALWAYS adds the 4 zero bytes to a stream that needs no padding too: for a
+    ramdisk that is followed by something other than an lz4 stream or the end, such as an uncompressed cpio."""
     data = open(src, "rb").read()
     pad = -len(data) % 4
-    open(dst, "wb").write(data + b"\0" * (pad + 4 if pad else 0))
+    open(dst, "wb").write(data + b"\0" * (pad + 4 if pad or always else 0))
 
 
 def kernel_cmdline(params, halt):
