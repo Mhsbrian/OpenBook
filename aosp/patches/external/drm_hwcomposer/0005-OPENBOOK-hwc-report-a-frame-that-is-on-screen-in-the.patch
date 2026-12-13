@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 21:17:05 -0500
+Subject: [PATCH] OPENBOOK: hwc: report a frame that is on screen in the copy
+ mode
+
+openbook-gfx-mode takes an attempt on NVIDIA's own driver back only
+when the desktop is known to be on the screen. The first-frame report
+is not that proof: it is made when the kernel has accepted a commit,
+before the flip, and for internal displays only, so never for a
+monitor on DP or HDMI.
+
+In the copy mode the display now also sets
+vendor.hwc.openbook.flip_completed to CARD:CONNECTOR, once, when a
+frame drawn there is known to have reached the screen: the present
+fence of its flip signalled without an error (ScanoutRing's
+HasPresented()). It is looked at before a frame is drawn and after one
+is committed, so a later frame that is dropped does not hide it.
+
+Co-authored-by: multica-agent <github@multica.ai>
+---
+ drm/DumbScanout.cpp |  5 +++++
+ drm/DumbScanout.h   |  4 ++++
+ hwc/HwcDisplay.cpp  | 49 ++++++++++++++++++++++++++++++++++++++-------
+ hwc/HwcDisplay.h    |  3 +++
+ 4 files changed, 54 insertions(+), 7 deletions(-)
+
+diff --git a/drm/DumbScanout.cpp b/drm/DumbScanout.cpp
+index 285295d..31b5498 100644
+--- a/drm/DumbScanout.cpp
++++ b/drm/DumbScanout.cpp
+@@ -340,6 +340,11 @@ void DumbScanout::Committed(size_t buffer, const SharedFd &present_fence) {
+   }
+ }
+ 
++auto DumbScanout::HasPresented() -> bool {
++  Set *set = sets_.Get();
++  return set != nullptr && set->ring.HasPresented();
++}
++
+ void DumbScanout::Abandon(size_t buffer) {
+   if (Set *set = sets_.Get()) {
+     set->ring.Abandon(buffer);
+diff --git a/drm/DumbScanout.h b/drm/DumbScanout.h
+index c208b11..6592d80 100644
+--- a/drm/DumbScanout.h
++++ b/drm/DumbScanout.h
+@@ -56,6 +56,10 @@ class DumbScanout {
+   void Committed(size_t buffer, const SharedFd &present_fence);
+   void Abandon(size_t buffer);
+ 
++  /* A frame drawn here is known to have reached the screen: the flip that
++   * shows it completed without an error. An accepted commit is not that. */
++  auto HasPresented() -> bool;
++
+  private:
+   /* One dumb buffer: its memory mapped here and its framebuffer, which is
+    * removed with it. LayerData::fb holds it too, but only for as long as the
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 33b61a2..384a08e 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -706,6 +706,7 @@ bool HwcDisplay::Init() {
+       Properties::CopyToDumbBuffers()) {
+     // OpenBook: the copy mode. See drm/DumbScanout.h.
+     dumb_scanout_ = std::make_unique<DumbScanout>(GetPipe());
++    reported_completed_flip_ = false;
+     ALOGI("Display %d copies every frame into its card's dumb buffers",
+           int(handle_));
+   }
+@@ -1249,6 +1250,9 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+   // the display is known not to read, and the plan shows that buffer.
+   std::optional<size_t> drawn;
+   if (dumb_scanout_) {
++    // An earlier frame's flip may have completed since: say so even if this
++    // frame is dropped below.
++    ReportCompletedFlip();
+     const auto &plan = a_args->composition;
+     if (plan->plan.size() != 1 || !plan->client_z_order.has_value()) {
+       ALOGE("Copy mode: the frame is not one client layer.");
+@@ -1281,6 +1285,7 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+   if (!reported_first_frame_) {
+     ReportFirstFrame();
+   }
++  ReportCompletedFlip();
+   return true;
+ }
+ 
+@@ -1293,17 +1298,47 @@ void HwcDisplay::ReportFirstFrame() {
+   if (!connector->IsInternal()) {
+     return;
+   }
+-  // The primary node's minor is N in /dev/dri/cardN; no sysfs lookup (the composer may not read sysfs files).
+-  struct stat st {};
+-  if (fstat(*GetPipe().device->GetFd(), &st) != 0 || !S_ISCHR(st.st_mode) || minor(st.st_rdev) >= 64) {
++  const auto value = CardAndConnector();
++  if (!value) {
+     ALOGW("First frame on %s: the device is not a DRM primary node", connector->GetName().c_str());
+     return;
+   }
+-  const std::string value = "card" + std::to_string(minor(st.st_rdev)) + ":" + connector->GetName();
+-  if (android::base::SetProperty("vendor.hwc.openbook.first_present", value)) {
+-    ALOGI("First frame on %s", value.c_str());
++  if (android::base::SetProperty("vendor.hwc.openbook.first_present", *value)) {
++    ALOGI("First frame on %s", value->c_str());
+   } else {
+-    ALOGW("First frame on %s: cannot set vendor.hwc.openbook.first_present", value.c_str());
++    ALOGW("First frame on %s: cannot set vendor.hwc.openbook.first_present", value->c_str());
++  }
++}
++
++// This display's output as CARD:CONNECTOR (card1:eDP-1). The primary node's minor is N in /dev/dri/cardN; no sysfs
++// lookup (the composer may not read sysfs files).
++auto HwcDisplay::CardAndConnector() -> std::optional<std::string> {
++  struct stat st {};
++  if (fstat(*GetPipe().device->GetFd(), &st) != 0 || !S_ISCHR(st.st_mode) || minor(st.st_rdev) >= 64) {
++    return std::nullopt;
++  }
++  return "card" + std::to_string(minor(st.st_rdev)) + ":" + GetPipe().connector->Get()->GetName();
++}
++
++// OpenBook (ANAL-547), the copy mode only: a composed frame is known to be on the screen, because the flip that
++// shows it completed without an error. Once per display, as CARD:CONNECTOR in vendor.hwc.openbook.flip_completed,
++// whatever the output's type. ReportFirstFrame() above says less: it reports when the kernel has accepted a commit,
++// and for internal displays only. openbook-gfx-mode takes an attempt on NVIDIA's driver back on this report (init
++// hands it on).
++void HwcDisplay::ReportCompletedFlip() {
++  if (reported_completed_flip_ || !dumb_scanout_ || !dumb_scanout_->HasPresented()) {
++    return;
++  }
++  reported_completed_flip_ = true;
++  const auto value = CardAndConnector();
++  if (!value) {
++    ALOGW("Copy mode: a frame is on screen, but the device is not a DRM primary node");
++    return;
++  }
++  if (android::base::SetProperty("vendor.hwc.openbook.flip_completed", *value)) {
++    ALOGI("Copy mode: the first frame is on screen on %s", value->c_str());
++  } else {
++    ALOGW("Copy mode: cannot set vendor.hwc.openbook.flip_completed to %s", value->c_str());
+   }
+ }
+ 
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index cd77b38..1ecc335 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -315,6 +315,8 @@ class HwcDisplay : public ICompositorDisplay {
+ 
+   // AnyBook (ANAL-246): vendor.hwc.openbook.first_present after the first frame on an internal display.
+   void ReportFirstFrame();
++  void ReportCompletedFlip();
++  auto CardAndConnector() -> std::optional<std::string>;
+ 
+   // Update HwcDisplay state tracking to reflect what was committed in |a_args|.
+   // This should be called after a successful commit.
+@@ -401,6 +403,7 @@ class HwcDisplay : public ICompositorDisplay {
+   uint32_t frame_no_ = 0;
+   // AnyBook (ANAL-246): the first frame on an internal display was reported.
+   bool reported_first_frame_ = false;
++  bool reported_completed_flip_ = false;
+   // OpenBook: set in the copy mode (vendor.hwc.drm.copy_to_dumb_buffers).
+   std::unique_ptr<DumbScanout> dumb_scanout_;
+   std::map<CompositionAttributes, CompositionStats> comp_stats_{};
