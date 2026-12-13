@@ -183,7 +183,9 @@ A PC that has a Radeon too, with the monitor on the other GPU, is the next secti
   on VGA-class devices, so a GPU of the 3D-controller class is power-managed as before.
 - **NVIDIA.** The image carries NVIDIA's open driver, but loads it only after boot, in Hybrid mode, for apps
   (`docs/nvidia-open.md`). Nothing drives a display through it yet.
-  - That driver covers Turing and later: GTX 16, RTX 20 and newer (NVIDIA's `README.md` at 615.78.08).
+  - That driver covers Turing and later: GTX 16, RTX 20 and newer (NVIDIA's `README.md` at 615.78.08). It cannot
+    start a GPU without NVIDIA's firmware for its family, and the image has both sets: one for RTX 30 and newer, one
+    for GTX 16 and RTX 20 (0.1.0-preview.4 and older have the first only). Only the G14's RTX 5070 Ti has been run.
   - On an older card it refuses to bind, because the card has no GSP. NVIDIA supports those cards only in its closed
     580, 470 and 390 branches.
 - **Intel.** The kernel builds no i915 or xe module.

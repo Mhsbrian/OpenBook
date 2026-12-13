@@ -37,6 +37,10 @@ files with a list, and each item below says which.
   Realtek Ethernet, common USB Ethernet adapters, and PS/2 touchpads and TrackPoints. Each driver loads only on a
   PC that has the device. None of these cards has been run: the loading was checked in VMs.
   `docs/HARDWARE.md` has the table.
+- **Firmware for NVIDIA GTX 16 and RTX 20 graphics.** NVIDIA's driver cannot start a GPU without NVIDIA's own
+  firmware for that GPU's family, and the image had it for RTX 30 and newer only. It now has both sets (32 MB
+  more), unmodified and under NVIDIA's licence like the first. No GTX 16 or RTX 20 has been run: the files were
+  checked against their hashes, and nothing was started.
 
 ### Changed
 

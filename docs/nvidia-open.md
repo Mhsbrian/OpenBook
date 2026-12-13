@@ -17,7 +17,7 @@ Labels:
 | | On OpenBook | Notes |
 |---|---|---|
 | NVIDIA's open modules, 615.78.08 | ✅ In `vendor_dlkm`, loaded after boot in Hybrid | `nvidia.ko`, `nvidia-modeset.ko`, `nvidia-drm.ko` (Dual MIT/GPL) |
-| GSP firmware | ✅ `/vendor/firmware/nvidia/615.78.08/` | 85.3 MB, unmodified, with NVIDIA's licence |
+| GSP firmware | ✅ `/vendor/firmware/nvidia/615.78.08/` | 117.0 MB, unmodified, with NVIDIA's licence: `gsp_ga10x.bin` and `ucodes_ga10x.bin` for RTX 30 and newer GPUs, `gsp_tu10x.bin` and `ucodes_tu10x.bin` for GTX 16 and RTX 20. Only the G14's RTX 5070 Ti has loaded its pair |
 | The RTX powering off when idle | ✅ Runtime D3cold, CONFIRMED on the G14 | the GPU wakes for a client and goes back to D3cold |
 | Graphics modes | 🧪 The switcher reads the mode (Hybrid) and keeps the stack on the panel's GPU; the OpenBook Graphics app shows it | switching waits for firmware writes, which stay off, and the app says so ([`nvidia-graphics-modes.md`](nvidia-graphics-modes.md)) |
 | A GPU health line in `dgpu-report` | ✅ NVRM/Xid counts and NVIDIA's runtime-D3 status | for diagnosis over adb |
