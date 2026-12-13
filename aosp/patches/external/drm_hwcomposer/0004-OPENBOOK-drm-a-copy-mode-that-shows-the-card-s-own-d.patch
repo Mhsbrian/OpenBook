@@ -1,0 +1,1937 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 23:30:00 +0000
+Subject: [PATCH] OPENBOOK: drm: a copy mode that shows the card's own dumb
+ buffers
+
+Some cards can show only memory of their own. NVIDIA's open driver is
+one: its planes take NVKMS video memory, and a framebuffer on a
+dma-buf from elsewhere fails at the plane update. With a software
+renderer and buffers from the system heap, no client buffer can go on
+such a screen.
+
+With vendor.hwc.drm.copy_to_dumb_buffers set, the client composes
+every layer (the client backend), and each finished frame is copied
+into one of three dumb buffers of the display's card, which the
+primary plane then shows. The property names no driver. The mode needs
+a card whose dumb buffers can be allocated, mapped and shown as
+ABGR8888, XBGR8888, ARGB8888 or XRGB8888; the copy swaps red and blue
+where the plane takes only the other byte order (virtio-gpu, the
+firmware framebuffer drivers).
+
+A buffer is drawn into again only when the display has stopped reading
+it, and the proof of that is the present fence of a later frame that
+signalled without an error (ScanoutRing, CheckFence). sync_wait() alone
+is not one: the kernel reports a fence that ended in an error as
+readable too, so the sync file's status is read as well. Nor is the
+500 ms wait in WaitLastFrame(): it logs a timeout and goes on. So a
+wait that timed out frees nothing, and neither does a failed commit or
+a fence that signalled an error. When no buffer is provably off
+screen, the frame is dropped.
+
+The buffers are owned by the mode, not by the frames that show them
+(ScanoutSets). DrmAtomicStateManager lets the previous frame's objects
+go when its wait for the next flip ends, flipped or not, and removing
+a framebuffer that is on screen turns its plane off. When the frames
+change size or format, the buffers in use are kept until a frame in
+the new ones is known to be on screen. At most two replaced sets are
+kept; past that the buffers stay as they are and frames are dropped.
+
+The client's frame is read only after its acquire fence signalled
+without an error, and the read is bracketed with DMA_BUF_IOCTL_SYNC.
+It is mapped for exactly the bytes its rows need, so the kernel
+refuses a frame that does not fit its dma-buf; each side is copied
+with its own pitch, and CopyPixels() checks both mappings' bounds
+before it writes. The display's memory is written front to back and
+never read.
+
+No client buffer gets a framebuffer in this mode: none is shown, and
+the card may be unable to import one.
+
+The whole frame is copied on the composer's thread. Damage tracking
+and a second thread wait for a measurement that asks for them.
+
+Test: drm_hwcomposer_unittests (ScanoutRingTest, CheckFenceTest,
+ScanoutSetsTest, ScanoutFormatTest, CopyPixelsTest)
+
+Co-authored-by: multica-agent <github@multica.ai>
+---
+ Android.bp                 |   4 +
+ backend/BackendManager.cpp |   4 +
+ drm/DumbScanout.cpp        | 349 +++++++++++++++++++
+ drm/DumbScanout.h          | 113 +++++++
+ drm/ScanoutRing.cpp        | 215 ++++++++++++
+ drm/ScanoutRing.h          | 209 ++++++++++++
+ drm/ScanoutRingTest.cpp    | 677 +++++++++++++++++++++++++++++++++++++
+ drm/meson.build            |   2 +
+ hwc/HwcDisplay.cpp         |  60 +++-
+ hwc/HwcDisplay.h           |   9 +
+ hwc/HwcLayer.h             |   4 +
+ hwc3/ComposerClient.cpp    |   4 +-
+ utils/properties.cpp       |   8 +
+ utils/properties.h         |   1 +
+ 14 files changed, 1655 insertions(+), 4 deletions(-)
+ create mode 100644 drm/DumbScanout.cpp
+ create mode 100644 drm/DumbScanout.h
+ create mode 100644 drm/ScanoutRing.cpp
+ create mode 100644 drm/ScanoutRing.h
+ create mode 100644 drm/ScanoutRingTest.cpp
+
+diff --git a/Android.bp b/Android.bp
+index 4183e34..0c3cfb4 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -119,7 +119,9 @@ filegroup {
+         "drm/DrmMode.cpp",
+         "drm/DrmPlane.cpp",
+         "drm/DrmProperty.cpp",
++        "drm/DumbScanout.cpp",
+         "drm/ResourceManager.cpp",
++        "drm/ScanoutRing.cpp",
+         "drm/UEventListener.cpp",
+         "drm/VSyncWorker.cpp",
+ 
+@@ -333,6 +335,8 @@ cc_test_host {
+         "drm/DrmMode.cpp",
+         "drm/DrmPlane.cpp",
+         "drm/DrmProperty.cpp",
++        "drm/ScanoutRing.cpp",
++        "drm/ScanoutRingTest.cpp",
+         "hwc/HwcBufferCache.cpp",
+         "hwc/HwcBufferCacheTest.cpp",
+         "hwc/HwcLayer.cpp",
+diff --git a/backend/BackendManager.cpp b/backend/BackendManager.cpp
+index 12e68cf..c21bfa6 100644
+--- a/backend/BackendManager.cpp
++++ b/backend/BackendManager.cpp
+@@ -82,6 +82,10 @@ std::unique_ptr<DrmDisplayPipeline> BackendManager::CreatePipelineForConnector(
+   if (backend_name.empty()) {
+     backend_name = driver_name;
+   }
++  if (Properties::CopyToDumbBuffers()) {
++    /* OpenBook: in the copy mode no layer's own buffer reaches a plane. */
++    backend_name = "client";
++  }
+ 
+   auto *backend = GetBackendByName(backend_name);
+   if (backend == nullptr) {
+diff --git a/drm/DumbScanout.cpp b/drm/DumbScanout.cpp
+new file mode 100644
+index 0000000..285295d
+--- /dev/null
++++ b/drm/DumbScanout.cpp
+@@ -0,0 +1,349 @@
++// Copyright (C) 2026 The AnyBook Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#include "drm/DumbScanout.h"
++
++#include <drm/drm_fourcc.h>
++#include <linux/dma-buf.h>
++#include <linux/sync_file.h>
++#include <sync/sync.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <utils/Trace.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++
++#include <array>
++#include <cerrno>
++#include <cinttypes>
++#include <cstdint>
++#include <optional>
++#include <utility>
++
++#include "drm/DrmDevice.h"
++#include "drm/DrmDisplayPipeline.h"
++#include "drm/DrmPlane.h"
++#include "utils/log.h"
++
++namespace android::drm_hwcomposer {
++
++namespace {
++
++/* How long a frame may wait for the client to finish drawing it. */
++constexpr int kRenderWaitMs = 1000;
++/* How long a frame may wait for a buffer to leave the screen. */
++constexpr int kFlipWaitMs = 500;
++
++constexpr uint32_t kBitsPerPixel = 32;
++constexpr uint32_t kBytesPerPixel = 4;
++
++auto SyncFileStatus(int fd) -> std::optional<int> {
++  /* Without room for the fences behind it the kernel fills in the status
++   * alone (sync_file_ioctl_fence_info). */
++  struct sync_file_info info {};
++  if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0) {
++    return std::nullopt;
++  }
++  return info.status;
++}
++
++auto FenceEnded(const SharedFd &fence, int timeout_ms) -> FenceState {
++  static const SyncFileCalls kCalls = {
++      .wait = sync_wait,
++      .status = SyncFileStatus,
++  };
++  return CheckFence(kCalls, *fence, timeout_ms);
++}
++
++/* The kernel wants CPU access to a dma-buf bracketed, so that an exporter
++ * which keeps the pages elsewhere, or a cache that must be flushed, is in
++ * step with what is read (Documentation/driver-api/dma-buf.rst). */
++bool SyncForRead(int dma_buf_fd, bool start) {
++  struct dma_buf_sync sync {};
++  sync.flags = static_cast<uint64_t>(start ? DMA_BUF_SYNC_START
++                                           : DMA_BUF_SYNC_END) |
++               DMA_BUF_SYNC_READ;
++  int ret = 0;
++  do {
++    ret = ioctl(dma_buf_fd, DMA_BUF_IOCTL_SYNC, &sync);
++  } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
++  return ret == 0;
++}
++
++}  // namespace
++
++auto DumbScanout::Buffer::Create(DrmDevice &drm, uint32_t width,
++                                 uint32_t height, uint32_t format)
++    -> std::shared_ptr<Buffer> {
++  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): priv. constructor usage
++  std::shared_ptr<Buffer> buffer(new Buffer(drm.GetFd()));
++  const int fd = *buffer->drm_fd_;
++
++  struct drm_mode_create_dumb create = {
++      .height = height,
++      .width = width,
++      .bpp = kBitsPerPixel,
++      .flags = 0,
++  };
++  if (drmIoctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) {
++    ALOGE("Copy mode: no %ux%u dumb buffer, errno %d", width, height, errno);
++    return {};
++  }
++  buffer->handle_ = create.handle;
++  buffer->pitch_ = create.pitch;
++
++  struct drm_mode_map_dumb map = {
++      .handle = create.handle,
++  };
++  if (drmIoctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &map) != 0) {
++    ALOGE("Copy mode: the dumb buffer cannot be mapped, errno %d", errno);
++    return {};
++  }
++  void *ptr = mmap(nullptr, create.size, PROT_READ | PROT_WRITE, MAP_SHARED,
++                   fd, static_cast<off_t>(map.offset));
++  if (ptr == MAP_FAILED) {
++    ALOGE("Copy mode: mmap of the dumb buffer failed, errno %d", errno);
++    return {};
++  }
++  buffer->map_ = ptr;
++  buffer->size_ = create.size;
++
++  const std::array<uint32_t, 4> handles = {create.handle};
++  const std::array<uint32_t, 4> pitches = {create.pitch};
++  const std::array<uint32_t, 4> offsets = {};
++  if (drmModeAddFB2(fd, width, height, format, handles.data(), pitches.data(),
++                    offsets.data(), &buffer->fb_id_, 0) != 0) {
++    ALOGE("Copy mode: no %c%c%c%c framebuffer on the dumb buffer, errno %d",
++          format, format >> 8U, format >> 16U, format >> 24U, errno);
++    buffer->fb_id_ = 0;
++    return {};
++  }
++
++  return buffer;
++}
++
++DumbScanout::Buffer::~Buffer() {
++  const int fd = *drm_fd_;
++  if (fb_id_ != 0 && drmModeRmFB(fd, fb_id_) != 0) {
++    ALOGE("Copy mode: failed to remove framebuffer %u", fb_id_);
++  }
++  if (map_ != nullptr && munmap(map_, size_) != 0) {
++    ALOGE("Copy mode: failed to unmap a dumb buffer, errno %d", errno);
++  }
++  if (handle_ != 0) {
++    struct drm_mode_destroy_dumb destroy = {
++        .handle = handle_,
++    };
++    drmIoctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
++  }
++}
++
++auto DumbScanout::Buffer::Pixels(uint32_t format) const -> PixelBuffer {
++  return {
++      .data = static_cast<uint8_t *>(map_),
++      .size = size_,
++      .offset = 0,
++      .pitch = pitch_,
++      .format = format,
++  };
++}
++
++DumbScanout::DumbScanout(DrmDisplayPipeline &pipe) : pipe_(&pipe) {
++}
++
++auto DumbScanout::Prepare(const BufferInfo &source) -> Set * {
++  Set *current = sets_.Get();
++  if (current != nullptr && current->width == source.width &&
++      current->height == source.height &&
++      current->source_format == source.format) {
++    return current;
++  }
++
++  /* The frames changed size or format. The buffers in use may be on screen:
++   * sets_ keeps them until a frame in the new ones is. */
++  if (!sets_.CanReplace()) {
++    ALOGE("Copy mode: no flip completed since the buffers last changed, so "
++          "they stay");
++    return nullptr;
++  }
++
++  const auto *plane = pipe_->primary_plane->Get();
++  const uint32_t format = ChooseScanoutFormat(source.format,
++                                              [plane](uint32_t candidate) {
++                                                return plane->IsFormatSupported(
++                                                    candidate);
++                                              });
++  if (format == 0) {
++    ALOGE("Copy mode: no format for a %c%c%c%c frame that plane %u shows",
++          source.format, source.format >> 8U, source.format >> 16U,
++          source.format >> 24U, plane->GetId());
++    return nullptr;
++  }
++
++  auto set = std::make_unique<Set>(Set{
++      .width = source.width,
++      .height = source.height,
++      .source_format = source.format,
++      .format = format,
++      .buffers = {},
++      .ring = ScanoutRing(kBuffers, FenceEnded),
++  });
++  for (auto &buffer : set->buffers) {
++    buffer = Buffer::Create(*pipe_->device, source.width, source.height,
++                            format);
++    if (!buffer) {
++      return nullptr;
++    }
++  }
++
++  ALOGI("Copy mode: %zu dumb buffers of %ux%u, %c%c%c%c, pitch %u",
++        set->buffers.size(), source.width, source.height, format,
++        format >> 8U, format >> 16U, format >> 24U,
++        set->buffers[0]->GetPitch());
++  sets_.Replace(std::move(set));
++  return sets_.Get();
++}
++
++void DumbScanout::Put(LayerData &layer, const Set &set, size_t buffer) {
++  const BufferInfo &source = *layer.bi;
++  auto from = GetRgb32Layout(source.format);
++  auto to = GetRgb32Layout(set.format);
++  const bool keeps_alpha = from && to && from->has_alpha && to->has_alpha;
++
++  layer.bi = BufferInfo{
++      .width = set.width,
++      .height = set.height,
++      .format = set.format,
++      .pitches = {set.buffers.at(buffer)->GetPitch()},
++      .offsets = {},
++      .sizes = {},
++      .prime_fds = {-1, -1, -1, -1},
++      .modifiers = {DRM_FORMAT_MOD_NONE},
++      .color_encoding = source.color_encoding,
++      .sample_range = source.sample_range,
++      .blend_mode = keeps_alpha ? source.blend_mode : BufferBlendMode::kNone,
++      .fds_shared = {},
++  };
++  layer.fb = set.buffers.at(buffer);
++  /* The frame was waited for in Draw(). A test commit waits for nothing. */
++  layer.acquire_fence = {};
++}
++
++bool DumbScanout::Stage(LayerData &layer) {
++  const Set *set = layer.bi ? Prepare(*layer.bi) : nullptr;
++  if (set == nullptr) {
++    return false;
++  }
++  Put(layer, *set, 0);
++  return true;
++}
++
++bool DumbScanout::CopyFrame(const LayerData &frame, const Set &set,
++                            const Buffer &target) {
++  const BufferInfo &source = *frame.bi;
++
++  if (source.modifiers[0] != DRM_FORMAT_MOD_LINEAR &&
++      source.modifiers[0] != DRM_FORMAT_MOD_INVALID) {
++    ALOGE("Copy mode: the client's frame is not linear (modifier 0x%" PRIx64
++          ")",
++          source.modifiers[0]);
++    return false;
++  }
++
++  if (frame.acquire_fence) {
++    const auto rendered = FenceEnded(frame.acquire_fence, kRenderWaitMs);
++    if (rendered != FenceState::kSucceeded) {
++      ALOGE("Copy mode: the client's frame %s",
++            rendered == FenceState::kFailed ? "failed to render"
++                                            : "was not finished in time");
++      return false;
++    }
++  }
++
++  /* Map exactly the bytes the rows need. The kernel refuses a mapping longer
++   * than the dma-buf, so a frame that does not fit its buffer stops here. */
++  const int fd = source.prime_fds[0];
++  if (fd < 0 || source.width == 0 || source.height == 0) {
++    return false;
++  }
++  const uint64_t needed = uint64_t{source.offsets[0]} +
++                          uint64_t{source.pitches[0]} * (source.height - 1) +
++                          uint64_t{source.width} * kBytesPerPixel;
++  if (needed > SIZE_MAX) {
++    return false;
++  }
++  const auto size = static_cast<size_t>(needed);
++  void *ptr = mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
++  if (ptr == MAP_FAILED) {
++    ALOGE("Copy mode: the client's frame cannot be mapped (%zu bytes), errno "
++          "%d",
++          size, errno);
++    return false;
++  }
++
++  bool ok = SyncForRead(fd, /*start=*/true);
++  if (!ok) {
++    ALOGE("Copy mode: DMA_BUF_IOCTL_SYNC failed, errno %d", errno);
++  } else {
++    const PixelBuffer from = {
++        .data = static_cast<uint8_t *>(ptr),
++        .size = size,
++        .offset = source.offsets[0],
++        .pitch = source.pitches[0],
++        .format = source.format,
++    };
++    ok = CopyPixels(from, target.Pixels(set.format), source.width,
++                    source.height);
++    ALOGE_IF(!ok, "Copy mode: the frame does not fit the display's buffer");
++    if (!SyncForRead(fd, /*start=*/false)) {
++      ALOGW("Copy mode: DMA_BUF_IOCTL_SYNC (end) failed, errno %d", errno);
++    }
++  }
++
++  munmap(ptr, size);
++  return ok;
++}
++
++auto DumbScanout::Draw(LayerData &layer) -> std::optional<size_t> {
++  // NOLINTNEXTLINE(misc-const-correctness)
++  ATRACE_NAME("CopyToDumbBuffer");
++
++  Set *set = layer.bi ? Prepare(*layer.bi) : nullptr;
++  if (set == nullptr) {
++    return std::nullopt;
++  }
++
++  auto buffer = set->ring.Acquire(kFlipWaitMs);
++  /* Acquire() looked at the fences: buffers replaced earlier can go once a
++   * frame in these is on screen. */
++  sets_.Collect();
++  if (!buffer) {
++    /* No flip completed, so every buffer may be on screen. Guess nothing and
++     * free nothing: this frame is dropped, and the next one asks again. */
++    ALOGW("Copy mode: no buffer left the screen in %d ms, frame dropped",
++          kFlipWaitMs);
++    return std::nullopt;
++  }
++
++  if (!CopyFrame(layer, *set, *set->buffers.at(*buffer))) {
++    set->ring.Abandon(*buffer);
++    return std::nullopt;
++  }
++
++  Put(layer, *set, *buffer);
++  return buffer;
++}
++
++void DumbScanout::Committed(size_t buffer, const SharedFd &present_fence) {
++  if (Set *set = sets_.Get()) {
++    set->ring.Committed(buffer, present_fence);
++  }
++}
++
++void DumbScanout::Abandon(size_t buffer) {
++  if (Set *set = sets_.Get()) {
++    set->ring.Abandon(buffer);
++  }
++}
++
++}  // namespace android::drm_hwcomposer
+diff --git a/drm/DumbScanout.h b/drm/DumbScanout.h
+new file mode 100644
+index 0000000..c208b11
+--- /dev/null
++++ b/drm/DumbScanout.h
+@@ -0,0 +1,113 @@
++// Copyright (C) 2026 The AnyBook Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <utility>
++
++#include "compositor/LayerData.h"
++#include "drm/DrmFbImporter.h"
++#include "drm/ScanoutRing.h"
++#include "utils/fd.h"
++
++namespace android::drm_hwcomposer {
++
++class DrmDevice;
++struct DrmDisplayPipeline;
++
++/* OpenBook: the copy mode. The display shows its card's own dumb buffers, and
++ * every frame the client composed is copied into one of them.
++ *
++ * It is for a card that can show only memory of its own, when the buffers
++ * come from somewhere else: NVIDIA's driver with a software renderer and
++ * buffers from the system heap. It needs a card whose dumb buffers can be
++ * allocated, mapped and shown in one of the four formats CopyPixels() handles.
++ * The client composes every layer, so one plane is used.
++ *
++ * The buffers are owned here (ScanoutSets), not by the frames that show them.
++ * Destroying this class removes their framebuffers, and the kernel turns off
++ * a plane that still shows one. HwcDisplay destroys it only in Deinit(),
++ * after it switched the display off.
++ *
++ * Switched on by vendor.hwc.drm.copy_to_dumb_buffers (Properties).
++ */
++class DumbScanout {
++ public:
++  explicit DumbScanout(DrmDisplayPipeline &pipe);
++
++  /* For a test commit. |layer| is the client's frame; its buffer and
++   * framebuffer are replaced by one of the display's buffers, of the same
++   * size. Nothing is drawn. False: the display has no such buffer. */
++  bool Stage(LayerData &layer);
++
++  /* For the commit itself. Waits until the client has finished |layer|'s
++   * frame, copies it into a buffer the display does not read, and puts that
++   * buffer into |layer|. Returns the buffer, which must go to Committed() or
++   * Abandon(). nullopt: the frame is dropped, and nothing on screen was
++   * touched. That is also the answer while no buffer is known to be off
++   * screen: a flip that does not complete costs frames, never the picture. */
++  auto Draw(LayerData &layer) -> std::optional<size_t>;
++
++  void Committed(size_t buffer, const SharedFd &present_fence);
++  void Abandon(size_t buffer);
++
++ private:
++  /* One dumb buffer: its memory mapped here and its framebuffer, which is
++   * removed with it. LayerData::fb holds it too, but only for as long as the
++   * composer keeps the frame, which can be shorter than the frame is on
++   * screen. */
++  class Buffer : public IDrmFbIdHandle {
++   public:
++    static auto Create(DrmDevice &drm, uint32_t width, uint32_t height,
++                       uint32_t format) -> std::shared_ptr<Buffer>;
++    ~Buffer() override;
++
++    auto GetFbId [[nodiscard]] () const -> uint32_t override {
++      return fb_id_;
++    }
++
++    auto Pixels(uint32_t format) const -> PixelBuffer;
++    auto GetPitch() const {
++      return pitch_;
++    }
++
++   private:
++    explicit Buffer(SharedFd drm_fd) : drm_fd_(std::move(drm_fd)) {
++    }
++
++    SharedFd drm_fd_;
++    uint32_t handle_{};
++    uint32_t fb_id_{};
++    uint32_t pitch_{};
++    void *map_{};
++    size_t size_{};
++  };
++
++  static constexpr size_t kBuffers = 3;
++
++  struct Set {
++    uint32_t width;
++    uint32_t height;
++    uint32_t source_format;
++    uint32_t format;
++    std::array<std::shared_ptr<Buffer>, kBuffers> buffers;
++    ScanoutRing ring;
++  };
++
++  /* The set that fits |source|, made if need be. nullptr when the card cannot
++   * give such buffers, or the buffers in use cannot be replaced yet. */
++  auto Prepare(const BufferInfo &source) -> Set *;
++  static bool CopyFrame(const LayerData &frame, const Set &set,
++                        const Buffer &target);
++  static void Put(LayerData &layer, const Set &set, size_t buffer);
++
++  DrmDisplayPipeline *const pipe_;
++  ScanoutSets<Set> sets_;
++};
++
++}  // namespace android::drm_hwcomposer
+diff --git a/drm/ScanoutRing.cpp b/drm/ScanoutRing.cpp
+new file mode 100644
+index 0000000..07a32bd
+--- /dev/null
++++ b/drm/ScanoutRing.cpp
+@@ -0,0 +1,215 @@
++// Copyright (C) 2026 The AnyBook Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#include "drm/ScanoutRing.h"
++
++#include <drm/drm_fourcc.h>
++
++#include <array>
++#include <cstring>
++#include <utility>
++
++namespace android::drm_hwcomposer {
++
++auto CheckFence(const SyncFileCalls &calls, int fd, int timeout_ms)
++    -> FenceState {
++  if (calls.wait(fd, timeout_ms) != 0) {
++    return FenceState::kPending;
++  }
++  /* Signalled, which a fence also is when its work failed. */
++  const auto status = calls.status(fd);
++  if (!status || *status < 0) {
++    return FenceState::kFailed;
++  }
++  return *status > 0 ? FenceState::kSucceeded : FenceState::kPending;
++}
++
++ScanoutRing::ScanoutRing(size_t buffers, FenceCheck check)
++    : check_(std::move(check)),
++      shown_by_(buffers, 0),
++      acquired_(buffers, false) {
++}
++
++void ScanoutRing::LookAtFences(int timeout_ms) {
++  /* Frames reach the screen in the order they were committed, so the newest
++   * fence that shows its frame on screen speaks for every frame before it. */
++  for (auto it = pending_.rbegin(); it != pending_.rend(); ++it) {
++    if (it->present_fence &&
++        check_(it->present_fence, 0) == FenceState::kSucceeded) {
++      on_screen_ = it->frame;
++      pending_.erase(pending_.begin(), it.base());
++      return;
++    }
++  }
++
++  if (timeout_ms <= 0) {
++    return;
++  }
++
++  /* No frame is known to be on screen. Wait for the oldest one that can still
++   * get there: it frees whatever was shown before it. A fence that failed
++   * says nothing about its frame, and is passed over. */
++  for (auto it = pending_.begin(); it != pending_.end(); ++it) {
++    if (!it->present_fence) {
++      continue;
++    }
++    const auto state = check_(it->present_fence, timeout_ms);
++    if (state == FenceState::kFailed) {
++      continue;
++    }
++    if (state == FenceState::kSucceeded) {
++      on_screen_ = it->frame;
++      pending_.erase(pending_.begin(), std::next(it));
++    }
++    return;
++  }
++}
++
++auto ScanoutRing::HasPresented() -> bool {
++  LookAtFences(0);
++  return on_screen_ != 0;
++}
++
++auto ScanoutRing::FindFree() const -> std::optional<size_t> {
++  for (size_t i = 0; i < shown_by_.size(); i++) {
++    /* A buffer is off screen once a frame after its own is on screen. */
++    if (!acquired_[i] && (shown_by_[i] == 0 || shown_by_[i] < on_screen_)) {
++      return i;
++    }
++  }
++  return std::nullopt;
++}
++
++auto ScanoutRing::Acquire(int timeout_ms) -> std::optional<size_t> {
++  LookAtFences(0);
++  auto buffer = FindFree();
++  if (!buffer && timeout_ms > 0) {
++    LookAtFences(timeout_ms);
++    buffer = FindFree();
++  }
++  if (buffer) {
++    acquired_[*buffer] = true;
++  }
++  return buffer;
++}
++
++void ScanoutRing::Committed(size_t buffer, const SharedFd &present_fence) {
++  if (buffer >= shown_by_.size() || !acquired_[buffer]) {
++    return;
++  }
++  acquired_[buffer] = false;
++  shown_by_[buffer] = ++last_frame_;
++  pending_.push_back({.frame = last_frame_, .present_fence = present_fence});
++}
++
++void ScanoutRing::Abandon(size_t buffer) {
++  if (buffer < acquired_.size()) {
++    acquired_[buffer] = false;
++  }
++}
++
++auto GetRgb32Layout(uint32_t drm_format) -> std::optional<Rgb32Layout> {
++  switch (drm_format) {
++    case DRM_FORMAT_ABGR8888:
++      return Rgb32Layout{.blue_first = false, .has_alpha = true};
++    case DRM_FORMAT_XBGR8888:
++      return Rgb32Layout{.blue_first = false, .has_alpha = false};
++    case DRM_FORMAT_ARGB8888:
++      return Rgb32Layout{.blue_first = true, .has_alpha = true};
++    case DRM_FORMAT_XRGB8888:
++      return Rgb32Layout{.blue_first = true, .has_alpha = false};
++    default:
++      return std::nullopt;
++  }
++}
++
++auto ChooseScanoutFormat(uint32_t source_format,
++                         const std::function<bool(uint32_t)> &is_supported)
++    -> uint32_t {
++  auto source = GetRgb32Layout(source_format);
++  if (!source) {
++    return 0;
++  }
++
++  auto format = [](bool blue_first, bool has_alpha) -> uint32_t {
++    if (blue_first) {
++      return has_alpha ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888;
++    }
++    return has_alpha ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_XBGR8888;
++  };
++
++  /* The same byte order first: those rows are copied as they are. */
++  const std::array<uint32_t, 4> candidates = {
++      format(source->blue_first, source->has_alpha),
++      format(source->blue_first, !source->has_alpha),
++      format(!source->blue_first, source->has_alpha),
++      format(!source->blue_first, !source->has_alpha),
++  };
++  for (auto candidate : candidates) {
++    if (is_supported(candidate)) {
++      return candidate;
++    }
++  }
++  return 0;
++}
++
++namespace {
++
++constexpr uint32_t kBytesPerPixel = 4;
++
++/* The bytes one buffer needs to hold |height| rows of |width| pixels, or
++ * nullopt when they do not fit in |buffer|. */
++bool RowsFit(const PixelBuffer &buffer, uint32_t width, uint32_t height) {
++  const uint64_t row_bytes = uint64_t{width} * kBytesPerPixel;
++  if (buffer.data == nullptr || buffer.pitch < row_bytes) {
++    return false;
++  }
++  /* The last row need not be a whole pitch long. */
++  const uint64_t end = uint64_t{buffer.offset} +
++                       uint64_t{buffer.pitch} * (height - 1) + row_bytes;
++  return end <= buffer.size;
++}
++
++}  // namespace
++
++bool CopyPixels(const PixelBuffer &source, const PixelBuffer &target,
++                uint32_t width, uint32_t height) {
++  auto from = GetRgb32Layout(source.format);
++  auto to = GetRgb32Layout(target.format);
++  if (!from || !to || width == 0 || height == 0 ||
++      !RowsFit(source, width, height) || !RowsFit(target, width, height)) {
++    return false;
++  }
++
++  const bool swap = from->blue_first != to->blue_first;
++  const bool opaque = to->has_alpha && !from->has_alpha;
++  const size_t row_bytes = size_t{width} * kBytesPerPixel;
++
++  const uint8_t *src_row = source.data + source.offset;
++  uint8_t *dst_row = target.data + target.offset;
++
++  for (uint32_t y = 0; y < height; y++) {
++    if (!swap && !opaque) {
++      memcpy(dst_row, src_row, row_bytes);
++    } else {
++      for (size_t x = 0; x < row_bytes; x += kBytesPerPixel) {
++        uint32_t pixel = 0;
++        memcpy(&pixel, src_row + x, kBytesPerPixel);
++        if (swap) {
++          /* Bytes 0 and 2 are red and blue in either order. */
++          pixel = (pixel & 0xFF00FF00U) | ((pixel & 0x00FF0000U) >> 16U) |
++                  ((pixel & 0x000000FFU) << 16U);
++        }
++        if (opaque) {
++          pixel |= 0xFF000000U;
++        }
++        memcpy(dst_row + x, &pixel, kBytesPerPixel);
++      }
++    }
++    src_row += source.pitch;
++    dst_row += target.pitch;
++  }
++  return true;
++}
++
++}  // namespace android::drm_hwcomposer
+diff --git a/drm/ScanoutRing.h b/drm/ScanoutRing.h
+new file mode 100644
+index 0000000..a82d4bc
+--- /dev/null
++++ b/drm/ScanoutRing.h
+@@ -0,0 +1,209 @@
++// Copyright (C) 2026 The AnyBook Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <memory>
++#include <optional>
++#include <utility>
++#include <vector>
++
++#include "utils/fd.h"
++
++namespace android::drm_hwcomposer {
++
++/* What a fence says about the work it stands for. */
++enum class FenceState {
++  kPending,   /* not signalled in the time given */
++  kSucceeded, /* signalled, and the work was done */
++  kFailed,    /* signalled with an error, or its status cannot be read */
++};
++
++/* The two questions a sync file answers, as functions so that a test can
++ * answer them. */
++struct SyncFileCalls {
++  /* sync_wait(): 0 once the fence has signalled. It says nothing about how:
++   * the kernel reports a fence that ended in an error as readable too. */
++  std::function<int(int fd, int timeout_ms)> wait;
++  /* sync_file_info.status: 1 signalled, 0 active, negative an error. nullopt
++   * when the kernel does not answer. */
++  std::function<std::optional<int>(int fd)> status;
++};
++
++/* Waits up to |timeout_ms| for |fd| (0: only look) and reads how it ended.
++ * Only kSucceeded shows that the frame behind a present fence reached the
++ * screen. */
++auto CheckFence(const SyncFileCalls &calls, int fd, int timeout_ms)
++    -> FenceState;
++
++/* OpenBook: which of a display's own buffers may be drawn into.
++ *
++ * In the copy mode (DumbScanout) every frame is copied into one of a few dumb
++ * buffers of the display's card, and the display flips to that one. A buffer
++ * may be drawn into again only when the display has stopped reading it, and
++ * the one proof of that is the present fence of a later frame: once frame N+1
++ * is on screen, the buffer of frame N is not. A wait that timed out proves
++ * nothing, and neither does a commit that failed or a fence that signalled
++ * an error, so none of them frees a buffer. When no buffer is provably off
++ * screen the frame is dropped instead.
++ *
++ * This class holds no buffer and makes no system call. It is told what
++ * happened and answers with a buffer number.
++ */
++class ScanoutRing {
++ public:
++  /* How |fence| ended, waiting up to |timeout_ms| for it (0: only look). */
++  using FenceCheck = std::function<FenceState(const SharedFd &fence,
++                                              int timeout_ms)>;
++
++  ScanoutRing(size_t buffers, FenceCheck check);
++
++  /* A buffer the display does not read: one that was never shown, or one that
++   * a later frame has replaced on screen. It waits up to |timeout_ms| for such
++   * a frame to reach the screen. The buffer stays taken until Committed() or
++   * Abandon(). nullopt: every buffer may still be on screen. */
++  auto Acquire(int timeout_ms) -> std::optional<size_t>;
++
++  /* The kernel accepted the commit that shows |buffer|, and |present_fence|
++   * signals when it is on screen. Without a fence only a later frame's fence
++   * can show that this one was replaced. */
++  void Committed(size_t buffer, const SharedFd &present_fence);
++
++  /* |buffer| was acquired but its commit failed or was never sent: it was
++   * never on screen. What is on screen now is as it was. */
++  void Abandon(size_t buffer);
++
++  /* The kernel accepted a commit that shows one of the buffers, so one of
++   * them may be on screen. */
++  auto HasCommitted [[nodiscard]] () const -> bool {
++    return last_frame_ != 0;
++  }
++
++  /* One of those frames is known to have reached the screen, so whatever the
++   * display showed before these buffers is off screen. */
++  auto HasPresented() -> bool;
++
++ private:
++  struct Flip {
++    uint64_t frame;
++    SharedFd present_fence;
++  };
++
++  /* Moves on_screen_ to the newest frame whose fence shows it on screen. */
++  void LookAtFences(int timeout_ms);
++  auto FindFree() const -> std::optional<size_t>;
++
++  FenceCheck check_;
++
++  /* Per buffer: the frame that showed it, 0 if none has. */
++  std::vector<uint64_t> shown_by_;
++  std::vector<bool> acquired_;
++
++  /* Frames are numbered from 1 in the order they were committed. */
++  uint64_t last_frame_{};
++  /* The newest frame known to have reached the screen. Every buffer shown by
++   * an earlier frame is off screen. */
++  uint64_t on_screen_{};
++  /* Committed frames not yet known to be on screen, oldest first. */
++  std::deque<Flip> pending_;
++};
++
++/* OpenBook: the buffer sets of one display, kept for as long as the display
++ * may read from one of them.
++ *
++ * The display's buffers are replaced when the frames change size or format.
++ * The set that goes may hold the buffer on screen, and removing a framebuffer
++ * that is on screen turns its plane off (DRM_IOCTL_MODE_RMFB). The frame the
++ * composer keeps does not protect it: DrmAtomicStateManager lets the previous
++ * frame's objects go when its 500 ms wait for the next flip ends, flipped or
++ * not. So the sets are owned here, and a set that may be on screen is let go
++ * only once a frame of a later set is known to be on screen.
++ *
++ * |Set| has a member `ScanoutRing ring` and owns its buffers.
++ */
++template <class Set>
++class ScanoutSets {
++ public:
++  /* |max_kept|: how many replaced sets may wait for that proof. */
++  explicit ScanoutSets(size_t max_kept = 2) : max_kept_(max_kept) {
++  }
++
++  auto Get [[nodiscard]] () const -> Set * {
++    return current_.get();
++  }
++
++  /* Lets go of the replaced sets once a frame of the current one is on
++   * screen. */
++  void Collect() {
++    if (!kept_.empty() && current_ && current_->ring.HasPresented()) {
++      kept_.clear();
++    }
++  }
++
++  /* False while the current set may be on screen and no further set can be
++   * kept: it stays, and frames that do not fit it are dropped. */
++  auto CanReplace() -> bool {
++    Collect();
++    return !current_ || !current_->ring.HasCommitted() ||
++           kept_.size() < max_kept_;
++  }
++
++  /* |next| becomes the current set. A current set that the kernel never
++   * accepted a frame of goes at once: it was never shown. False, with nothing
++   * changed, when CanReplace() is false. */
++  auto Replace(std::unique_ptr<Set> next) -> bool {
++    if (!CanReplace()) {
++      return false;
++    }
++    if (current_ && current_->ring.HasCommitted()) {
++      kept_.push_back(std::move(current_));
++    }
++    current_ = std::move(next);
++    return true;
++  }
++
++ private:
++  size_t max_kept_;
++  std::unique_ptr<Set> current_;
++  std::vector<std::unique_ptr<Set>> kept_;
++};
++
++/* How the pixels of a 32-bit RGB format are laid out, for the four formats the
++ * copy handles: DRM_FORMAT_ABGR8888, XBGR8888, ARGB8888 and XRGB8888. */
++struct Rgb32Layout {
++  bool blue_first; /* B is the lowest byte, as in ARGB8888 and XRGB8888 */
++  bool has_alpha;
++};
++
++auto GetRgb32Layout(uint32_t drm_format) -> std::optional<Rgb32Layout>;
++
++/* The format for the display's buffers: the first of |source_format|, the same
++ * without or with alpha, then the two with red and blue swapped, that
++ * |is_supported| accepts. 0 if there is none, or the source is not one of the
++ * four formats. */
++auto ChooseScanoutFormat(uint32_t source_format,
++                         const std::function<bool(uint32_t)> &is_supported)
++    -> uint32_t;
++
++struct PixelBuffer {
++  uint8_t *data; /* start of the mapping */
++  size_t size;   /* bytes mapped */
++  uint32_t offset; /* of the first pixel */
++  uint32_t pitch;  /* bytes from one row to the next */
++  uint32_t format; /* DRM_FORMAT_* */
++};
++
++/* Copies |width| x |height| pixels from |source| to |target|, row by row with
++ * each side's own pitch. Red and blue are swapped when the formats differ in
++ * that, and alpha is set to opaque when only the target has it. The target is
++ * written front to back and never read: display memory can be very slow to
++ * read. Returns false and copies nothing when a format is not handled or a row
++ * would lie outside either mapping. */
++bool CopyPixels(const PixelBuffer &source, const PixelBuffer &target,
++                uint32_t width, uint32_t height);
++
++}  // namespace android::drm_hwcomposer
+diff --git a/drm/ScanoutRingTest.cpp b/drm/ScanoutRingTest.cpp
+new file mode 100644
+index 0000000..a6e382b
+--- /dev/null
++++ b/drm/ScanoutRingTest.cpp
+@@ -0,0 +1,677 @@
++// Copyright (C) 2026 The AnyBook Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#include "drm/ScanoutRing.h"
++
++#include <drm/drm_fourcc.h>
++#include <gtest/gtest.h>
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <utility>
++#include <vector>
++
++namespace android::drm_hwcomposer {
++
++namespace {
++
++/* Present fences that the test signals by hand. A fence that has not
++ * signalled eats the whole wait, as a real one would. */
++class Fences {
++ public:
++  auto Make() -> SharedFd {
++    auto fence = std::make_shared<int>(next_++);
++    state_[*fence] = FenceState::kPending;
++    return fence;
++  }
++
++  void Signal(const SharedFd &fence) {
++    state_[*fence] = FenceState::kSucceeded;
++  }
++
++  /* The fence signals, but its flip did not happen. */
++  void Fail(const SharedFd &fence) {
++    state_[*fence] = FenceState::kFailed;
++  }
++
++  /* Signals |fence| the first time something waits for it. */
++  void SignalOnWait(const SharedFd &fence) {
++    on_wait_.insert(*fence);
++  }
++
++  auto Checker() -> ScanoutRing::FenceCheck {
++    return [this](const SharedFd &fence, int timeout_ms) {
++      if (timeout_ms > 0) {
++        waited_ms_ += state_[*fence] == FenceState::kPending ? timeout_ms : 0;
++        if (on_wait_.erase(*fence) > 0) {
++          state_[*fence] = FenceState::kSucceeded;
++        }
++      }
++      return state_[*fence];
++    };
++  }
++
++  int waited_ms_{};
++
++ private:
++  int next_{100};
++  std::map<int, FenceState> state_;
++  std::set<int> on_wait_;
++};
++
++constexpr int kWaitMs = 500;
++
++class ScanoutRingTest : public testing::Test {
++ protected:
++  /* Draws and commits one frame. Returns its buffer and present fence. */
++  auto Frame() -> std::pair<size_t, SharedFd> {
++    auto buffer = ring_.Acquire(kWaitMs);
++    EXPECT_TRUE(buffer.has_value());
++    auto fence = fences_.Make();
++    ring_.Committed(buffer.value_or(0), fence);
++    return {buffer.value_or(0), fence};
++  }
++
++  Fences fences_;
++  ScanoutRing ring_{3, fences_.Checker()};
++};
++
++TEST_F(ScanoutRingTest, FramesInStepNeverShareABuffer) {
++  /* The usual rhythm: each frame is drawn while the one before is still on
++   * its way to the screen, and is committed after that one arrived. */
++  auto [first, first_fence] = Frame();
++  size_t on_screen = first;
++  size_t queued = first;
++  SharedFd queued_fence = first_fence;
++  fences_.Signal(first_fence);
++
++  for (int i = 0; i < 20; i++) {
++    auto buffer = ring_.Acquire(kWaitMs);
++    ASSERT_TRUE(buffer.has_value());
++    EXPECT_NE(*buffer, on_screen);
++    EXPECT_NE(*buffer, queued);
++
++    fences_.Signal(queued_fence);
++    on_screen = queued;
++
++    queued_fence = fences_.Make();
++    ring_.Committed(*buffer, queued_fence);
++    queued = *buffer;
++  }
++  EXPECT_EQ(fences_.waited_ms_, 0);
++}
++
++TEST_F(ScanoutRingTest, BufferOnScreenIsNotReusedBeforeTheNextFrameShows) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame();
++  /* |a| is on screen and |b| waits for its flip. Only the third is free. */
++  auto c = ring_.Acquire(kWaitMs);
++  ASSERT_TRUE(c.has_value());
++  EXPECT_NE(*c, a);
++  EXPECT_NE(*c, b);
++  ring_.Abandon(*c);
++
++  /* |b| reached the screen: |a| is free, |b| is not. */
++  fences_.Signal(b_fence);
++  std::set<size_t> free;
++  auto one = ring_.Acquire(0);
++  auto two = ring_.Acquire(0);
++  ASSERT_TRUE(one.has_value());
++  ASSERT_TRUE(two.has_value());
++  free = {*one, *two};
++  EXPECT_EQ(free, (std::set<size_t>{a, *c}));
++  EXPECT_FALSE(ring_.Acquire(0).has_value());
++}
++
++TEST_F(ScanoutRingTest, WaitThatTimesOutFreesNothing) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame();
++  auto [c, c_fence] = Frame();
++  /* |a| is on screen, |b| and |c| are queued, and no flip arrives. */
++  EXPECT_FALSE(ring_.Acquire(kWaitMs).has_value());
++  EXPECT_EQ(fences_.waited_ms_, kWaitMs);
++  EXPECT_FALSE(ring_.Acquire(kWaitMs).has_value());
++  EXPECT_EQ(fences_.waited_ms_, 2 * kWaitMs);
++
++  /* The flip of |b| arrives late: now |a| is free, and only |a|. */
++  fences_.Signal(b_fence);
++  auto next = ring_.Acquire(0);
++  ASSERT_TRUE(next.has_value());
++  EXPECT_EQ(*next, a);
++  EXPECT_FALSE(ring_.Acquire(0).has_value());
++  (void)c;
++  (void)c_fence;
++}
++
++TEST_F(ScanoutRingTest, AcquireWaitsForTheFlipThatFreesABuffer) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame();
++  auto [c, c_fence] = Frame();
++  fences_.SignalOnWait(b_fence);
++  auto next = ring_.Acquire(kWaitMs);
++  ASSERT_TRUE(next.has_value());
++  EXPECT_EQ(*next, a);
++  EXPECT_EQ(fences_.waited_ms_, kWaitMs);
++  (void)b;
++  (void)c;
++  (void)c_fence;
++}
++
++TEST_F(ScanoutRingTest, FailedCommitLeavesTheScreenAlone) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++
++  /* Three frames in a row fail to commit. |a| stays on screen throughout. */
++  for (int i = 0; i < 3; i++) {
++    auto buffer = ring_.Acquire(kWaitMs);
++    ASSERT_TRUE(buffer.has_value());
++    EXPECT_NE(*buffer, a);
++    ring_.Abandon(*buffer);
++  }
++
++  /* With both other buffers taken there is none left: |a| is never offered. */
++  auto one = ring_.Acquire(0);
++  auto two = ring_.Acquire(0);
++  ASSERT_TRUE(one.has_value());
++  ASSERT_TRUE(two.has_value());
++  EXPECT_NE(*one, a);
++  EXPECT_NE(*two, a);
++  EXPECT_FALSE(ring_.Acquire(0).has_value());
++}
++
++TEST_F(ScanoutRingTest, NewerFlipSpeaksForAnOlderOneThatNeverSignalled) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame(); /* its fence never signals */
++  auto [c, c_fence] = Frame();
++  fences_.Signal(c_fence);
++  /* |c| is on screen, so |a| and |b| are not. */
++  auto one = ring_.Acquire(0);
++  auto two = ring_.Acquire(0);
++  ASSERT_TRUE(one.has_value());
++  ASSERT_TRUE(two.has_value());
++  EXPECT_EQ((std::set<size_t>{*one, *two}), (std::set<size_t>{a, b}));
++  EXPECT_FALSE(ring_.Acquire(0).has_value());
++  (void)b_fence;
++  (void)c;
++}
++
++TEST_F(ScanoutRingTest, CommitWithoutAFenceIsNeverTakenAsShown) {
++  auto a = ring_.Acquire(0);
++  ASSERT_TRUE(a.has_value());
++  ring_.Committed(*a, {});
++  auto b = ring_.Acquire(0);
++  ASSERT_TRUE(b.has_value());
++  ring_.Committed(*b, {});
++  /* Neither flip can be seen. |a| may be on screen, and so may |b|. */
++  auto c = ring_.Acquire(kWaitMs);
++  ASSERT_TRUE(c.has_value());
++  EXPECT_NE(*c, *a);
++  EXPECT_NE(*c, *b);
++  auto c_fence = fences_.Make();
++  ring_.Committed(*c, c_fence);
++  EXPECT_FALSE(ring_.Acquire(kWaitMs).has_value());
++
++  fences_.Signal(c_fence);
++  auto next = ring_.Acquire(0);
++  ASSERT_TRUE(next.has_value());
++  EXPECT_NE(*next, *c);
++}
++
++TEST_F(ScanoutRingTest, FenceThatSignalledAnErrorRetiresNothing) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame();
++  /* B's flip failed. Its fence signals all the same, and A stays on screen. */
++  fences_.Fail(b_fence);
++
++  auto c = ring_.Acquire(kWaitMs);
++  ASSERT_TRUE(c.has_value());
++  EXPECT_NE(*c, a);
++  EXPECT_NE(*c, b);
++  auto c_fence = fences_.Make();
++  ring_.Committed(*c, c_fence);
++
++  /* A is on screen, B may be, C is on its way: nothing may be drawn into. */
++  EXPECT_FALSE(ring_.Acquire(kWaitMs).has_value());
++
++  /* C on screen is the proof that A and B are not. */
++  fences_.Signal(c_fence);
++  auto next = ring_.Acquire(0);
++  ASSERT_TRUE(next.has_value());
++  EXPECT_NE(*next, *c);
++}
++
++TEST_F(ScanoutRingTest, WaitPassesOverAFailedFenceToTheNextFlip) {
++  auto [a, a_fence] = Frame();
++  fences_.Signal(a_fence);
++  auto [b, b_fence] = Frame();
++  fences_.Fail(b_fence);
++  auto [c, c_fence] = Frame();
++  fences_.SignalOnWait(c_fence);
++
++  /* B's fence is first in line and will never show a flip. The wait is for
++   * C's. */
++  auto next = ring_.Acquire(kWaitMs);
++  ASSERT_TRUE(next.has_value());
++  EXPECT_NE(*next, c);
++}
++
++TEST_F(ScanoutRingTest, OnlyAFlipThatCompletedCountsAsPresented) {
++  EXPECT_FALSE(ring_.HasCommitted());
++  auto never_sent = ring_.Acquire(0);
++  ASSERT_TRUE(never_sent.has_value());
++  ring_.Abandon(*never_sent);
++  EXPECT_FALSE(ring_.HasCommitted());
++
++  auto [a, a_fence] = Frame();
++  EXPECT_TRUE(ring_.HasCommitted());
++  EXPECT_FALSE(ring_.HasPresented());
++  fences_.Fail(a_fence);
++  EXPECT_FALSE(ring_.HasPresented());
++
++  auto [b, b_fence] = Frame();
++  EXPECT_FALSE(ring_.HasPresented());
++  fences_.Signal(b_fence);
++  EXPECT_TRUE(ring_.HasPresented());
++}
++
++TEST_F(ScanoutRingTest, CallsForABufferThatWasNotAcquiredAreIgnored) {
++  ring_.Committed(1, fences_.Make());
++  ring_.Committed(7, fences_.Make());
++  ring_.Abandon(7);
++  std::set<size_t> all;
++  for (int i = 0; i < 3; i++) {
++    auto buffer = ring_.Acquire(0);
++    ASSERT_TRUE(buffer.has_value());
++    all.insert(*buffer);
++  }
++  EXPECT_EQ(all.size(), 3U);
++}
++
++/* What sync_wait() and SYNC_IOC_FILE_INFO answer for one fence. */
++struct FakeSyncFile {
++  int wait_result;
++  std::optional<int> status;
++  int status_reads{};
++
++  auto Calls() -> SyncFileCalls {
++    return {
++        .wait = [this](int /*fd*/, int /*timeout_ms*/) { return wait_result; },
++        .status =
++            [this](int /*fd*/) {
++              status_reads++;
++              return status;
++            },
++    };
++  }
++};
++
++TEST(CheckFenceTest, SignalledWithoutAnErrorSucceeded) {
++  FakeSyncFile fence{.wait_result = 0, .status = 1};
++  EXPECT_EQ(CheckFence(fence.Calls(), 5, 0), FenceState::kSucceeded);
++}
++
++TEST(CheckFenceTest, SignalledWithAnErrorFailed) {
++  /* The kernel reports a fence that ended in an error as readable, so
++   * sync_wait() returns 0 for it. Only the status tells. */
++  FakeSyncFile fence{.wait_result = 0, .status = -5 /* -EIO */};
++  EXPECT_EQ(CheckFence(fence.Calls(), 5, 0), FenceState::kFailed);
++  EXPECT_EQ(fence.status_reads, 1);
++}
++
++TEST(CheckFenceTest, StatusThatCannotBeReadFailed) {
++  FakeSyncFile fence{.wait_result = 0, .status = std::nullopt};
++  EXPECT_EQ(CheckFence(fence.Calls(), 5, 0), FenceState::kFailed);
++}
++
++TEST(CheckFenceTest, NotSignalledIsPending) {
++  FakeSyncFile timed_out{.wait_result = -1, .status = 1};
++  EXPECT_EQ(CheckFence(timed_out.Calls(), 5, 500), FenceState::kPending);
++  FakeSyncFile active{.wait_result = 0, .status = 0};
++  EXPECT_EQ(CheckFence(active.Calls(), 5, 0), FenceState::kPending);
++}
++
++TEST(CheckFenceTest, ErrorSignalledPresentFenceLeavesTheBufferOnScreenAlone) {
++  /* The ring with CheckFence() behind it, as DumbScanout builds it. Fence 1
++   * signalled and its flip happened; fence 2 signalled with an error. */
++  std::map<int, FakeSyncFile> files;
++  files[1] = {.wait_result = 0, .status = 1};
++  files[2] = {.wait_result = 0, .status = -5};
++  ScanoutRing ring(2, [&files](const SharedFd &fence, int timeout_ms) {
++    return CheckFence(files[*fence].Calls(), *fence, timeout_ms);
++  });
++
++  auto a = ring.Acquire(0);
++  ASSERT_TRUE(a.has_value());
++  ring.Committed(*a, std::make_shared<int>(1));
++  auto b = ring.Acquire(0);
++  ASSERT_TRUE(b.has_value());
++  ring.Committed(*b, std::make_shared<int>(2));
++
++  /* With the wait's answer alone, B would count as on screen and A as free. */
++  EXPECT_FALSE(ring.Acquire(500).has_value());
++}
++
++/* A buffer set whose buffers tell when they are destroyed, which is when the
++ * real ones remove their framebuffers. */
++struct FakeSet {
++  FakeSet(int id, Fences &fences, std::vector<int> &removed)
++      : ring(3, fences.Checker()), id_(id), removed_(&removed) {
++  }
++  ~FakeSet() {
++    removed_->push_back(id_);
++  }
++  FakeSet(const FakeSet &) = delete;
++  auto operator=(const FakeSet &) -> FakeSet & = delete;
++
++  /* Commits one frame in this set. Returns its present fence. */
++  auto Frame(Fences &fences) -> SharedFd {
++    auto buffer = ring.Acquire(kWaitMs);
++    EXPECT_TRUE(buffer.has_value());
++    auto fence = fences.Make();
++    ring.Committed(buffer.value_or(0), fence);
++    return fence;
++  }
++
++  ScanoutRing ring;
++
++ private:
++  int id_;
++  std::vector<int> *removed_;
++};
++
++class ScanoutSetsTest : public testing::Test {
++ protected:
++  auto Make(int id) {
++    return std::make_unique<FakeSet>(id, fences_, removed_);
++  }
++
++  Fences fences_;
++  /* Declared before sets_, so that it outlives the sets it hears from. */
++  std::vector<int> removed_;
++  ScanoutSets<FakeSet> sets_{2};
++};
++
++TEST_F(ScanoutSetsTest, SetOnScreenIsKeptUntilAFrameOfTheNextOneShows) {
++  ASSERT_TRUE(sets_.Replace(Make(1)));
++  FakeSet *one = sets_.Get();
++  fences_.Signal(one->Frame(fences_)); /* A: on screen */
++  one->Frame(fences_);                 /* B: accepted, its flip never comes */
++  one->Frame(fences_);
++  /* The stall. DrmAtomicStateManager has let A's frame go by now, so nothing
++   * but sets_ holds the buffer on screen. */
++  EXPECT_FALSE(one->ring.Acquire(kWaitMs).has_value());
++  EXPECT_EQ(fences_.waited_ms_, kWaitMs);
++
++  ASSERT_TRUE(sets_.Replace(Make(2)));
++  EXPECT_TRUE(removed_.empty());
++
++  /* A frame in the new set is accepted, then fails: still no proof. */
++  FakeSet *two = sets_.Get();
++  auto failed = two->Frame(fences_);
++  sets_.Collect();
++  EXPECT_TRUE(removed_.empty());
++  fences_.Fail(failed);
++  sets_.Collect();
++  EXPECT_TRUE(removed_.empty());
++
++  auto shown = two->Frame(fences_);
++  sets_.Collect();
++  EXPECT_TRUE(removed_.empty());
++  fences_.Signal(shown);
++  sets_.Collect();
++  EXPECT_EQ(removed_, std::vector<int>{1});
++}
++
++TEST_F(ScanoutSetsTest, SetTheKernelNeverTookAFrameOfGoesAtOnce) {
++  ASSERT_TRUE(sets_.Replace(Make(1)));
++  fences_.Signal(sets_.Get()->Frame(fences_));
++
++  ASSERT_TRUE(sets_.Replace(Make(2)));
++  auto buffer = sets_.Get()->ring.Acquire(0);
++  ASSERT_TRUE(buffer.has_value());
++  sets_.Get()->ring.Abandon(*buffer); /* its only commit failed */
++
++  ASSERT_TRUE(sets_.Replace(Make(3)));
++  /* Set 2 was never shown. Set 1 still is. */
++  EXPECT_EQ(removed_, std::vector<int>{2});
++
++  fences_.Signal(sets_.Get()->Frame(fences_));
++  sets_.Collect();
++  EXPECT_EQ(removed_, (std::vector<int>{2, 1}));
++}
++
++TEST_F(ScanoutSetsTest, NoFurtherSetWhileTooManyMayBeOnScreen) {
++  ASSERT_TRUE(sets_.Replace(Make(1)));
++  fences_.Signal(sets_.Get()->Frame(fences_));
++  ASSERT_TRUE(sets_.Replace(Make(2)));
++  sets_.Get()->Frame(fences_);
++  ASSERT_TRUE(sets_.Replace(Make(3)));
++  auto third = sets_.Get()->Frame(fences_);
++
++  /* Sets 1 and 2 are kept, set 3 may be on screen too, and no flip completed
++   * since set 1. Memory stays bounded: set 3 stays the current one. */
++  EXPECT_FALSE(sets_.CanReplace());
++  EXPECT_FALSE(sets_.Replace(Make(4)));
++  /* The set that was refused is gone, and it alone. */
++  EXPECT_EQ(removed_, std::vector<int>{4});
++
++  fences_.Signal(third);
++  EXPECT_TRUE(sets_.CanReplace());
++  /* Both kept sets, in whichever order the vector lets go of them. */
++  EXPECT_EQ(std::set<int>(removed_.begin(), removed_.end()),
++            (std::set<int>{1, 2, 4}));
++  EXPECT_EQ(removed_.size(), 3U);
++}
++
++TEST(ScanoutFormatTest, SameByteOrderFirst) {
++  auto only = [](std::set<uint32_t> formats) {
++    return [formats](uint32_t format) { return formats.count(format) > 0; };
++  };
++  const std::set<uint32_t> all = {DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888,
++                                  DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888};
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_ABGR8888, only(all)),
++            uint32_t{DRM_FORMAT_ABGR8888});
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_ABGR8888,
++                                only({DRM_FORMAT_XBGR8888, DRM_FORMAT_ARGB8888,
++                                      DRM_FORMAT_XRGB8888})),
++            uint32_t{DRM_FORMAT_XBGR8888});
++  /* virtio-gpu and the firmware framebuffer drivers: blue first only. */
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_ABGR8888,
++                                only({DRM_FORMAT_XRGB8888,
++                                      DRM_FORMAT_ARGB8888})),
++            uint32_t{DRM_FORMAT_ARGB8888});
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_XBGR8888,
++                                only({DRM_FORMAT_XRGB8888,
++                                      DRM_FORMAT_ARGB8888})),
++            uint32_t{DRM_FORMAT_XRGB8888});
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_ABGR8888,
++                                only({DRM_FORMAT_RGB565})),
++            0U);
++  EXPECT_EQ(ChooseScanoutFormat(DRM_FORMAT_ABGR2101010, only(all)), 0U);
++}
++
++/* A buffer whose rows are |pitch| bytes apart, filled with a byte that no
++ * copy writes, so that a write outside the pixels shows. */
++struct TestBuffer {
++  TestBuffer(uint32_t width, uint32_t height, uint32_t pitch, uint32_t offset,
++             uint32_t format)
++      : bytes(offset + size_t{pitch} * (height - 1) + size_t{width} * 4,
++              kUntouched),
++        buffer{.data = bytes.data(),
++               .size = bytes.size(),
++               .offset = offset,
++               .pitch = pitch,
++               .format = format} {
++  }
++
++  auto Pixel(uint32_t x, uint32_t y) -> uint8_t * {
++    return bytes.data() + buffer.offset + size_t{buffer.pitch} * y +
++           size_t{x} * 4;
++  }
++
++  static constexpr uint8_t kUntouched = 0x5A;
++  std::vector<uint8_t> bytes;
++  PixelBuffer buffer;
++};
++
++constexpr uint32_t kWidth = 5;
++constexpr uint32_t kHeight = 3;
++
++void FillRgba(TestBuffer &source) {
++  for (uint32_t y = 0; y < kHeight; y++) {
++    for (uint32_t x = 0; x < kWidth; x++) {
++      uint8_t *p = source.Pixel(x, y);
++      p[0] = uint8_t(0x10 + x); /* red in ABGR8888 */
++      p[1] = uint8_t(0x40 + y); /* green */
++      p[2] = uint8_t(0x80 + x); /* blue */
++      p[3] = uint8_t(0xC0 + y); /* alpha */
++    }
++  }
++}
++
++/* Everything between the rows, and before the first pixel, is as it was. */
++void ExpectPaddingUntouched(TestBuffer &target) {
++  for (size_t i = 0; i < target.bytes.size(); i++) {
++    if (i < target.buffer.offset) {
++      EXPECT_EQ(target.bytes[i], TestBuffer::kUntouched) << "byte " << i;
++      continue;
++    }
++    const size_t in_row = (i - target.buffer.offset) % target.buffer.pitch;
++    if (in_row >= size_t{kWidth} * 4) {
++      EXPECT_EQ(target.bytes[i], TestBuffer::kUntouched) << "byte " << i;
++    }
++  }
++}
++
++TEST(CopyPixelsTest, EachSideKeepsItsOwnPitch) {
++  TestBuffer source(kWidth, kHeight, 32, 8, DRM_FORMAT_ABGR8888);
++  TestBuffer target(kWidth, kHeight, 64, 0, DRM_FORMAT_ABGR8888);
++  FillRgba(source);
++  ASSERT_TRUE(CopyPixels(source.buffer, target.buffer, kWidth, kHeight));
++  for (uint32_t y = 0; y < kHeight; y++) {
++    for (uint32_t x = 0; x < kWidth; x++) {
++      EXPECT_EQ(0, memcmp(source.Pixel(x, y), target.Pixel(x, y), 4))
++          << x << "," << y;
++    }
++  }
++  ExpectPaddingUntouched(target);
++
++  /* And the other way round: a wide source, a tight target with an offset. */
++  TestBuffer tight(kWidth, kHeight, kWidth * 4, 12, DRM_FORMAT_ABGR8888);
++  ASSERT_TRUE(CopyPixels(target.buffer, tight.buffer, kWidth, kHeight));
++  for (uint32_t y = 0; y < kHeight; y++) {
++    EXPECT_EQ(0, memcmp(source.Pixel(0, y), tight.Pixel(0, y), kWidth * 4));
++  }
++  ExpectPaddingUntouched(tight);
++}
++
++TEST(CopyPixelsTest, RedAndBlueSwapForABlueFirstTarget) {
++  TestBuffer source(kWidth, kHeight, 24, 0, DRM_FORMAT_ABGR8888);
++  TestBuffer target(kWidth, kHeight, 40, 4, DRM_FORMAT_ARGB8888);
++  FillRgba(source);
++  ASSERT_TRUE(CopyPixels(source.buffer, target.buffer, kWidth, kHeight));
++  for (uint32_t y = 0; y < kHeight; y++) {
++    for (uint32_t x = 0; x < kWidth; x++) {
++      const uint8_t *p = target.Pixel(x, y);
++      EXPECT_EQ(p[0], 0x80 + x) << "blue " << x << "," << y;
++      EXPECT_EQ(p[1], 0x40 + y) << "green " << x << "," << y;
++      EXPECT_EQ(p[2], 0x10 + x) << "red " << x << "," << y;
++      EXPECT_EQ(p[3], 0xC0 + y) << "alpha " << x << "," << y;
++    }
++  }
++  ExpectPaddingUntouched(target);
++}
++
++TEST(CopyPixelsTest, AlphaIsOpaqueWhenOnlyTheTargetHasIt) {
++  TestBuffer source(kWidth, kHeight, 20, 0, DRM_FORMAT_XBGR8888);
++  TestBuffer same_order(kWidth, kHeight, 20, 0, DRM_FORMAT_ABGR8888);
++  TestBuffer swapped(kWidth, kHeight, 20, 0, DRM_FORMAT_ARGB8888);
++  FillRgba(source);
++  ASSERT_TRUE(CopyPixels(source.buffer, same_order.buffer, kWidth, kHeight));
++  ASSERT_TRUE(CopyPixels(source.buffer, swapped.buffer, kWidth, kHeight));
++  for (uint32_t y = 0; y < kHeight; y++) {
++    for (uint32_t x = 0; x < kWidth; x++) {
++      EXPECT_EQ(same_order.Pixel(x, y)[0], 0x10 + x);
++      EXPECT_EQ(same_order.Pixel(x, y)[3], 0xFF);
++      EXPECT_EQ(swapped.Pixel(x, y)[0], 0x80 + x);
++      EXPECT_EQ(swapped.Pixel(x, y)[2], 0x10 + x);
++      EXPECT_EQ(swapped.Pixel(x, y)[3], 0xFF);
++    }
++  }
++}
++
++TEST(CopyPixelsTest, NothingIsCopiedOutsideEitherBuffer) {
++  TestBuffer source(kWidth, kHeight, 32, 0, DRM_FORMAT_ABGR8888);
++  TestBuffer target(kWidth, kHeight, 32, 0, DRM_FORMAT_ABGR8888);
++  FillRgba(source);
++  const std::vector<uint8_t> untouched = target.bytes;
++
++  auto expect_refused = [&](PixelBuffer from, PixelBuffer to, uint32_t width,
++                            uint32_t height, const char *what) {
++    EXPECT_FALSE(CopyPixels(from, to, width, height)) << what;
++    EXPECT_EQ(target.bytes, untouched) << what;
++  };
++
++  auto short_source = source.buffer;
++  short_source.size -= 1;
++  expect_refused(short_source, target.buffer, kWidth, kHeight,
++                 "the source's last row ends past its mapping");
++
++  auto short_target = target.buffer;
++  short_target.size -= 1;
++  expect_refused(source.buffer, short_target, kWidth, kHeight,
++                 "the target's last row ends past its mapping");
++
++  auto late_target = target.buffer;
++  late_target.offset += 4;
++  expect_refused(source.buffer, late_target, kWidth, kHeight,
++                 "the target's offset pushes the last row out");
++
++  auto narrow_source = source.buffer;
++  narrow_source.pitch = kWidth * 4 - 4;
++  expect_refused(narrow_source, target.buffer, kWidth, kHeight,
++                 "the source's pitch is shorter than a row");
++
++  auto narrow_target = target.buffer;
++  narrow_target.pitch = kWidth * 4 - 4;
++  expect_refused(source.buffer, narrow_target, kWidth, kHeight,
++                 "the target's pitch is shorter than a row");
++
++  expect_refused(source.buffer, target.buffer, kWidth, kHeight + 1,
++                 "one row more than either holds");
++  expect_refused(source.buffer, target.buffer, kWidth + 4, kHeight,
++                 "rows wider than either pitch");
++  expect_refused(source.buffer, target.buffer, 0, kHeight, "no width");
++  expect_refused(source.buffer, target.buffer, kWidth, 0, "no height");
++
++  auto unmapped = target.buffer;
++  unmapped.data = nullptr;
++  expect_refused(source.buffer, unmapped, kWidth, kHeight, "no mapping");
++
++  auto other_format = source.buffer;
++  other_format.format = DRM_FORMAT_ABGR2101010;
++  expect_refused(other_format, target.buffer, kWidth, kHeight,
++                 "a source format the copy does not handle");
++
++  /* Sizes near the top of 32 bits must not wrap into a small number. */
++  auto huge_pitch = source.buffer;
++  huge_pitch.pitch = 0xFFFFFFF0U;
++  expect_refused(huge_pitch, target.buffer, kWidth, kHeight,
++                 "a pitch that would overflow 32 bits");
++  expect_refused(source.buffer, target.buffer, 0x40000001U, kHeight,
++                 "a width that would overflow 32 bits");
++
++  /* The last row may be shorter than a pitch: exactly enough bytes pass. */
++  EXPECT_TRUE(CopyPixels(source.buffer, target.buffer, kWidth, kHeight));
++}
++
++}  // namespace
++
++}  // namespace android::drm_hwcomposer
+diff --git a/drm/meson.build b/drm/meson.build
+index 59a7585..b940bb2 100644
+--- a/drm/meson.build
++++ b/drm/meson.build
+@@ -11,7 +11,9 @@ src_common += files(
+     'DrmMode.cpp',
+     'DrmPlane.cpp',
+     'DrmProperty.cpp',
++    'DumbScanout.cpp',
+     'ResourceManager.cpp',
++    'ScanoutRing.cpp',
+     'UEventListener.cpp',
+     'VSyncWorker.cpp',
+ )
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index dc231b1..33b61a2 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -42,6 +42,7 @@
+ #include "drm/DrmDisplayPipeline.h"
+ #include "drm/DrmFbImporter.h"
+ #include "drm/DrmHwc.h"
++#include "drm/DumbScanout.h"
+ #include "drm/VSyncWorker.h"
+ #include "hwc/HwcLayer.h"
+ #include "stats/DisplayConfigurationResultReporter.h"
+@@ -683,6 +684,7 @@ void HwcDisplay::Deinit() {
+     flatcon_.reset();
+     hdcpcon_.reset();
+     backlight_controller_.reset();
++    dumb_scanout_.reset();
+   }
+ 
+   if (vsync_worker_) {
+@@ -700,6 +702,14 @@ bool HwcDisplay::Init() {
+     }
+   }
+ 
++  if (!IsInHeadlessMode() && !is_virtual_ &&
++      Properties::CopyToDumbBuffers()) {
++    // OpenBook: the copy mode. See drm/DumbScanout.h.
++    dumb_scanout_ = std::make_unique<DumbScanout>(GetPipe());
++    ALOGI("Display %d copies every frame into its card's dumb buffers",
++          int(handle_));
++  }
++
+   if (!IsInHeadlessMode()) {
+     auto flatcbk = (struct FlatConCallbacks){
+         .trigger = [this]() { hwc_->SendRefreshEventToClient(handle_); }};
+@@ -1077,8 +1087,15 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
+     // Client target buffer may be updated since the composition was validated,
+     // so get the latest LayerData.
+     if (client_z_order.has_value()) {
+-      composition.composition_plan->plan[client_z_order.value()]
+-          .layer = client_layer_.GetLayerData();
++      auto &client = composition.composition_plan
++                         ->plan[client_z_order.value()]
++                         .layer;
++      client = client_layer_.GetLayerData();
++      // OpenBook: in the copy mode a plane shows one of the display's own
++      // buffers. Which one, and the copy, is settled at commit.
++      if (dumb_scanout_ && !dumb_scanout_->Stage(client)) {
++        return std::nullopt;
++      }
+     }
+     a_args.composition = composition.composition_plan;
+   } else {
+@@ -1161,7 +1178,10 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
+ 
+   if (client_z_order.has_value()) {
+     z_map.emplace(client_z_order.value(), &client_layer_);
+-    if (!client_layer_.IsLayerUsableAsDevice()) {
++    // OpenBook: in the copy mode the client's buffer needs no framebuffer.
++    const bool usable = dumb_scanout_ ? client_layer_.HasBuffer()
++                                      : client_layer_.IsLayerUsableAsDevice();
++    if (!usable) {
+       /* This may be normally triggered on validation of the first frame
+        * containing CLIENT layer. At this moment client buffer is not yet
+        * provided by the CLIENT.
+@@ -1179,6 +1199,14 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
+ 
+   // now that they're ordered by z, add them to the composition
+   for (const auto &[_, layer] : z_map) {
++    if (dumb_scanout_ && layer == &client_layer_) {
++      LayerData staged = layer->GetLayerData();
++      if (!dumb_scanout_->Stage(staged)) {
++        return nullptr;
++      }
++      composition_layers.emplace_back(std::move(staged));
++      continue;
++    }
+     if (!layer->IsLayerUsableAsDevice()) {
+       return nullptr;
+     }
+@@ -1217,11 +1245,37 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+     return false;
+   }
+ 
++  // OpenBook: in the copy mode the client's frame is copied now, into a buffer
++  // the display is known not to read, and the plan shows that buffer.
++  std::optional<size_t> drawn;
++  if (dumb_scanout_) {
++    const auto &plan = a_args->composition;
++    if (plan->plan.size() != 1 || !plan->client_z_order.has_value()) {
++      ALOGE("Copy mode: the frame is not one client layer.");
++      return false;
++    }
++    LayerData &shown = plan->plan[0].layer;
++    shown.bi = client_layer_.GetLayerData().bi;
++    shown.acquire_fence = client_layer_.GetLayerData().acquire_fence;
++    drawn = dumb_scanout_->Draw(shown);
++    if (!drawn) {
++      ALOGE("Copy mode: the frame was not copied, so it is not shown.");
++      return false;
++    }
++  }
++
+   auto result = ExecuteAtomicCommit(*a_args);
+   if (!result) {
+     ALOGE("Failed to commit the frame composition.");
++    if (drawn) {
++      // The buffer was never on screen. What is on screen stays as it is.
++      dumb_scanout_->Abandon(*drawn);
++    }
+     return false;
+   }
++  if (drawn) {
++    dumb_scanout_->Committed(*drawn, result->present_fence);
++  }
+   out_present_fence = result->present_fence;
+   ApplyCommitChanges(*a_args, *result);
+   if (!reported_first_frame_) {
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index 377f6f1..cd77b38 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -42,6 +42,7 @@ class ChangedLayer;
+ class DisplayConfigurationResultReporter;
+ class DisplayHotplugConnectModeDetectedAtomReporter;
+ class DrmHwc;
++class DumbScanout;
+ class FlatteningController;
+ class HdcpController;
+ class VSyncWorker;
+@@ -253,6 +254,12 @@ class HwcDisplay : public ICompositorDisplay {
+ 
+   void Deinit();
+ 
++  /* OpenBook: every frame is copied into the display card's own buffers
++   * (drm/DumbScanout.h), so no buffer of the client needs a framebuffer. */
++  bool CopiesToDumbBuffers() const {
++    return dumb_scanout_ != nullptr;
++  }
++
+   const FlatteningController *GetFlatCon() const override {
+     return flatcon_.get();
+   }
+@@ -394,6 +401,8 @@ class HwcDisplay : public ICompositorDisplay {
+   uint32_t frame_no_ = 0;
+   // AnyBook (ANAL-246): the first frame on an internal display was reported.
+   bool reported_first_frame_ = false;
++  // OpenBook: set in the copy mode (vendor.hwc.drm.copy_to_dumb_buffers).
++  std::unique_ptr<DumbScanout> dumb_scanout_;
+   std::map<CompositionAttributes, CompositionStats> comp_stats_{};
+ 
+   std::shared_ptr<FrontendDisplayBase> frontend_private_data_;
+diff --git a/hwc/HwcLayer.h b/hwc/HwcLayer.h
+index 4f17b1c..84e5210 100644
+--- a/hwc/HwcLayer.h
++++ b/hwc/HwcLayer.h
+@@ -146,6 +146,10 @@ class HwcLayer {
+  public:
+   void InvalidateBuffer();
+   bool IsLayerUsableAsDevice() const;
++  /* OpenBook: a buffer is set, with or without a framebuffer for it. */
++  bool HasBuffer() const {
++    return has_buffer_set_ && layer_data_.bi.has_value();
++  }
+ };
+ 
+ }  // namespace android::drm_hwcomposer
+diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
+index 0e5d7d9..4152770 100644
+--- a/hwc3/ComposerClient.cpp
++++ b/hwc3/ComposerClient.cpp
+@@ -454,7 +454,9 @@ std::optional<DamageInfo> AidlToDamage(
+ static auto ImportFb(HwcDisplay* display,
+                      ::android::drm_hwcomposer::BufferInfo& bi)
+     -> std::shared_ptr<::android::drm_hwcomposer::DrmFbIdHandle> {
+-  if (display->IsInHeadlessMode()) {
++  /* OpenBook: in the copy mode no client buffer is shown directly, and the
++   * card may be unable to import one at all. */
++  if (display->IsInHeadlessMode() || display->CopiesToDumbBuffers()) {
+     return nullptr;
+   }
+   return display->GetPipe().importer->GetOrCreateFbId(&bi);
+diff --git a/utils/properties.cpp b/utils/properties.cpp
+index f8063a9..c108add 100644
+--- a/utils/properties.cpp
++++ b/utils/properties.cpp
+@@ -92,6 +92,14 @@ auto Properties::ForceP3Support() -> bool {
+   return (property_get_bool("vendor.hwc.drm.force_p3_support", 0) != 0);
+ }
+ 
++/**
++ * OpenBook: the copy mode (drm/DumbScanout.h). The client composes every
++ * layer, and each frame is copied into the display card's own dumb buffers.
++ */
++auto Properties::CopyToDumbBuffers() -> bool {
++  return (property_get_bool("vendor.hwc.drm.copy_to_dumb_buffers", 0) != 0);
++}
++
+ /**
+  * Determine if color pipeline feature is enabled. This uses the color pipeline
+  * plane property to configure color settings instead of color_encoding etc.
+diff --git a/utils/properties.h b/utils/properties.h
+index 1c9b182..fe16b9d 100644
+--- a/utils/properties.h
++++ b/utils/properties.h
+@@ -40,6 +40,7 @@ class Properties {
+   static auto DropDrmMasterAfterInit() -> bool;
+   static auto ForcedHolePunchingEnabled() -> bool;
+   static auto ForceP3Support() -> bool;
++  static auto CopyToDumbBuffers() -> bool;
+ };
+ 
+ }  // namespace android::drm_hwcomposer

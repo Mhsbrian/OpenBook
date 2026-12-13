@@ -10,4 +10,6 @@ vendor.hwc.drm.device                  u:object_r:vendor_anybook_gpu_pin_prop:s0
 vendor.minigbm.render_node             u:object_r:vendor_anybook_gpu_pin_prop:s0 exact string
 # ANAL-546: gralloc on the system dma-buf heap instead of a DRM node (hal=efifb), set by the same step.
 vendor.minigbm.dma_heap                u:object_r:vendor_anybook_gpu_pin_prop:s0 exact string
+# ANAL-547: the composer's copy mode (drm_hwcomposer patch 0004). A pin, read by the composer when it starts.
+vendor.hwc.drm.copy_to_dumb_buffers    u:object_r:vendor_anybook_gpu_pin_prop:s0 exact bool
 vendor.hwc.openbook.first_present      u:object_r:vendor_anybook_hwc_report_prop:s0 exact string
