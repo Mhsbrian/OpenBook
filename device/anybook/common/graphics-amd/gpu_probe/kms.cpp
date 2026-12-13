@@ -46,8 +46,61 @@ std::string ConnectorName(uint32_t type, uint32_t id) {
     return std::string(type < count ? kTypes[type] : "Unknown") + "-" + std::to_string(id);
 }
 
-// How often the list of connectors is asked for before a list that keeps growing counts as no answer.
+// How often a list is asked for before one that keeps growing counts as no answer.
 constexpr int kListReads = 4;
+// No monitor has this many modes: a count above it is a driver's mistake, and no room is made for it.
+constexpr uint32_t kMaxModes = 1024;
+
+// The modes of connector ID, of which the call before said there are COUNT (not 0). Unlike the lists of IDs, the
+// kernel copies a connector's modes only when all of them fit (drm_mode_getconnector()), and returns the real count
+// either way. So the room is the count of the call before, and an answer that reports more than its room has put
+// nothing in it: that is asked again with the new count, and never looked at. *CONN is the last answer, *MODES the
+// whole list, empty if the output lost its modes meanwhile. Returns what failed, or null.
+const char* ReadModes(int fd, uint32_t id, uint32_t count, drm_mode_get_connector* conn,
+                      std::vector<drm_mode_modeinfo>* modes) {
+    for (int read = 0; read < kListReads; read++) {
+        if (count > kMaxModes) break;
+        modes->assign(count, drm_mode_modeinfo{});
+        *conn = {};
+        conn->connector_id = id;
+        conn->count_modes = count;
+        conn->modes_ptr = reinterpret_cast<uintptr_t>(modes->data());
+        if (Ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, conn)) {
+            modes->clear();
+            return "no-connector";
+        }
+        if (conn->count_modes <= count) {
+            modes->resize(conn->count_modes);
+            return nullptr;
+        }
+        count = conn->count_modes;
+    }
+    modes->clear();
+    return count > kMaxModes ? "too-many-modes" : "modes-changed";
+}
+
+// The formats of plane ID. The kernel copies them as it copies modes, all or none (drm_mode_getplane()): the count
+// first, then the list, and a list whose count changed between the two is no answer (*FORMATS empty). False when
+// the call fails.
+bool ReadFormats(int fd, uint32_t id, std::vector<uint32_t>* formats) {
+    formats->clear();
+    for (int read = 0; read < 2; read++) {
+        drm_mode_get_plane plane = {};
+        plane.plane_id = id;
+        plane.count_format_types = formats->size();
+        plane.format_type_ptr = reinterpret_cast<uintptr_t>(formats->data());
+        if (Ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) {
+            formats->clear();
+            return false;
+        }
+        if (read == 0) {
+            formats->assign(plane.count_format_types, 0);
+        } else if (plane.count_format_types != formats->size()) {
+            formats->clear();
+        }
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -152,18 +205,15 @@ KmsFacts ReadKms(const std::string& node) {
     drm_mode_get_connector conn = {};
     conn.connector_id = connectors[0];
     if (Ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn)) return fail("no-connector");
-    drm_mode_modeinfo modes[32];
-    const uint32_t count = conn.count_modes < 32 ? conn.count_modes : 32;
-    if (count) {
-        conn = {};
-        conn.connector_id = connectors[0];
-        conn.count_modes = count;
-        conn.modes_ptr = reinterpret_cast<uintptr_t>(modes);
-        if (Ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn)) return fail("no-connector");
+    std::vector<drm_mode_modeinfo> modes;
+    if (conn.count_modes) {
+        if (const char* error = ReadModes(fd, connectors[0], conn.count_modes, &conn, &modes)) return fail(error);
+    }
+    if (!modes.empty()) {
         k.width = modes[0].hdisplay;
         k.height = modes[0].vdisplay;
     }
-    k.modes = count;
+    k.modes = modes.size();
     k.connected = conn.connection == 1;  // DRM_MODE_CONNECTED
 
     uint32_t planes[8];
@@ -171,13 +221,7 @@ KmsFacts ReadKms(const std::string& node) {
     pres.count_planes = 8;
     pres.plane_id_ptr = reinterpret_cast<uintptr_t>(planes);
     if (Ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres) || pres.count_planes < 1) return fail("no-plane");
-    uint32_t formats[64];
-    drm_mode_get_plane plane = {};
-    plane.plane_id = planes[0];
-    plane.count_format_types = 64;
-    plane.format_type_ptr = reinterpret_cast<uintptr_t>(formats);
-    if (Ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) return fail("no-plane");
-    for (uint32_t i = 0; i < plane.count_format_types && i < 64; i++) k.formats.push_back(formats[i]);
+    if (!ReadFormats(fd, planes[0], &k.formats)) return fail("no-plane");
 
     close(fd);
     return k;
@@ -274,15 +318,10 @@ KmsFacts ReadCardKms(const std::string& node) {
         if (conn.connection != 1) continue;  // DRM_MODE_CONNECTED
         k.connected = true;
         if (k.modes || !conn.count_modes) continue;
-        drm_mode_modeinfo modes[64];
-        const uint32_t count = conn.count_modes < 64 ? conn.count_modes : 64;
-        conn = {};
-        conn.connector_id = id;
-        conn.count_modes = count;
-        conn.modes_ptr = reinterpret_cast<uintptr_t>(modes);
-        if (Ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn)) return fail("no-connector");
-        if (conn.connection != 1 || !conn.count_modes) continue;  // unplugged between the two calls
-        k.modes = conn.count_modes < count ? conn.count_modes : count;
+        std::vector<drm_mode_modeinfo> modes;
+        if (const char* error = ReadModes(fd, id, conn.count_modes, &conn, &modes)) return fail(error);
+        if (conn.connection != 1 || modes.empty()) continue;  // unplugged between the calls
+        k.modes = modes.size();
         k.width = modes[0].hdisplay;
         k.height = modes[0].vdisplay;
     }
@@ -304,18 +343,7 @@ KmsFacts ReadCardKms(const std::string& node) {
     for (const uint32_t id : planes) {
         if (!IsPrimaryPlane(fd, id, &type_prop)) continue;
         std::vector<uint32_t> formats;
-        for (int read = 0; read < 2; read++) {
-            drm_mode_get_plane plane = {};
-            plane.plane_id = id;
-            plane.count_format_types = formats.size();
-            plane.format_type_ptr = reinterpret_cast<uintptr_t>(formats.data());
-            if (Ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) return fail("no-plane");
-            if (read == 0) {
-                formats.resize(plane.count_format_types);
-            } else if (plane.count_format_types != formats.size()) {
-                formats.clear();  // the list changed between the two calls: not an answer
-            }
-        }
+        if (!ReadFormats(fd, id, &formats)) return fail("no-plane");
         for (const uint32_t f : formats) {
             if (std::find(k.formats.begin(), k.formats.end(), f) == k.formats.end()) k.formats.push_back(f);
         }

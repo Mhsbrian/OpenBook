@@ -23,6 +23,7 @@ trap 'rm -rf "$W"' EXIT
   "$P/kms_read_test.cpp" "$P/kms.cpp" "$S/gfx_select.cpp" -Wl,--wrap=ioctl -o "$W/kms-read-test"
 "$W/kms-read-test"
 # The read of the card NVIDIA's driver makes (ReadCardKms(), ANAL-547), against its own stand-in.
-"$CXX" -std=c++20 -O0 -U_FORTIFY_SOURCE -Wall -Werror -DANYBOOK_GPU_PROBE_KMS -I "$P" -I "$S" \
-  "$P/kms_card_test.cpp" "$P/kms.cpp" -Wl,--wrap=ioctl -o "$W/kms-card-test"
+# Locals nobody wrote hold a pattern, not whatever was on the stack: a read of memory the kernel did not fill shows.
+"$CXX" -std=c++20 -O0 -U_FORTIFY_SOURCE -Wall -Werror -ftrivial-auto-var-init=pattern -DANYBOOK_GPU_PROBE_KMS \
+  -I "$P" -I "$S" "$P/kms_card_test.cpp" "$P/kms.cpp" -Wl,--wrap=ioctl -o "$W/kms-card-test"
 "$W/kms-card-test"

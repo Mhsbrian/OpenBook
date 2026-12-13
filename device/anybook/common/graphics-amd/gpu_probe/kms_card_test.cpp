@@ -3,9 +3,10 @@
 //
 // Host test of ReadCardKms() in kms.cpp (ANAL-547): the code that asks the card NVIDIA's driver made for its
 // outputs, modes and plane formats, run against a stand-in for the kernel, and of what CheckNvidiaKms() makes of
-// the answer. The linker hands every ioctl() of this program to the model below (-Wl,--wrap=ioctl); the node that
-// is opened is /dev/null, so no GPU is touched. The model answers as the kernel does: a list is copied only as far
-// as there is room, a plane's formats only if all of them fit, and the real count always comes back.
+// the answer. ReadKms(), the same read for the firmware's framebuffer, gets the cases its lists need. The linker hands every ioctl() of this program to the model below (-Wl,--wrap=ioctl); the node that
+// is opened is /dev/null, so no GPU is touched. The model answers as the kernel does: a list of IDs or properties
+// is copied only as far as there is room, a connector's modes and a plane's formats only if all of them fit
+// (drm_mode_getconnector(), drm_mode_getplane()), and the real count always comes back.
 // tests/graphics/kms-read-test.sh builds and runs it. No NVIDIA card has answered these calls for this test.
 
 #include "gpu_probe.h"
@@ -43,7 +44,15 @@ struct Model {
     std::vector<Conn> conns;
     std::vector<Plane> planes;
     unsigned long fails = 0;  // this request fails with EIO
+    // How many of its modes a connector has at its 1st, 2nd, ... GETCONNECTOR (the last entry from then on); empty:
+    // all of them, always. A list that changes between the count and the read.
+    std::vector<size_t> mode_counts;
+    int unplugged_from = -1;  // from this GETCONNECTOR on, every output is disconnected and has no modes
+    bool stale_modes = false;  // ... but still lists the modes it had
+    std::vector<size_t> format_counts;  // the same for a plane's formats, by GETPLANE
     int calls = 0;
+    int connector_calls = 0;
+    int plane_calls = 0;
 } model;
 
 template <typename T>
@@ -81,14 +90,23 @@ int Answer(unsigned long request, void* arg) {
         auto* c = static_cast<drm_mode_get_connector*>(arg);
         for (const Conn& k : model.conns) {
             if (k.id != c->connector_id) continue;
+            const int call = model.connector_calls++;
+            const bool unplugged = model.unplugged_from >= 0 && call >= model.unplugged_from;
+            size_t count = k.modes.size();
+            if (!model.mode_counts.empty()) {
+                const size_t at = static_cast<size_t>(call) < model.mode_counts.size() ? call : model.mode_counts.size() - 1;
+                if (model.mode_counts[at] < count) count = model.mode_counts[at];
+            }
+            if (unplugged && !model.stale_modes) count = 0;
             auto* out = reinterpret_cast<drm_mode_modeinfo*>(static_cast<uintptr_t>(c->modes_ptr));
-            for (uint32_t i = 0; i < k.modes.size() && i < c->count_modes; i++) {
+            // All of them or none: with less room than modes the kernel copies nothing.
+            for (size_t i = 0; c->count_modes >= count && i < count; i++) {
                 out[i] = {};
                 out[i].hdisplay = k.modes[i].first;
                 out[i].vdisplay = k.modes[i].second;
             }
-            c->count_modes = k.modes.size();
-            c->connection = k.connection;
+            c->count_modes = count;
+            c->connection = unplugged ? 2 : k.connection;
             c->connector_type = DRM_MODE_CONNECTOR_DisplayPort;
             c->connector_type_id = k.id;
             return 0;
@@ -108,8 +126,15 @@ int Answer(unsigned long request, void* arg) {
         auto* g = static_cast<drm_mode_get_plane*>(arg);
         for (const Plane& p : model.planes) {
             if (p.id != g->plane_id) continue;
-            if (g->count_format_types >= p.formats.size()) CopyList(g->format_type_ptr, p.formats.size(), p.formats);
-            g->count_format_types = p.formats.size();
+            const size_t call = model.plane_calls++;
+            size_t count = p.formats.size();
+            if (!model.format_counts.empty()) {
+                const size_t at = call < model.format_counts.size() ? call : model.format_counts.size() - 1;
+                if (model.format_counts[at] < count) count = model.format_counts[at];
+            }
+            // All of them or none, as with modes.
+            if (g->count_format_types >= count) CopyList(g->format_type_ptr, count, p.formats);
+            g->count_format_types = count;
             return 0;
         }
         errno = ENOENT;
@@ -146,10 +171,32 @@ int Answer(unsigned long request, void* arg) {
 
 int failures = 0;
 
+std::string Facts(const gp::KmsFacts& k);
+
 // "connected 3840x2160 modes=2 crtcs=4 outputs=4 formats=3" or "error=...", then what CheckNvidiaKms() says.
 void Run(const char* name, const Model& m, const std::string& want_facts, const std::string& want_check) {
     model = m;
     const gp::KmsFacts k = gp::ReadCardKms("/dev/null");
+    const std::string facts = Facts(k);
+    const std::string check = gp::CheckNvidiaKms(k);
+    const bool ok = facts == want_facts && check == want_check;
+    if (!ok) failures++;
+    auto word = [](const std::string& c) { return c.empty() ? "passes" : c.c_str(); };
+    printf("    %s %s (%s; check: %s)\n", ok ? "ok  " : "FAIL", name, facts.c_str(), word(check));
+    if (!ok) printf("         expected (%s; check: %s)\n", want_facts.c_str(), word(want_check));
+}
+
+// The same for ReadKms(), the read of the firmware's framebuffer: one CRTC, one output, its first plane.
+void RunFirmware(const char* name, const Model& m, const std::string& want_facts) {
+    model = m;
+    const std::string facts = Facts(gp::ReadKms("/dev/null"));
+    const bool ok = facts == want_facts;
+    if (!ok) failures++;
+    printf("    %s firmware-fb-%s (%s)\n", ok ? "ok  " : "FAIL", name, facts.c_str());
+    if (!ok) printf("         expected (%s)\n", want_facts.c_str());
+}
+
+std::string Facts(const gp::KmsFacts& k) {
     std::string facts;
     if (!k.error.empty()) {
         facts = "error=" + k.error;
@@ -158,12 +205,7 @@ void Run(const char* name, const Model& m, const std::string& want_facts, const 
                 std::to_string(k.height) + " modes=" + std::to_string(k.modes) + " crtcs=" + std::to_string(k.crtcs) +
                 " outputs=" + std::to_string(k.connectors) + " formats=" + std::to_string(k.formats.size());
     }
-    const std::string check = gp::CheckNvidiaKms(k);
-    const bool ok = facts == want_facts && check == want_check;
-    if (!ok) failures++;
-    auto word = [](const std::string& c) { return c.empty() ? "passes" : c.c_str(); };
-    printf("    %s %s (%s; check: %s)\n", ok ? "ok  " : "FAIL", name, facts.c_str(), word(check));
-    if (!ok) printf("         expected (%s; check: %s)\n", want_facts.c_str(), word(want_check));
+    return facts;
 }
 
 }  // namespace
@@ -214,6 +256,11 @@ int main() {
         "nvidia-no-rgb32");
     Run("xrgb-is-enough", {.conns = {dp2_4k}, .planes = {{100, 1, {kRg16, kXr24}}}},
         "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=2", "");
+    // A plane's formats changed between the count and the read: what came is not taken for its formats.
+    Run("formats-grew", {.conns = {dp2_4k}, .planes = {{100, 1, {kXr24, kAr24, kAb24}}}, .format_counts = {1, 3}},
+        "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=0", "nvidia-no-rgb32");
+    Run("formats-shrank", {.conns = {dp2_4k}, .planes = {{100, 1, {kXr24, kAr24, kAb24}}}, .format_counts = {3, 1}},
+        "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=0", "nvidia-no-rgb32");
     // The first plane without a type must not hide the others.
     Run("a-primary-plane-after-one-without-a-type",
         {.conns = {dp2_4k}, .planes = {{100, -1, {kRg16}}, {101, 2, {kAr24}}, {102, 1, {kAb24}}}},
@@ -227,11 +274,31 @@ int main() {
     big.planes.push_back({300, 1, {kAb24}});
     big.crtcs = 12;
     Run("long-lists", big, "connected 2560x1440 modes=1 crtcs=12 outputs=12 formats=1", "");
-    // A mode list longer than the reader's room still gives the first mode.
+    // A long mode list is read whole: the kernel gives no part of one.
     Conn many = {11, 1, {}};
     for (int i = 0; i < 100; i++) many.modes.push_back({3840 - i, 2160});
     Run("a-hundred-modes", {.conns = {many}, .planes = planes},
-        "connected 3840x2160 modes=64 crtcs=4 outputs=1 formats=3", "");
+        "connected 3840x2160 modes=100 crtcs=4 outputs=1 formats=3", "");
+    // The mode list changes between the count and the read. It grew: the kernel copied nothing into the room of the
+    // old count, and the list is asked for again.
+    Run("mode-list-grew", {.conns = {many}, .planes = planes, .mode_counts = {1, 2}},
+        "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=3", "");
+    Run("mode-list-grew-twice", {.conns = {many}, .planes = planes, .mode_counts = {1, 70, 100}},
+        "connected 3840x2160 modes=100 crtcs=4 outputs=1 formats=3", "");
+    // It grows with every call: nothing was ever copied, and nothing is taken for a mode.
+    Run("mode-list-keeps-growing", {.conns = {many}, .planes = planes, .mode_counts = {1, 2, 3, 4, 5, 6}},
+        "error=modes-changed", "nvidia-modes-changed");
+    Run("mode-list-shrank", {.conns = {many}, .planes = planes, .mode_counts = {3, 2}},
+        "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=3", "");
+    Run("unplugged-between-the-count-and-the-read", {.conns = {dp2_4k}, .planes = planes, .unplugged_from = 1},
+        "connected 0x0 modes=0 crtcs=4 outputs=1 formats=3", "nvidia-no-mode");
+    Run("unplugged-with-its-old-modes-still-listed",
+        {.conns = {dp2_4k}, .planes = planes, .unplugged_from = 1, .stale_modes = true},
+        "connected 0x0 modes=0 crtcs=4 outputs=1 formats=3", "nvidia-no-mode");
+    Conn absurd = {11, 1, {}};
+    for (int i = 0; i < 1025; i++) absurd.modes.push_back({1920, 1080});
+    Run("more-modes-than-any-monitor-has", {.conns = {absurd}, .planes = planes}, "error=too-many-modes",
+        "nvidia-too-many-modes");
 
     Run("another-driver", {.driver = "simpledrm", .conns = {dp2_4k}, .planes = planes},
         "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=3", "nvidia-other-driver");
@@ -248,6 +315,28 @@ int main() {
     // A plane whose properties cannot be read is not a primary plane; the others still count.
     Run("properties-not-readable", {.conns = {dp2_4k}, .planes = planes, .fails = DRM_IOCTL_MODE_OBJ_GETPROPERTIES},
         "connected 3840x2160 modes=2 crtcs=4 outputs=1 formats=0", "nvidia-no-rgb32");
+
+    // ReadKms(): the firmware's framebuffer as a card. The same rules for its mode list and its plane's formats.
+    const Conn panel = {31, 1, {{2880, 1800}}};
+    const std::vector<Plane> one_plane = {{100, 1, {kXr24, kAr24}}};
+    RunFirmware("one-mode", {.driver = "efidrm", .crtcs = 1, .conns = {panel}, .planes = one_plane},
+                "connected 2880x1800 modes=1 crtcs=1 outputs=1 formats=2");
+    RunFirmware("a-hundred-modes", {.driver = "efidrm", .crtcs = 1, .conns = {many}, .planes = one_plane},
+                "connected 3840x2160 modes=100 crtcs=1 outputs=1 formats=2");
+    RunFirmware("mode-list-grew",
+                {.driver = "efidrm", .crtcs = 1, .conns = {many}, .planes = one_plane, .mode_counts = {1, 2}},
+                "connected 3840x2160 modes=2 crtcs=1 outputs=1 formats=2");
+    RunFirmware("mode-list-keeps-growing",
+                {.driver = "efidrm", .crtcs = 1, .conns = {many}, .planes = one_plane,
+                 .mode_counts = {1, 2, 3, 4, 5, 6}},
+                "error=modes-changed");
+    Plane wide = {100, 1, {}};
+    for (uint32_t i = 0; i < 70; i++) wide.formats.push_back(i == 69 ? kXr24 : kRg16 + i);
+    RunFirmware("seventy-formats", {.driver = "efidrm", .crtcs = 1, .conns = {panel}, .planes = {wide}},
+                "connected 2880x1800 modes=1 crtcs=1 outputs=1 formats=70");
+    RunFirmware("two-outputs-are-not-a-firmware-fb",
+                {.driver = "efidrm", .crtcs = 1, .conns = {panel, dp1_off}, .planes = one_plane},
+                "not-connected 0x0 modes=0 crtcs=1 outputs=2 formats=0");
 
     if (failures) {
         printf("kms-card-test: %d case(s) failed\n", failures);
