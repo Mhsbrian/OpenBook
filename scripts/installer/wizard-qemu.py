@@ -30,7 +30,8 @@ Firmware boot entries (efivarfs, S11; wizard-qemu.sh runs these after install or
                     Up (the last item) and Enter start it, and Android boots from the new partitions. Then BootNext
                     is pointed at OpenBook's entry (a test step).
   alongside-boot    the same disk and NVRAM again: the firmware starts OpenBook once through BootNext.
-The stick boots a test entry at 2880x1800 with density 240 (the G14's panel and scaling), virtio-vga.
+The stick boots a test entry at 2880x1800 with density 240 (the G14's panel and scaling), virtio-vga; with
+OPENBOOK_WIZARD_SCREEN=small (wizard-qemu.sh) its own VM entry: 1280x800 at density 160 on QEMU's standard VGA.
 
 usage: wizard-qemu.py expect CASE OUT.json [--target BY-ID] [--small BY-ID] [--model MODEL] [--win JSON]
        wizard-qemu.py mkwin OUT.img                                              the Windows-like disk (JSON facts)
@@ -284,12 +285,17 @@ def expect(case, target, model, win=None, small=None):
         s += to_disk()
         s += [{"pause": 3}]
         s += shot("2-disk")
+        s += section("SCREEN", "wm size; wm density")
         s += section("DISK-UI", "uitext")
         # No layout is chosen for the person, so Continue is off: tapping where it is changes nothing.
         s += tap("Continue", 5)
         s += section("DISK-UI-CONTINUE", "uitext")
         s += tap(model + ", 18.1", 2)
-        s += tap("Erase disk and install", 2)
+        # The layout by keyboard: Tab to it and Enter (the install case taps it).
+        s += [{"send": "focusto 'Erase disk and install'\n"}, {"wait": r"@@FOCUSED\[", "timeout": 240}, {"wait": PROMPT, "timeout": 30}]
+        s += send("input keyevent 66", 30)
+        s += [{"pause": 2}]
+        s += section("DISK-UI-CHOSEN", "uitext")
         s += shot("2-disk-erase")
         s += tap("Continue", 5)
         s += wait_ui(f"Erase {model}?", 90)
@@ -422,9 +428,11 @@ def expect(case, target, model, win=None, small=None):
     return s
 
 
-def control(dump, text):
+def control(dump, text, clickable=True):
     """In a `uitext` dump: the states of the control labelled TEXT. Compose gives a button's label a node of its own,
-    so this is the smallest clickable node around that label (or the label's own node, when it is the control)."""
+    so this is the smallest clickable node around that label (or the label's own node, when it is the control).
+    CLICKABLE=False takes the smallest node around the label whatever it says: a chosen segmented button is checked
+    and no longer clickable."""
     def parse(line):
         m = re.match(r"T\[(.*)\] D\[(.*)\] checked=(\w+) clickable=(\w+) enabled=(\w+) focused=(\w+) selected=(\w+) "
                      r"B\[(\d+),(\d+)\]\[(\d+),(\d+)\]$", line)
@@ -435,8 +443,8 @@ def control(dump, text):
     if not label:
         return {}
     x1, y1, x2, y2 = label["box"]
-    around = [n for n in nodes if n["clickable"] == "true" and n["box"][0] <= x1 and n["box"][1] <= y1 and
-              n["box"][2] >= x2 and n["box"][3] >= y2]
+    around = [n for n in nodes if (n["clickable"] == "true" if clickable else n is not label) and
+              n["box"][0] <= x1 and n["box"][1] <= y1 and n["box"][2] >= x2 and n["box"][3] >= y2]
     return min(around, key=lambda n: (n["box"][2] - n["box"][0]) * (n["box"][3] - n["box"][1]), default=label)
 
 
@@ -527,6 +535,20 @@ def check(a):
             control(du, "Erase disk and install").get("checked") == "false" and control(du, "Continue").get("enabled") == "false" and
             "T[Where should OpenBook live?]" in dc and "T[Erase QEMU" not in dc,
             {"layout": control(du, "Erase disk and install"), "continue": control(du, "Continue")})
+        # Two disks and the stick fill a 1280x800 page: the choice Continue waits for must not be under the fold.
+        lay, alo, cont = (control(du, t) for t in ("Erase disk and install", "Install alongside", "Continue"))
+        scr = re.search(r"Physical size: (\d+)x(\d+)\s+Physical density: (\d+)", sec.get("SCREEN", ""))
+        chk("dryrun", "Disk: both layouts are on screen before any scrolling, above Continue"
+            + (" ({}x{}, density {})".format(*scr.groups()) if scr else ""),
+            bool(scr) and all(n.get("clickable") == "true" for n in (lay, alo, cont)) and
+            max(lay["box"][3], alo["box"][3]) <= cont["box"][1] <= int(scr.group(2)),
+            {"screen": sec.get("SCREEN", "").split("\n")[:2], "whole": lay.get("box"), "alongside": alo.get("box"),
+             "continue": cont.get("box")})
+        dk = sec.get("DISK-UI-CHOSEN", "")
+        chosen = control(dk, "Erase disk and install", clickable=False)
+        chk("dryrun", "Disk: the layout is chosen by keyboard (Tab to it, Enter), and Continue comes on",
+            chosen.get("focused") == "true" and chosen.get("checked") == "true" and
+            control(dk, "Continue").get("enabled") == "true", {"layout": chosen, "continue": control(dk, "Continue")})
         cu = sec.get("CONFIRM-UI", "")
         btn = [l for l in cu.splitlines() if l.startswith("T[Erase and install]")]
         chk("dryrun", "Confirm: the disk's identity, \"No partitions were found\", the deletion warning and the named button",

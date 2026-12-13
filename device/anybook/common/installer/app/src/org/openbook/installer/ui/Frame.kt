@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -85,6 +88,8 @@ fun WindowFitProvider(content: @Composable () -> Unit) {
 /**
  * The frame of every screen: the step rail on the left, with Help; on the right the headline (under an overline and
  * above a lede, where a screen has them), scrollable content, and the action row, which always stays visible.
+ * [pinned] sits between the two and stays visible as well: it is for what the action row waits for, so a small screen
+ * or a long list can't put it out of sight.
  */
 @Composable
 fun WizardScaffold(
@@ -96,6 +101,7 @@ fun WizardScaffold(
     lede: String? = null,
     actionsLeading: @Composable FlowRowScope.() -> Unit = {},
     actionsTrailing: @Composable RowScope.() -> Unit = {},
+    pinned: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val fit = LocalWindowFit.current
@@ -107,6 +113,7 @@ fun WizardScaffold(
             lede = lede,
             actionsLeading = actionsLeading,
             actionsTrailing = actionsTrailing,
+            pinned = pinned,
             modifier = Modifier.weight(1f).fillMaxHeight(),
             content = content,
         )
@@ -123,18 +130,22 @@ private fun ContentColumn(
     modifier: Modifier = Modifier,
     actionsLeading: @Composable FlowRowScope.() -> Unit = {},
     actionsTrailing: @Composable RowScope.() -> Unit = {},
+    pinned: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val fit = LocalWindowFit.current
     val hPad: Dp = if (fit.compact) 32.dp else 56.dp
+    val maxWidth = if (fit.wide) 1280.dp else Dp.Unspecified
+    val scroll = rememberScrollState()
     Column(modifier.padding(start = hPad, end = hPad, top = if (fit.compact) 28.dp else 40.dp, bottom = 24.dp)) {
         Column(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .scrollbar(scroll)
+                .verticalScroll(scroll),
         ) {
-            Column(Modifier.widthIn(max = if (fit.wide) 1280.dp else Dp.Unspecified)) {
+            Column(Modifier.widthIn(max = maxWidth)) {
                 if (overline.isNotEmpty()) {
                     Text(
                         overline,
@@ -162,6 +173,20 @@ private fun ContentColumn(
                 content()
             }
         }
+        if (pinned != null) {
+            // A line above it while more of the page is under it.
+            val line = MaterialTheme.colorScheme.outlineVariant
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (scroll.canScrollForward) drawLine(line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
+                    }
+                    .padding(top = 14.dp)
+                    .widthIn(max = maxWidth),
+                content = pinned,
+            )
+        }
         Row(
             Modifier.fillMaxWidth().padding(top = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -177,6 +202,24 @@ private fun ContentColumn(
                 actionsTrailing()
             }
         }
+    }
+}
+
+/**
+ * A scrollbar for a column that scrolls, drawn in the margin to its right and only while the column has more than
+ * fits: without it nothing on a small screen says that a page goes on. Goes before `verticalScroll`.
+ */
+@Composable
+private fun Modifier.scrollbar(state: ScrollState): Modifier {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    return drawWithContent {
+        drawContent()
+        val hidden = state.maxValue
+        if (hidden <= 0 || hidden == Int.MAX_VALUE) return@drawWithContent
+        val w = 5.dp.toPx()
+        val h = (size.height * size.height / (size.height + hidden)).coerceAtLeast(32.dp.toPx())
+        val y = (size.height - h) * state.value / hidden
+        drawRoundRect(color, Offset(size.width + 12.dp.toPx(), y), Size(w, h), CornerRadius(w / 2f))
     }
 }
 

@@ -87,7 +87,8 @@ The installer opens by itself on the live session. It has five screens:
    of its serial number (of its disk ID when it has no serial number), with a bar of what is on it. The stick you
    booted from shows **In use**, has no bar and can't be picked. A disk the system does not fit on shows **Can't be
    used** and gives both numbers: "Too small: OpenBook needs 18.1 GB, this disk has 16.0 GB". Pick a disk, then
-   choose how to install. Neither way is chosen for you, and your choice is cleared when you pick another disk.
+   choose how to install: the two ways are at the bottom of the page, above **Back** and **Continue**. Neither way
+   is chosen for you, and your choice is cleared when you pick another disk.
    - **Erase disk and install** uses the whole disk. Everything on it is erased.
    - **Install alongside** uses the largest free space. Existing partitions are not touched. Too little space reads
      "Not enough free space: OpenBook needs 18.1 GB, the largest free space is 9.5 GB".

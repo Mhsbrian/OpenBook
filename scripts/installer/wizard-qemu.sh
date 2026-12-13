@@ -4,6 +4,8 @@
 # describes the cases): dryrun and install from a copy of the live stick onto a blank 17,240 MiB virtual NVMe disk
 # (the smallest the layout fits on; dryrun adds a 16 GiB one, which is refused), then the installed disk booted alone (installed: unchanged, screenshots; console: a copy with a serial console
 # entry). The stick boots a test entry at the G14's 2880x1800 with density 240 on virtio-vga, SELinux enforcing.
+# OPENBOOK_WIZARD_SCREEN=small runs the same cases on the stick's own VM entry instead: 1280x800 at density 160 on
+# QEMU's standard VGA, so the firmware's framebuffer and no GPU driver. Run both: a page that fits the G14 may not fit.
 # Results: <data dir>/logs/installer/RUN/<case>/ (serial.log, shot-*.png, sections/) and RUN/results.json + SUMMARY.md.
 #
 # Firmware boot entries (efivarfs, S11): nvram-boot boots a copy of the installed disk with EFI/BOOT/BOOTX64.EFI
@@ -25,7 +27,11 @@ CASES=${*:-dryrun install installed console}
 Q=$A/installer/qemu/$RUN; L=$A/logs/installer/$RUN
 mkdir -p "$Q" "$L"
 ESP_OFF=$(python3 -c 'import json,sys; print(next(p["start"] for p in json.load(open(sys.argv[1]))["partitions"] if p["name"]=="EFI") * 512)' "$IMG.json")
-GPU=(--gpu virtio-vga,xres=2880,yres=1800 --usb-input --tpm)
+case ${OPENBOOK_WIZARD_SCREEN:-g14} in
+  g14) GPU=(--gpu virtio-vga,xres=2880,yres=1800 --usb-input --tpm); ENTRY=openbook-vm240.conf ;;
+  small) GPU=(--usb-input --tpm); ENTRY=openbook-vm.conf ;;
+  *) echo "OPENBOOK_WIZARD_SCREEN: g14 or small" >&2; exit 1 ;;
+esac
 has() { case " $CASES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 EXPECT_ARGS=()
 run_case() {  # CASE TIMEOUT [qemu-run args...]
@@ -47,7 +53,8 @@ fetch_shots() {  # CASE
                 mdeltree -i '$Q/stick.img@@$ESP_OFF' ::/openbook/shots" || echo "no screenshots on the stick for $1" >&2
 }
 
-# The stick: a 16 GiB copy whose default entry is the image's VM entry at density 240 (and the serial console).
+# The stick: a 16 GiB copy whose default entry is the image's VM entry (the serial console), at density 240 unless
+# the small screen was asked for.
 if has dryrun || has install; then
   if has dryrun; then
     rm -f "$Q/stick.img" "$Q/stick.vars" "$Q/dryrun-nvme.img"
@@ -60,7 +67,7 @@ if has dryrun || has install; then
       mcopy -n -o -i 'stick.img@@$ESP_OFF' ::/loader/entries/openbook-vm.conf vm.conf
       sed -e 's/^title .*/title OpenBook - wizard test (2880x1800, density 240, serial console)/' \
           -e 's/^sort-key .*/sort-key openbook-9/' -e 's/bootconfig-vm.img/bootconfig-vm240.img/' vm.conf > openbook-vm240.conf
-      printf 'timeout 0\ndefault openbook-vm240.conf\nconsole-mode keep\neditor no\n' > loader.conf
+      printf 'timeout 0\ndefault $ENTRY\nconsole-mode keep\neditor no\n' > loader.conf
       mcopy -o -i 'stick.img@@$ESP_OFF' bootconfig-vm240.img ::/openbook/a/bootconfig-vm240.img
       mcopy -o -i 'stick.img@@$ESP_OFF' openbook-vm240.conf ::/loader/entries/openbook-vm240.conf
       mcopy -o -i 'stick.img@@$ESP_OFF' loader.conf ::/loader/loader.conf"

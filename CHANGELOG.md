@@ -8,18 +8,6 @@ use. The first target is the ASUS ROG Zephyrus G14 (2025, GA403WR).
 
 ## Unreleased
 
-### Changed
-
-- **The installer has five screens: Start, Disk, Confirm, Install and Done.** The language and keyboard screen and the
-  hardware check are gone. OpenBook setup asks for the language and the keyboard on the first start, and "Save report
-  to USB" is in Help, on every screen.
-  - A disk is refused only when OpenBook does not fit on it: about 18 GB, where it was 64 GB. The message gives both
-    numbers.
-  - Nothing is typed to confirm. You choose "Erase disk and install" yourself, and confirm it on a screen that names
-    the disk.
-  - A whole-disk install is no longer refused on a low battery: the Confirm screen asks for the charger instead.
-    Installing alongside another system still needs the charger or 50 % charge.
-
 ## [0.1.0-preview.5] - candidate
 
 Not published yet. This section describes the candidate that is being built and tested from `main`.
@@ -61,6 +49,8 @@ files with a list, and each item below says which.
     before anything is written.
   - A whole-disk install is no longer refused on battery; a low battery gets one line asking for the charger.
   - The language and keyboard are asked once, by setup, when the installed system first starts.
+  - The two ways to install stay on screen, above Back and Continue, however many disks are listed, and a page
+    longer than the screen shows a scrollbar. Checked in VMs at 1280×800 and 2880×1800.
 - **A new kernel build on every PC,** the G14 included. It keeps the firmware's picture as a device until a graphics
   driver takes over, and carries the drivers above.
 - An NVIDIA card that shows the firmware's picture and has no driver bound is left powered.
