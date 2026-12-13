@@ -60,9 +60,14 @@ std::string FormatFirmware(const openbook::gfx::Firmware& fw);
 std::optional<openbook::gfx::Firmware> ParseFirmware(const std::string& line);
 std::string FormatFirmwareFb(const openbook::gfx::FirmwareFb& fb);
 std::optional<openbook::gfx::FirmwareFb> ParseFirmwareFb(const std::string& line);
+// NVIDIA's driver as the display card (ANAL-547), what this image and this boot allow:
+//   nv offered=1 ga10x=1 tu10x=0 refused=-
+//   nv absent                                  not offered
+std::string FormatNvidia(const openbook::gfx::NvidiaDisplay& nv);
+std::optional<openbook::gfx::NvidiaDisplay> ParseNvidia(const std::string& line);
 
 struct Result {
-    std::string hal;     // "amdgpu", "virtio", "nouveau", "efifb" or "none"
+    std::string hal;     // "amdgpu", "virtio", "nouveau", "nvidia", "efifb" or "none"
     std::string pci_id;  // "1002:150e" for the chosen GPU, empty for "none"
     std::string driver;  // its bound driver, "unbound" if the PCI device has none yet
     std::string source;  // "drm" (bound DRM card), "pci" (display controller, no card yet) or "firmware" (efifb)
@@ -74,6 +79,7 @@ struct Result {
     std::string mode;          // the MUX state: eco, hybrid, ultimate, invalid, unknown (no MUX)
     std::string dgpu;          // absent, present, display
     std::string note;          // why a fallback was taken, empty if none
+    std::string nvidia;        // NVIDIA's driver as the display card: "chosen", why not, or empty (gfx_select.h)
 };
 
 // The KMS card and render node of the PCI function SLOT, as they appear in sysfs and under DEV (/dev/dri), waiting
@@ -92,7 +98,8 @@ bool PassedOver(const std::string& sysfs, const std::string& slot);
 // card that drives the connected panel wins. The firmware's framebuffer comes last. STAGE: gfx_select.h.
 Result Decide(const std::vector<Device>& devices, const openbook::gfx::Firmware& fw = {},
               const openbook::gfx::FirmwareFb& fb = {},
-              openbook::gfx::Stage stage = openbook::gfx::Stage::kEarly);
+              openbook::gfx::Stage stage = openbook::gfx::Stage::kEarly,
+              const openbook::gfx::NvidiaDisplay& nv = {});
 
 // A DRM card OpenBook renders on and shows a desktop from: amdgpu's or virtio-gpu's (gfx_select.h).
 bool CanDrive(const Device& d);

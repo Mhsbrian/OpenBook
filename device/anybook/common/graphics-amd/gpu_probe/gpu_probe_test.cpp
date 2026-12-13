@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <set>
 
 #include <android-base/file.h>
 #include <android-base/strings.h>
@@ -89,6 +90,7 @@ void ExpectResult(const Result& r, const Result& want) {
     EXPECT_EQ(r.mode, want.mode);
     EXPECT_EQ(r.dgpu, want.dgpu);
     EXPECT_EQ(r.note, want.note);
+    EXPECT_EQ(r.nvidia, want.nvidia);
 }
 
 // Captures from real machines (see each file's header) and synthetic corner cases. Fields: hal pci_id driver
@@ -653,6 +655,164 @@ TEST(GpuProbe, FirmwareFbLine) {
     for (const char* bad : {"fb", "fb vesa-framebuffer.0 pci=- console=0", "fb efi-framebuffer.0 console=0",
                             "fb efi-framebuffer.0 pci=- console=2", "fb efi-framebuffer.0 pci=- console=0 more"}) {
         EXPECT_FALSE(ParseFirmwareFb(bad)) << bad;
+    }
+}
+
+// NVIDIA's own driver as the display card (ANAL-547). An image that offers it, with the firmware of both families.
+const openbook::gfx::NvidiaDisplay kNvidiaOffered{.offered = true, .gsp_ga10x = true, .gsp_tu10x = true, .refused = ""};
+
+// It takes the place of the firmware's framebuffer on an NVIDIA card, at whichever stage that was the answer.
+// Same fields as above, then what was decided about NVIDIA's driver.
+TEST(GpuProbe, NvidiaDisplay) {
+    using openbook::gfx::Stage;
+    const struct {
+        const char* fixture;
+        Stage stage;
+        Result want;
+    } cases[] = {
+            // The only GPU is an NVIDIA card: decided at early init, and the same when --pin decides again.
+            {"nvidia-only-firmware-screen.txt", Stage::kEarly,
+             {"nvidia", "10de:2684", "unbound", "pci", "", "0000:01:00.0", "", "", "unknown", "display", "", "chosen"}},
+            {"nvidia-only-firmware-screen.txt", Stage::kChecked,
+             {"nvidia", "10de:2684", "unbound", "pci", "", "0000:01:00.0", "", "", "unknown", "display", "", "chosen"}},
+            // The monitor on the NVIDIA card, a Radeon with no screen beside it: early init still takes the Radeon,
+            // and --pin, which knows that nothing is connected to it, takes the card. The note is as with efifb.
+            {"desktop-radeon-nvidia.txt", Stage::kEarly,
+             {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+              "present", "no-connected-panel", ""}},
+            {"desktop-radeon-nvidia.txt", Stage::kChecked,
+             {"nvidia", "10de:2684", "unbound", "pci", "amd", "0000:01:00.0", "", "", "unknown", "display",
+              "no-monitor-on-amdgpu", "chosen"}},
+            {"radeon-unbound-nvidia.txt", Stage::kChecked,
+             {"nvidia", "10de:2684", "unbound", "pci", "amd", "0000:01:00.0", "", "", "unknown", "display",
+              "amdgpu-did-not-bind", "chosen"}},
+            // The firmware's picture is on another vendor's controller: NVIDIA's driver is not in question.
+            {"efifb-intel-nvidia-laptop.txt", Stage::kEarly,
+             {"efifb", "8086:7d55", "unbound", "firmware", "nvidia", "0000:00:02.0", "", "", "unknown", "present", "",
+              ""}},
+            {"desktop-radeon-arc.txt", Stage::kChecked,
+             {"efifb", "8086:56a0", "unbound", "firmware", "amd", "0000:03:00.0", "", "", "unknown", "absent",
+              "no-monitor-on-amdgpu", ""}},
+            // The kernel does not say which controller has the picture: not tried, and the reason is given.
+            {"efifb-no-pci-parent.txt", Stage::kEarly,
+             {"efifb", "", "unbound", "firmware", "nvidia", "", "", "", "unknown", "present", "",
+              "screen-not-located"}},
+            // A driver already has the card, or the boot messages are on its screen: as without the offer.
+            {"desktop-radeon-nvidia-bound.txt", Stage::kChecked,
+             {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+              "present", "firmware-screen-held-by-a-driver", ""}},
+            {"desktop-radeon-nvidia-boot-messages.txt", Stage::kChecked,
+             {"amdgpu", "1002:15bf", "amdgpu", "drm", "nvidia", "0000:0b:00.0", "card0", "renderD128", "unknown",
+              "present", "boot-messages-on-firmware-screen", ""}},
+            {"nvidia-only.txt", Stage::kEarly, {"none", "", "", "", "nvidia", "", "", "", "unknown", "present",
+                                                "no-display-gpu", ""}},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(std::string(c.fixture) + (c.stage == Stage::kEarly ? " early" : " checked"));
+        const Fixture f = LoadFixture(c.fixture);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, c.stage, kNvidiaOffered), c.want);
+    }
+}
+
+// Whatever refuses, the firmware's framebuffer is the answer, as it was before, and the reason is passed on.
+TEST(GpuProbe, NvidiaDisplayRefused) {
+    const Fixture f = LoadFixture("nvidia-only-firmware-screen.txt");
+    const Result efifb = Decide(f.devices, f.fw, f.fb);
+    ASSERT_EQ(efifb.hal, "efifb");
+    ASSERT_EQ(efifb.nvidia, "");
+    for (const char* why : {"tried-and-failed", "record-unreadable", "basic-display"}) {
+        SCOPED_TRACE(why);
+        openbook::gfx::NvidiaDisplay nv = kNvidiaOffered;
+        nv.refused = why;
+        Result want = efifb;
+        want.nvidia = why;
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kEarly, nv), want);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked, nv), want);
+    }
+}
+
+// The card's family decides which firmware it needs, and a card older than Turing is never tried.
+TEST(GpuProbe, NvidiaDisplayFirmware) {
+    using openbook::gfx::NvidiaGsp;
+    using openbook::gfx::NvidiaGspOf;
+    EXPECT_EQ(NvidiaGspOf(0x1b80), NvidiaGsp::kNone);   // GTX 1080 (GP104)
+    EXPECT_EQ(NvidiaGspOf(0x1d81), NvidiaGsp::kNone);   // TITAN V (GV100)
+    EXPECT_EQ(NvidiaGspOf(0x1dff), NvidiaGsp::kNone);
+    EXPECT_EQ(NvidiaGspOf(0x1e00), NvidiaGsp::kTu10x);
+    EXPECT_EQ(NvidiaGspOf(0x1f08), NvidiaGsp::kTu10x);  // RTX 2060 (TU106)
+    EXPECT_EQ(NvidiaGspOf(0x2182), NvidiaGsp::kTu10x);  // GTX 1660 Ti (TU116)
+    EXPECT_EQ(NvidiaGspOf(0x20b0), NvidiaGsp::kTu10x);  // A100 (GA100)
+    EXPECT_EQ(NvidiaGspOf(0x21ff), NvidiaGsp::kTu10x);
+    EXPECT_EQ(NvidiaGspOf(0x2200), NvidiaGsp::kGa10x);
+    EXPECT_EQ(NvidiaGspOf(0x2204), NvidiaGsp::kGa10x);  // RTX 3090 (GA102)
+    EXPECT_EQ(NvidiaGspOf(0x2684), NvidiaGsp::kGa10x);  // RTX 4090 (AD102)
+    EXPECT_EQ(NvidiaGspOf(0x2f58), NvidiaGsp::kGa10x);  // RTX 5070 Ti Laptop (GB205), the G14's
+
+    const struct {
+        const char* device;
+        bool ga10x, tu10x;
+        const char* hal;
+        const char* nvidia;
+    } cases[] = {
+            {"0x2684", true, false, "nvidia", "chosen"},  // today's image: the newer families' firmware only
+            {"0x2684", false, true, "efifb", "no-firmware"},
+            {"0x1f08", true, false, "efifb", "no-firmware"},
+            {"0x1f08", true, true, "nvidia", "chosen"},
+            {"0x1f08", false, true, "nvidia", "chosen"},
+            {"0x1b80", true, true, "efifb", "card-too-old"},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(std::string(c.device) + (c.ga10x ? " ga10x" : "") + (c.tu10x ? " tu10x" : ""));
+        const Fixture f = FromLines({"fb efi-framebuffer.0 pci=0000:01:00.0 console=0",
+                                     std::string("pci 0000:01:00.0 driver=- vendor=0x10de device=") + c.device +
+                                             " class=0x030000"});
+        const openbook::gfx::NvidiaDisplay nv{.offered = true, .gsp_ga10x = c.ga10x, .gsp_tu10x = c.tu10x,
+                                              .refused = ""};
+        const Result r = Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kEarly, nv);
+        EXPECT_EQ(r.hal, c.hal);
+        EXPECT_EQ(r.nvidia, c.nvidia);
+        EXPECT_EQ(r.source, std::string(c.hal) == "nvidia" ? "pci" : "firmware");
+        EXPECT_EQ(r.pci_slot, "0000:01:00.0");
+    }
+}
+
+// The offer changes the answer only where it was the firmware's framebuffer on an NVIDIA card. Every other fixture
+// decides as it did, the G14's in each of its modes among them, and nothing is said about NVIDIA's driver.
+TEST(GpuProbe, NvidiaDisplayLeavesTheRestAlone) {
+    const std::set<std::string> changed_early = {"efifb-no-pci-parent.txt"};
+    const std::set<std::string> changed_checked = {"desktop-radeon-nvidia.txt", "radeon-unbound-nvidia.txt"};
+    for (const auto& e : kExpectations) {
+        if (changed_early.count(e.fixture)) continue;
+        SCOPED_TRACE(std::string(e.fixture) + " early");
+        const Fixture f = LoadFixture(e.fixture);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kEarly, kNvidiaOffered), e.want);
+    }
+    for (const auto& e : kChecked) {
+        if (changed_checked.count(e.fixture)) continue;
+        SCOPED_TRACE(std::string(e.fixture) + " checked");
+        const Fixture f = LoadFixture(e.fixture);
+        ExpectResult(Decide(f.devices, f.fw, f.fb, openbook::gfx::Stage::kChecked, kNvidiaOffered), e.want);
+    }
+}
+
+TEST(GpuProbe, NvidiaLine) {
+    EXPECT_EQ(FormatNvidia({}), "nv absent");
+    ASSERT_TRUE(ParseNvidia("nv absent"));
+    EXPECT_FALSE(ParseNvidia("nv absent")->offered);
+    for (const char* line :
+         {"nv offered=1 ga10x=1 tu10x=0 refused=-", "nv offered=1 ga10x=0 tu10x=1 refused=tried-and-failed"}) {
+        const auto nv = ParseNvidia(line);
+        ASSERT_TRUE(nv) << line;
+        EXPECT_TRUE(nv->offered);
+        EXPECT_EQ(FormatNvidia(*nv), line);
+    }
+    EXPECT_EQ(ParseNvidia("nv offered=1 ga10x=1 tu10x=0 refused=-")->refused, "");
+    EXPECT_TRUE(ParseNvidia("nv offered=1 ga10x=1 tu10x=0 refused=-")->gsp_ga10x);
+    EXPECT_FALSE(ParseNvidia("nv offered=1 ga10x=1 tu10x=0 refused=-")->gsp_tu10x);
+    for (const char* bad : {"nv", "nv offered=0 ga10x=1 tu10x=0 refused=-", "nv offered=1 ga10x=2 tu10x=0 refused=-",
+                            "nv offered=1 ga10x=1 refused=-", "nv offered=1 ga10x=1 tu10x=0 refused=",
+                            "nv offered=1 ga10x=1 tu10x=0 refused=- more"}) {
+        EXPECT_FALSE(ParseNvidia(bad)) << bad;
     }
 }
 

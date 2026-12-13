@@ -120,6 +120,11 @@ bool CanDrive(const Card& card) {
     return kind == "amdgpu" || kind == "virtio";
 }
 
+NvidiaGsp NvidiaGspOf(unsigned device) {
+    if (device < 0x1e00) return NvidiaGsp::kNone;
+    return device < 0x2200 ? NvidiaGsp::kTu10x : NvidiaGsp::kGa10x;
+}
+
 std::string VendorName(unsigned vendor) {
     switch (vendor) {
         case kVendorAmd: return "amd";
@@ -131,7 +136,7 @@ std::string VendorName(unsigned vendor) {
 }
 
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci, const FirmwareFb& fb, Stage stage) {
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb, Stage stage, const NvidiaDisplay& nv) {
     auto panel = [](const Card& c) {
         return std::any_of(c.connectors.begin(), c.connectors.end(),
                            [](const Connector& k) { return IsPanel(k.name) && k.status == "connected"; });
@@ -276,6 +281,34 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
             }
         }
     }
+    // The firmware's picture it is. NVIDIA's own driver takes its place when the picture is on a card that driver
+    // can show, and stays the fallback when it is not tried.
+    const PciFn* nvidia = nullptr;
+    if (firmware && nv.offered) {
+        const PciFn* screen = nullptr;
+        bool any = false;
+        for (const auto& f : pci) {
+            if (!IsDisplay(f) || f.vendor != kVendorNvidia) continue;
+            any = true;
+            if (!fb.pci.empty() && f.slot == fb.pci) screen = &f;
+        }
+        const NvidiaGsp gsp = screen ? NvidiaGspOf(screen->device) : NvidiaGsp::kNone;
+        if (!screen) {
+            // The kernel did not say which controller has the picture: with an NVIDIA card there, say that.
+            if (any && fb.pci.empty()) s.nvidia = "screen-not-located";
+        } else if (gsp == NvidiaGsp::kNone) {
+            s.nvidia = "card-too-old";
+        } else if (!(gsp == NvidiaGsp::kTu10x ? nv.gsp_tu10x : nv.gsp_ga10x)) {
+            s.nvidia = "no-firmware";
+        } else if (!nv.refused.empty()) {
+            s.nvidia = nv.refused;
+        } else {
+            s.nvidia = "chosen";
+            s.hal = "nvidia";
+            nvidia = screen;
+            firmware = false;
+        }
+    }
     if (chosen) {
         s.source = "drm";
         s.display_card = chosen->node;
@@ -295,6 +328,12 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
         s.vendor = unbound->vendor;
         s.device = unbound->device;
         s.driver = unbound->driver.empty() ? "unbound" : unbound->driver;
+    } else if (nvidia) {
+        s.source = "pci";
+        s.pci = nvidia->slot;
+        s.vendor = nvidia->vendor;
+        s.device = nvidia->device;
+        s.driver = "unbound";
     } else if (firmware) {
         // The controller behind the firmware's framebuffer is named, but nothing drives it: the driver here is the
         // one for the framebuffer, loaded after this decision.
@@ -317,7 +356,9 @@ Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Ca
         others.insert(VendorName(f.vendor));
     }
     for (const auto& o : others) s.others += (s.others.empty() ? "" : ",") + o;
-    s.dgpu = !dgpu ? "absent" : s.hal == "nouveau" || mode == Mode::kUltimate ? "display" : "present";
+    s.dgpu = !dgpu                                                                   ? "absent"
+             : s.hal == "nouveau" || s.hal == "nvidia" || mode == Mode::kUltimate ? "display"
+                                                                                  : "present";
     return s;
 }
 

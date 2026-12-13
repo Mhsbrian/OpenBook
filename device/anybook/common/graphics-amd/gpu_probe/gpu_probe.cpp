@@ -169,6 +169,30 @@ std::optional<gfx::FirmwareFb> ParseFirmwareFb(const std::string& line) {
     return fb;
 }
 
+std::string FormatNvidia(const gfx::NvidiaDisplay& nv) {
+    if (!nv.offered) return "nv absent";
+    return std::string("nv offered=1 ga10x=") + (nv.gsp_ga10x ? "1" : "0") + " tu10x=" + (nv.gsp_tu10x ? "1" : "0") +
+           " refused=" + (nv.refused.empty() ? "-" : nv.refused);
+}
+
+std::optional<gfx::NvidiaDisplay> ParseNvidia(const std::string& line) {
+    if (line == "nv absent") return gfx::NvidiaDisplay{};
+    std::istringstream in(line);
+    std::string word, offered, ga10x, tu10x, refused;
+    auto flag = [](const std::string& text, const char* key) {
+        return text == std::string(key) + "=0" || text == std::string(key) + "=1";
+    };
+    if (!(in >> word >> offered >> ga10x >> tu10x >> refused) || word != "nv" || offered != "offered=1" ||
+        !flag(ga10x, "ga10x") || !flag(tu10x, "tu10x") || refused.rfind("refused=", 0) != 0 ||
+        refused.size() == sizeof("refused=") - 1 || (in >> word)) {
+        return std::nullopt;
+    }
+    gfx::NvidiaDisplay nv{.offered = true, .gsp_ga10x = ga10x.back() == '1', .gsp_tu10x = tu10x.back() == '1',
+                          .refused = refused.substr(sizeof("refused=") - 1)};
+    if (nv.refused == "-") nv.refused.clear();
+    return nv;
+}
+
 std::optional<gfx::Firmware> ParseFirmware(const std::string& line) {
     if (line == "fw absent") return gfx::Firmware{};
     int mux = -1, dgpu = -1;
@@ -269,7 +293,7 @@ int FirmwareDensity(int width, int height) {
 }
 
 Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb,
-              gfx::Stage stage) {
+              gfx::Stage stage, const gfx::NvidiaDisplay& nv) {
     std::vector<gfx::Card> cards, renders;
     std::vector<gfx::PciFn> pci;
     for (const auto& d : devices) {
@@ -281,12 +305,12 @@ Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const
         }
     }
     const gfx::Mode mode = gfx::ModeOf(fw);
-    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb, stage);
+    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb, stage, nv);
     char id[16] = "";
     if (s.vendor) snprintf(id, sizeof(id), "%04x:%04x", s.vendor, s.device);
     return {.hal = s.hal, .pci_id = id, .driver = s.driver, .source = s.source, .others = s.others,
             .pci_slot = s.pci, .display_card = s.display_card, .render_node = s.render_node,
-            .mode = gfx::ModeName(mode), .dgpu = s.dgpu, .note = s.note};
+            .mode = gfx::ModeName(mode), .dgpu = s.dgpu, .note = s.note, .nvidia = s.nvidia};
 }
 
 std::string NoDisplayLine(const std::vector<Device>& devices, const std::string& others, const std::string& dgpu,
