@@ -19,6 +19,7 @@
 #include <sstream>
 
 #include "gfx_util.h"
+#include "nvidia_display.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -1182,6 +1183,18 @@ int Controller::Status() {
     for (std::string l; std::getline(lines, l);) __android_log_write(ANDROID_LOG_INFO, "openbook-gfx-mode", l.c_str());
 #endif
     return 0;
+}
+
+// NVIDIA's driver as the display card (nvidia_display.h, ANAL-547): one step of its attempt record, under the same
+// lock as the switcher's own state. vendor.openbook.gfx.nvidia_display tells the selector whether an attempt may
+// be made, and init whether the driver may be loaded.
+int Controller::NvidiaDisplay(const std::string& step) {
+    FileLock lock(paths_.state_dir);
+    std::string publish, log;
+    const int status = nvdisplay::Step({paths_.state_dir, paths_.mounts}, step, &publish, &log);
+    Log("nvidia-display " + log);
+    if (!publish.empty()) SetProp("vendor.openbook.gfx.nvidia_display", publish);
+    return status;
 }
 
 // The OpenBook Graphics app's channel: openbook.gfx.request, a platform property only the app's domain may set

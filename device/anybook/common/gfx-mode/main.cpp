@@ -31,8 +31,10 @@ constexpr char kUsage[] =
     "  restore           gpu_mux_mode=1 now, then restart\n"
     "  app VALUE         the OpenBook Graphics app's request (openbook.gfx.request): VERB[:MODE]@SEQ\n"
     "  adb VALUE         an adb request (debug.openbook.gfx): hybrid restore revert status, more with the lab\n"
+    "  nvidia-display STEP  NVIDIA's driver as the display card, the record of an attempt (nvidia_display.h):\n"
+    "                    check | arm | frame | booted | fail | reset\n"
     "  status\n"
-    "options: --sysfs DIR --fw DIR --state DIR --stacks FILE --cmdline FILE --props DIR --dry-run\n";
+    "options: --sysfs DIR --fw DIR --state DIR --stacks FILE --cmdline FILE --props DIR --mounts FILE --dry-run\n";
 
 }  // namespace
 
@@ -64,6 +66,7 @@ int main(int argc, char** argv) {
         else if (opt == "--stacks") paths.stacks = v;
         else if (opt == "--cmdline") paths.cmdline = v;
         else if (opt == "--props") paths.props = v;
+        else if (opt == "--mounts") paths.mounts = v;
         else {
             fputs(kUsage, stderr);
             return 2;
@@ -94,6 +97,7 @@ int main(int argc, char** argv) {
     if (cmd == "restore") return c.Restore();
     if (cmd == "app" && !arg.empty()) return c.App(arg);
     if (cmd == "adb" && !arg.empty()) return c.Adb(arg);
+    if (cmd == "nvidia-display" && !arg.empty()) return c.NvidiaDisplay(arg);
     if (cmd == "status") return c.Status();
     fputs(kUsage, stderr);
     return 2;
