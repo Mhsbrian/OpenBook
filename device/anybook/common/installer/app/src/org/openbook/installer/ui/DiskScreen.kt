@@ -72,7 +72,8 @@ import org.openbook.installer.daemon.Disk
 
 /**
  * The Disk step: pick the target disk (the boot stick is locked, S1) and how to install on it. Continue needs both,
- * and runs the read-only plan (S5) that Confirm shows.
+ * and runs the read-only plan (S5) that Confirm shows. The layout choice and a refused plan stay above the action row
+ * however long the disk list is: at 1280x800 two disks and the stick already fill the page.
  */
 @Composable
 fun DiskScreen(vm: InstallerViewModel, rail: RailModel) {
@@ -96,6 +97,14 @@ fun DiskScreen(vm: InstallerViewModel, rail: RailModel) {
                 busy = vm.planLoading,
                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
             )
+        },
+        pinned = if (selected == null && vm.planError == null) {
+            null
+        } else {
+            {
+                if (selected != null) LayoutChooser(vm, selected)
+                vm.planError?.let { PlanErrorNotice(it, Modifier.padding(top = if (selected != null) 12.dp else 0.dp)) }
+            }
         },
     ) {
         if (vm.installBlocker != InstallBlocker.NONE) {
@@ -127,15 +136,7 @@ fun DiskScreen(vm: InstallerViewModel, rail: RailModel) {
             enabled = disks !is Load.Loading,
             modifier = Modifier.padding(top = 6.dp),
         )
-        if (selected != null) {
-            Spacer(Modifier.height(14.dp))
-            LayoutChooser(vm, selected)
-            MoreOptions(vm, open = moreOptions, onOpenChange = { moreOptions = it })
-        }
-        vm.planError?.let {
-            Spacer(Modifier.height(14.dp))
-            PlanErrorNotice(it)
-        }
+        if (selected != null) MoreOptions(vm, open = moreOptions, onOpenChange = { moreOptions = it })
     }
 }
 

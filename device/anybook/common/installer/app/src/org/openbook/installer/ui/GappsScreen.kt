@@ -80,6 +80,7 @@ fun GappsScreen(vm: InstallerViewModel, rail: RailModel) {
                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
             )
         },
+        pinned = vm.planError?.let { error -> { PlanErrorNotice(error) } },
     ) {
         when (check) {
             Load.Idle -> {
@@ -105,10 +106,6 @@ fun GappsScreen(vm: InstallerViewModel, rail: RailModel) {
                     Warning(vm)
                 }
             }
-        }
-        vm.planError?.let {
-            Spacer(Modifier.height(14.dp))
-            PlanErrorNotice(it)
         }
     }
 }
