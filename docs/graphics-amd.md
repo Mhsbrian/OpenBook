@@ -254,10 +254,9 @@ software-rendered desktop shown by NVIDIA's own open driver (`nvidia-drm`) inste
 mode, so the limits of the firmware's one mode can go. Nothing is rendered on the GPU.
 
 **It is switched off.** No product sets `ro.vendor.openbook.gfx.nvidia_display`, and that property is the only
-switch: the image's GSP firmware is that of RTX 30 and newer cards ([`nvidia-open.md`](nvidia-open.md)), so those
-cards would be taken once it is set, and GTX 16 and RTX 20 cards not before their firmware is added. It has not
-run on an NVIDIA card. In a VM, with the VM's display controller taken for an NVIDIA one by a test build, the steps
-below ran up to the load, which fails there, and the fallback after it.
+switch: the image has the GSP firmware of every card the open driver takes ([`nvidia-open.md`](nvidia-open.md)).
+It has not run on an NVIDIA card. In a VM, with the VM's display controller taken for an NVIDIA one by a test
+build, the steps below ran up to the load, which fails there, and the fallback after it.
 
 - **The decision** (`gfx_select.cpp`, `NvidiaDisplay`). Where the answer would be `hal=efifb`, it is `hal=nvidia`
   when all of this holds, at early-init or when `--pin` decides again:
