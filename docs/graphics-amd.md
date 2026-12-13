@@ -264,8 +264,8 @@ below ran up to the load, which fails there, and the fallback after it.
   - the image takes the path (`ro.vendor.openbook.gfx.nvidia_display=1`);
   - the firmware's framebuffer is on an NVIDIA display controller, and the kernel says which;
   - the card is one the open driver takes (GTX 16, RTX 20 or newer, by PCI device ID), and the image has the GSP
-    firmware of its family under `/vendor/firmware/nvidia/<version>/` (`gsp_ga10x.bin`, or `gsp_tu10x.bin` for
-    GTX 16 and RTX 20);
+    firmware of its family under `/vendor/firmware/nvidia/<version>/`: `gsp_ga10x.bin` with `ucodes_ga10x.bin`,
+    or the `tu10x` pair for GTX 16 and RTX 20. The driver cannot start a card with either file missing;
   - nothing refuses: the attempt record says `clear`, and the loader did not pass
     `androidboot.openbook.display=basic` (the stick's "basic display" entry).
 

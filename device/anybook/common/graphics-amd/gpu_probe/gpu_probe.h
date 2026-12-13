@@ -155,6 +155,7 @@ int FirmwareDensity(int width, int height);
 struct NvidiaFacts {
     bool offered = false;  // ro.vendor.openbook.gfx.nvidia_display=1: this image takes the path
     std::string firmware;  // where NVIDIA's GSP firmware is, one directory per driver version: /vendor/firmware/nvidia
+                           // (per family gsp_<family>.bin and ucodes_<family>.bin; a family counts with both)
     std::string record;    // vendor.openbook.gfx.nvidia_display: what `openbook-gfx-mode nvidia-display check` found
     std::string asked;     // ro.boot.openbook.display: the stick's "basic display" entry sets basic
 };

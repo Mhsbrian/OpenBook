@@ -289,15 +289,17 @@ gfx::NvidiaDisplay NvidiaInputs(const NvidiaFacts& f) {
     gfx::NvidiaDisplay nv;
     if (!f.offered) return nv;
     nv.offered = true;
-    // nvidia.ko asks for nvidia/<its version>/gsp_*.bin, and the image carries the one version its module is.
+    // nvidia.ko asks for nvidia/<its version>/gsp_*.bin and ucodes_*.bin, and the image carries the one version
+    // its module is. A card needs both files of its family: with either missing the driver finds no firmware
+    // image and cannot start it (RmFetchGspRmImages() in NVIDIA's osinit.c).
     for (const auto& version : openbook::gfx::util::ListDir(f.firmware)) {
         auto has = [&](const char* file) {
             struct stat st;
             return stat((f.firmware + "/" + version + "/" + file).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
                    st.st_size > 0;
         };
-        nv.gsp_ga10x |= has("gsp_ga10x.bin");
-        nv.gsp_tu10x |= has("gsp_tu10x.bin");
+        nv.gsp_ga10x |= has("gsp_ga10x.bin") && has("ucodes_ga10x.bin");
+        nv.gsp_tu10x |= has("gsp_tu10x.bin") && has("ucodes_tu10x.bin");
     }
     const bool plain = !f.record.empty() && std::all_of(f.record.begin(), f.record.end(), [](char ch) {
         return (ch >= 'a' && ch <= 'z') || ch == '-';

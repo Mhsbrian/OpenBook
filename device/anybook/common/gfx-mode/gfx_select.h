@@ -72,7 +72,7 @@ struct FirmwareFb {
 // software-rendered, with the composer in its copy mode. What the caller knows about this image and this boot.
 struct NvidiaDisplay {
     bool offered = false;    // the product has the driver and takes this path
-    bool gsp_ga10x = false;  // the image has the GSP firmware of RTX 30 and newer cards
+    bool gsp_ga10x = false;  // the image has the GSP firmware of RTX 30 and newer cards, both of its files
     bool gsp_tu10x = false;  // ... and that of GTX 16 and RTX 20 cards
     std::string refused;     // why this boot must not try it, empty if it may (the caller's words, passed on)
 };

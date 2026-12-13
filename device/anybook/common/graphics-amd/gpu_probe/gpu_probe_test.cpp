@@ -831,13 +831,26 @@ TEST(GpuProbe, NvidiaInputs) {
 
     // Not offered: nothing else is looked at.
     put("gsp_ga10x.bin", "x");
+    put("ucodes_ga10x.bin", "x");
     EXPECT_EQ(FormatNvidia(in(false, "clear")), "nv absent");
 
-    // The firmware: a file with something in it, under any version's directory.
+    // The firmware of a family: its two files, each with something in it, under one version's directory.
     EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    put("gsp_tu10x.bin", "x");  // the driver cannot start a card without the family's ucodes file
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    ASSERT_EQ(mkdir((dir + "/610.01").c_str(), 0755), 0);  // nor with it under another version
+    ASSERT_TRUE(android::base::WriteStringToFile("x", dir + "/610.01/ucodes_tu10x.bin"));
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    put("ucodes_tu10x.bin", "");
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    put("ucodes_tu10x.bin", "x");
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=1 refused=-");
     put("gsp_tu10x.bin", "");
     EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
     put("gsp_tu10x.bin", "x");
+    ASSERT_EQ(unlink((dir + "/615.78.08/ucodes_ga10x.bin").c_str()), 0);
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=0 tu10x=1 refused=-");
+    put("ucodes_ga10x.bin", "x");
     EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=1 refused=-");
     ASSERT_EQ(unlink((dir + "/615.78.08/gsp_ga10x.bin").c_str()), 0);
     ASSERT_EQ(mkdir((dir + "/615.78.08/gsp_ga10x.bin").c_str(), 0755), 0);  // a directory is not the file
