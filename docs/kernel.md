@@ -548,7 +548,7 @@ scripts/kernel-firmware-subset.py --fw ~/anybook/kernel/firmware/linux-firmware 
 - **`kernel/patches/build-kernel/0001`** keeps `filp_open`, `kernel_read` and `kernel_write` on the AnyBook list
   despite Google's denylist: NVIDIA's runtime D3 and video-memory saving need them. The owner approved it for own use
   (2026-10-26).
-- **Firmware:** `kernel/firmware/anybook-nvidia-open.tsv` pins the GSP firmware (85.3 MB), which
+- **Firmware:** `kernel/firmware/anybook-nvidia-open.tsv` pins the GSP firmware (117.0 MB, for GTX 16 and RTX 20 GPUs and newer), which
   `scripts/g14-stage-kernel.sh` stages next to the kernel.
 - Details, hardening and the G14 results: [`nvidia-open.md`](nvidia-open.md).
 

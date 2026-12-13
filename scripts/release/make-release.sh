@@ -115,7 +115,7 @@ GOT=$(sha256sum "$IMG" | cut -d' ' -f1)
 # Checked on 2026-10-31: the G14 image of 2026-10-30 (anal319b, firmware in) matches; the public build and the
 # image of 2026-10-18 don't (evidence store: repo-evidence/2026-10-31-release-pipeline/).
 NV=0
-for m in '[^/]gsp_ga10x\.bin' '[^/]ucodes_ga10x\.bin' 'LICENSE\.nvidia-driver'; do
+for m in '[^/]gsp_ga10x\.bin' '[^/]ucodes_ga10x\.bin' '[^/]gsp_tu10x\.bin' '[^/]ucodes_tu10x\.bin' 'LICENSE\.nvidia-driver'; do
   if LC_ALL=C grep -a -q -E "$m" "$IMG"; then NV=1; echo "   found NVIDIA firmware: $m"; fi
 done
 NVOK=0; NVLICNAME=
