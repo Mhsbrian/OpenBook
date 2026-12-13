@@ -285,6 +285,48 @@ std::string CheckFirmwareKms(const KmsFacts& k) {
     return "firmware-fb-no-abgr8888";
 }
 
+gfx::NvidiaDisplay NvidiaInputs(const NvidiaFacts& f) {
+    gfx::NvidiaDisplay nv;
+    if (!f.offered) return nv;
+    nv.offered = true;
+    // nvidia.ko asks for nvidia/<its version>/gsp_*.bin, and the image carries the one version its module is.
+    for (const auto& version : openbook::gfx::util::ListDir(f.firmware)) {
+        auto has = [&](const char* file) {
+            struct stat st;
+            return stat((f.firmware + "/" + version + "/" + file).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+                   st.st_size > 0;
+        };
+        nv.gsp_ga10x |= has("gsp_ga10x.bin");
+        nv.gsp_tu10x |= has("gsp_tu10x.bin");
+    }
+    const bool plain = !f.record.empty() && std::all_of(f.record.begin(), f.record.end(), [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || ch == '-';
+    });
+    if (f.asked == "basic") {
+        nv.refused = "basic-display-asked";
+    } else if (f.record.empty()) {
+        nv.refused = "no-record-check";
+    } else if (!plain) {
+        nv.refused = "record-unknown";
+    } else if (f.record != "clear") {
+        nv.refused = f.record;
+    }
+    return nv;
+}
+
+NvidiaRecovery RecoverFromNvidia(const std::vector<Device>& devices, const gfx::FirmwareFb& fb,
+                                 const std::string& slot) {
+    if (slot.empty() || !fb.device || fb.pci != slot) return NvidiaRecovery::kRestart;
+    bool seen = false;
+    for (const auto& d : devices) {
+        if (d.pci_slot != slot) continue;
+        // A card or a render node on the controller is a driver that has it, whatever sysfs calls it.
+        if (d.source != "pci" || !d.driver.empty()) return NvidiaRecovery::kRestart;
+        seen = true;
+    }
+    return seen ? NvidiaRecovery::kFirmware : NvidiaRecovery::kRestart;
+}
+
 int FirmwareDensity(int width, int height) {
     const int longer = std::max(width, height), shorter = std::min(width, height);
     if (shorter < 720) return 120;

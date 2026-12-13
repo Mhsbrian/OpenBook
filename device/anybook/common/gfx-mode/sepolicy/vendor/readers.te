@@ -23,5 +23,9 @@ allow anybook_gpu_probe sysfs_openbook_gfx_fw:file r_file_perms;
 allow openbook_bootsync sysfs_openbook_gfx_fw:file r_file_perms;
 get_prop(openbook_bootsync, vendor_openbook_gfx_prop)
 allow openbook_bootsync sysfs:dir search;
+# The stack selector also reads whether this image and this boot take NVIDIA's driver as the display card (ANAL-547):
+# ro.vendor.openbook.gfx.nvidia_display, and the attempt record's answer, vendor.openbook.gfx.nvidia_display.
+get_prop(anybook_gpu_probe, vendor_openbook_gfx_prop)
+get_prop(anybook_gpu_probe, vendor_openbook_gfx_config_prop)
 # The watchdog says what the selector chose when an Ultimate boot shows no frame.
 get_prop(openbook_gfx_mode, vendor_anybook_gpu_prop)

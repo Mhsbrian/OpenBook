@@ -70,12 +70,15 @@ std::string Describe(const Store& store);
 //   arm     the selector chose NVIDIA's driver; before the driver is loaded
 //   frame   the composer's first frame whose flip completed on the chosen output
 //   booted  boot completed
-//   fail    the card failed its check after the load
+//   fail    the attempt ended without a card Android can draw on, and the boot goes on without NVIDIA's driver
+//   restart the same, where the firmware's picture is gone: the PC has to restart to the basic display
 //   reset   the owner asks for another attempt
-// Returns the exit status: 0 done, 1 refused or failed, 2 no such step. PUBLISH is the new value of
+// Returns the exit status: 0 done, 1 refused or failed, 2 no such step, 3 (kRestart) done and the PC must now
+// restart, which the caller does. PUBLISH is the new value of
 // vendor.openbook.gfx.nvidia_display, or empty to leave it: a verdict's name from check; loading once the attempt
 // is on the disk, which is the only value init loads the driver on; confirmed; tried-and-failed; arm-failed.
 // LOG is one line saying what happened.
+constexpr int kRestart = 3;
 int Step(const Store& store, const std::string& step, std::string* publish, std::string* log);
 
 }  // namespace openbook::gfx::nvdisplay

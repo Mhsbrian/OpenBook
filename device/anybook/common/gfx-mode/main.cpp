@@ -32,7 +32,7 @@ constexpr char kUsage[] =
     "  app VALUE         the OpenBook Graphics app's request (openbook.gfx.request): VERB[:MODE]@SEQ\n"
     "  adb VALUE         an adb request (debug.openbook.gfx): hybrid restore revert status, more with the lab\n"
     "  nvidia-display STEP  NVIDIA's driver as the display card, the record of an attempt (nvidia_display.h):\n"
-    "                    check | arm | frame | booted | fail | reset\n"
+    "                    check | arm | frame=CARD:CONN | booted | fail | restart | reset\n"
     "  status\n"
     "options: --sysfs DIR --fw DIR --state DIR --stacks FILE --cmdline FILE --props DIR --mounts FILE --dry-run\n";
 

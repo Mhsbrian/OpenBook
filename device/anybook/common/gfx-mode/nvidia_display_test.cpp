@@ -255,6 +255,24 @@ void Steps() {
 
     CHECK_EQ(s.Run(f.store, "load"), 2);
     CHECK_EQ(s.publish, "");
+
+    // Outside an attempt an ordinary boot completes without any of this.
+    Fixture plain("steps-plain");
+    CHECK_EQ(s.Run(plain.store, "booted"), 0);
+    CHECK_EQ(s.publish, "");
+    CHECK_EQ(Get(plain.record), "<absent>");
+
+    // The card failed its check and the firmware's picture is gone.
+    Fixture gone("steps-restart");
+    CHECK_EQ(s.Run(gone.store, "arm"), 0);
+    CHECK_EQ(s.Run(gone.store, "restart"), nv::kRestart);
+    CHECK_EQ(s.publish, "tried-and-failed");
+    CHECK_EQ(Get(gone.record), "state=failed\n");
+    // Even when the failure cannot be written, the PC restarts, and the record left behind still refuses.
+    Fixture stuck("steps-restart-no-write");
+    stuck.Mounts("");
+    CHECK_EQ(s.Run(stuck.store, "restart"), nv::kRestart);
+    CHECK_EQ(s.publish, "tried-and-failed");
 }
 
 }  // namespace

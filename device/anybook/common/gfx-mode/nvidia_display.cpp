@@ -232,11 +232,12 @@ int Step(const Store& store, const std::string& step, std::string* publish, std:
         } else {
             *log = step + ": " + before + " -> " + Describe(store);
         }
-    } else if (step == "fail") {
+    } else if (step == "fail" || step == "restart") {
+        // If the write fails the record still says loading, which the next boot reads as a failed attempt too.
         const bool ok = Fail(store);
         *publish = "tried-and-failed";
-        *log = ok ? "fail: recorded" : "fail: the record could not be written, " + Describe(store);
-        status = ok ? 0 : 1;
+        *log = step + (ok ? ": recorded" : ": the record could not be written, " + Describe(store));
+        status = step == "restart" ? kRestart : ok ? 0 : 1;
     } else if (step == "reset") {
         const std::string before = Describe(store);
         const bool ok = Reset(store);

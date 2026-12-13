@@ -3,6 +3,7 @@
 
 #include "gpu_probe.h"
 
+#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -814,6 +815,127 @@ TEST(GpuProbe, NvidiaLine) {
                             "nv offered=1 ga10x=1 tu10x=0 refused=- more"}) {
         EXPECT_FALSE(ParseNvidia(bad)) << bad;
     }
+}
+
+// What the probe tells the selector about NVIDIA's driver as the display card, from what it reads on the device.
+TEST(GpuProbe, NvidiaInputs) {
+    TemporaryDir fw;
+    const std::string dir = fw.path;
+    auto put = [&](const std::string& file, const std::string& text) {
+        ASSERT_EQ(mkdir((dir + "/615.78.08").c_str(), 0755) == 0 || errno == EEXIST, true);
+        ASSERT_TRUE(android::base::WriteStringToFile(text, dir + "/615.78.08/" + file));
+    };
+    auto in = [&](bool offered, const char* record, const char* asked = "") {
+        return NvidiaInputs({.offered = offered, .firmware = dir, .record = record, .asked = asked});
+    };
+
+    // Not offered: nothing else is looked at.
+    put("gsp_ga10x.bin", "x");
+    EXPECT_EQ(FormatNvidia(in(false, "clear")), "nv absent");
+
+    // The firmware: a file with something in it, under any version's directory.
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    put("gsp_tu10x.bin", "");
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=0 refused=-");
+    put("gsp_tu10x.bin", "x");
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=1 tu10x=1 refused=-");
+    ASSERT_EQ(unlink((dir + "/615.78.08/gsp_ga10x.bin").c_str()), 0);
+    ASSERT_EQ(mkdir((dir + "/615.78.08/gsp_ga10x.bin").c_str(), 0755), 0);  // a directory is not the file
+    EXPECT_EQ(FormatNvidia(in(true, "clear")), "nv offered=1 ga10x=0 tu10x=1 refused=-");
+    EXPECT_EQ(FormatNvidia(NvidiaInputs({.offered = true, .firmware = dir + "/none", .record = "clear"})),
+              "nv offered=1 ga10x=0 tu10x=0 refused=-");
+
+    // The record: only "clear" lets a boot try.
+    EXPECT_EQ(in(true, "clear").refused, "");
+    EXPECT_EQ(in(true, "").refused, "no-record-check");
+    for (const char* word : {"tried-and-failed", "record-unreadable", "no-record-store", "loading", "arm-failed"}) {
+        EXPECT_EQ(in(true, word).refused, word);
+    }
+    for (const char* odd : {"Clear", "clear ", "tried and failed", "x=1", "1"}) {
+        EXPECT_EQ(in(true, odd).refused, "record-unknown") << odd;
+    }
+    // The stick's entry wins over a clear record, and only its exact word counts.
+    EXPECT_EQ(in(true, "clear", "basic").refused, "basic-display-asked");
+    EXPECT_EQ(in(true, "tried-and-failed", "basic").refused, "basic-display-asked");
+    EXPECT_EQ(in(true, "clear", "basics").refused, "");
+    EXPECT_EQ(in(true, "clear", "nvidia").refused, "");
+
+    // And the selector acts on it: the fixture's RTX 4090 with the firmware's picture.
+    const Fixture f = LoadFixture("nvidia-only-firmware-screen.txt");
+    const auto& devices = f.devices;
+    const auto& fb = f.fb;
+    ASSERT_EQ(rmdir((dir + "/615.78.08/gsp_ga10x.bin").c_str()), 0);
+    put("gsp_ga10x.bin", "x");
+    EXPECT_EQ(Decide(devices, {}, fb, openbook::gfx::Stage::kEarly, in(true, "clear")).hal, "nvidia");
+    EXPECT_EQ(Decide(devices, {}, fb, openbook::gfx::Stage::kEarly, in(true, "")).hal, "efifb");
+    EXPECT_EQ(Decide(devices, {}, fb, openbook::gfx::Stage::kEarly, in(true, "")).nvidia, "no-record-check");
+    EXPECT_EQ(Decide(devices, {}, fb, openbook::gfx::Stage::kEarly, in(true, "clear", "basic")).hal, "efifb");
+    EXPECT_EQ(Decide(devices, {}, fb, openbook::gfx::Stage::kEarly, in(false, "clear")).hal, "efifb");
+}
+
+// After a failed attempt: the boot goes on on the firmware's picture only when nothing holds the controller and
+// the picture is still there and on it.
+TEST(GpuProbe, RecoverFromNvidia) {
+    const std::string slot = "0000:01:00.0";
+    const Device free_pci{.source = "pci", .node = slot, .driver = "", .pci_slot = slot, .vendor = 0x10de,
+                          .device = 0x2684, .pci_class = 0x030000};
+    Device held = free_pci;
+    held.driver = "nvidia";
+    const Device card{.source = "drm", .node = "card0", .driver = "nvidia", .pci_slot = slot, .vendor = 0x10de,
+                      .device = 0x2684, .pci_class = 0x030000};
+    const Device radeon{.source = "drm", .node = "card1", .driver = "amdgpu", .pci_slot = "0000:0b:00.0",
+                        .vendor = 0x1002, .device = 0x164e, .pci_class = 0x030000};
+    const openbook::gfx::FirmwareFb on_it{.device = true, .console = false, .pci = slot};
+
+    EXPECT_EQ(RecoverFromNvidia({free_pci}, on_it, slot), NvidiaRecovery::kFirmware);
+    EXPECT_EQ(RecoverFromNvidia({radeon, free_pci}, on_it, slot), NvidiaRecovery::kFirmware);
+    // A driver has the controller, with or without a card.
+    EXPECT_EQ(RecoverFromNvidia({held}, on_it, slot), NvidiaRecovery::kRestart);
+    EXPECT_EQ(RecoverFromNvidia({card, held}, on_it, slot), NvidiaRecovery::kRestart);
+    EXPECT_EQ(RecoverFromNvidia({free_pci, card}, on_it, slot), NvidiaRecovery::kRestart);
+    // The picture is gone, on another controller, or on none the kernel names.
+    EXPECT_EQ(RecoverFromNvidia({free_pci}, {}, slot), NvidiaRecovery::kRestart);
+    EXPECT_EQ(RecoverFromNvidia({free_pci}, {.device = true, .console = false, .pci = "0000:0b:00.0"}, slot),
+              NvidiaRecovery::kRestart);
+    EXPECT_EQ(RecoverFromNvidia({free_pci}, {.device = true, .console = false, .pci = ""}, slot),
+              NvidiaRecovery::kRestart);
+    // The controller itself is not there any more, or was never named.
+    EXPECT_EQ(RecoverFromNvidia({radeon}, on_it, slot), NvidiaRecovery::kRestart);
+    EXPECT_EQ(RecoverFromNvidia({free_pci}, on_it, ""), NvidiaRecovery::kRestart);
+}
+
+TEST(GpuProbe, NvidiaKms) {
+    const KmsFacts good{.driver = "nvidia-drm", .crtcs = 4, .connectors = 4, .connected = true, .modes = 2,
+                        .width = 3840, .height = 2160, .formats = {0x36314752, 0x34325258}};
+    EXPECT_EQ(CheckNvidiaKms(good), "");
+    for (uint32_t format : {0x34324241u, 0x34324258u, 0x34325241u, 0x34325258u}) {
+        KmsFacts k = good;
+        k.formats = {format};
+        EXPECT_EQ(CheckNvidiaKms(k), "") << std::hex << format;
+    }
+    KmsFacts k = good;
+    k.error = "open-Permission denied";
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-open-Permission denied");
+    k = good;
+    k.driver = "nouveau";
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-other-driver");
+    k = good;
+    k.crtcs = 0;
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-no-crtc");
+    k = good;
+    k.connected = false;
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-not-connected");
+    k = good;
+    k.modes = 0;
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-no-mode");
+    k = good;
+    k.height = 0;
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-no-mode");
+    k = good;
+    k.formats = {0x36314752, 0x30334241};  // RGB565, ABGR2101010
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-no-rgb32");
+    k.formats.clear();
+    EXPECT_EQ(CheckNvidiaKms(k), "nvidia-no-rgb32");
 }
 
 }  // namespace

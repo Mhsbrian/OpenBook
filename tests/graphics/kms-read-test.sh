@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Host test of anybook_gpu_probe's read of a card's display outputs (ReadOutputs() in
-# device/anybook/common/graphics-amd/gpu_probe/kms.cpp, ANAL-551): the real code, with the kernel's side of its
-# ioctls played by kms_read_test.cpp. No GPU is opened, no device, no Soong. CI runs it through tests/run.sh.
+# device/anybook/common/graphics-amd/gpu_probe/kms.cpp, ANAL-551) and of the card NVIDIA's driver makes
+# (ReadCardKms(), ANAL-547): the real code, with the kernel's side of its ioctls played by kms_read_test.cpp and
+# kms_card_test.cpp. No GPU is opened, no device, no Soong. CI runs it through tests/run.sh.
 #
 # Needs a C++20 compiler ($CXX, else g++, else clang++) and the kernel's DRM headers (<drm/drm.h>: linux-libc-dev
 # on Debian and Ubuntu, linux-api-headers on Arch).
@@ -21,3 +22,7 @@ trap 'rm -rf "$W"' EXIT
 "$CXX" -std=c++20 -O0 -U_FORTIFY_SOURCE -Wall -Werror -DANYBOOK_GPU_PROBE_KMS -I "$P" -I "$S" \
   "$P/kms_read_test.cpp" "$P/kms.cpp" "$S/gfx_select.cpp" -Wl,--wrap=ioctl -o "$W/kms-read-test"
 "$W/kms-read-test"
+# The read of the card NVIDIA's driver makes (ReadCardKms(), ANAL-547), against its own stand-in.
+"$CXX" -std=c++20 -O0 -U_FORTIFY_SOURCE -Wall -Werror -DANYBOOK_GPU_PROBE_KMS -I "$P" -I "$S" \
+  "$P/kms_card_test.cpp" "$P/kms.cpp" -Wl,--wrap=ioctl -o "$W/kms-card-test"
+"$W/kms-card-test"

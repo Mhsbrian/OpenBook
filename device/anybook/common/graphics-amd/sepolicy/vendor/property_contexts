@@ -13,3 +13,6 @@ vendor.minigbm.dma_heap                u:object_r:vendor_anybook_gpu_pin_prop:s0
 # ANAL-547: the composer's copy mode (drm_hwcomposer patch 0004). A pin, read by the composer when it starts.
 vendor.hwc.drm.copy_to_dumb_buffers    u:object_r:vendor_anybook_gpu_pin_prop:s0 exact bool
 vendor.hwc.openbook.first_present      u:object_r:vendor_anybook_hwc_report_prop:s0 exact string
+# ANAL-547: the flip of a composed frame completed on this output (CARD:CONNECTOR), for the record of an attempt on
+# NVIDIA's driver (init hands it to openbook-gfx-mode).
+vendor.hwc.openbook.flip_completed     u:object_r:vendor_anybook_hwc_report_prop:s0 exact string

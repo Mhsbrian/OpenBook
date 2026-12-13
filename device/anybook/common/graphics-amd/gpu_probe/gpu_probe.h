@@ -149,6 +149,37 @@ std::string CheckFirmwareKms(const KmsFacts& k);
 // on the short side, where 160 would leave the desktop too little room.
 int FirmwareDensity(int width, int height);
 
+// NVIDIA's driver as the display card (ANAL-547, gfx_select.h's NvidiaDisplay).
+
+// What the probe reads about it on the device.
+struct NvidiaFacts {
+    bool offered = false;  // ro.vendor.openbook.gfx.nvidia_display=1: this image takes the path
+    std::string firmware;  // where NVIDIA's GSP firmware is, one directory per driver version: /vendor/firmware/nvidia
+    std::string record;    // vendor.openbook.gfx.nvidia_display: what `openbook-gfx-mode nvidia-display check` found
+    std::string asked;     // ro.boot.openbook.display: the stick's "basic display" entry sets basic
+};
+// What the selector is told. A boot may try only when the record says clear. No answer, because the check did not
+// run, refuses as no-record-check; the entry refuses as basic-display-asked; anything else refuses in the record's
+// own word (tried-and-failed, record-unreadable, no-record-store), or as record-unknown if it is not a plain word.
+openbook::gfx::NvidiaDisplay NvidiaInputs(const NvidiaFacts& f);
+
+// `--pin` with hal=nvidia, after init loaded NVIDIA's driver. The same facts as ReadKms() from a card with several
+// outputs and planes: whether any output is connected, the first mode of the first connected output that has one,
+// and the formats of the primary planes together.
+KmsFacts ReadCardKms(const std::string& node);  // opens NODE; on the host it only reports that it cannot
+// Why Android cannot draw on that card, empty if it can: NVIDIA's DRM driver, a connected output with a mode, and
+// on a primary plane one of the four 32-bit RGB formats the composer's copy mode writes.
+std::string CheckNvidiaKms(const KmsFacts& k);
+
+// After an attempt that ended without such a card: what is left for this boot.
+//   kFirmware  no driver has the controller SLOT, and the firmware's framebuffer is still there and on it: the
+//              boot goes on on the firmware's picture
+//   kRestart   anything else: the picture is gone or nobody can say whose it is, and only a restart brings the
+//              basic display
+enum class NvidiaRecovery { kFirmware, kRestart };
+NvidiaRecovery RecoverFromNvidia(const std::vector<Device>& devices, const openbook::gfx::FirmwareFb& fb,
+                                 const std::string& slot);
+
 // hal=none in one plain line, for the kernel log and logcat: that nothing will be drawn, and what was found. It
 // names the display controllers among DEVICES by PCI ID and bound driver, then the decision's OTHERS, DGPU and NOTE
 // (vendor.anybook.gpu.*), "-" for an empty one. The note also tells why the firmware's screen was not used.
