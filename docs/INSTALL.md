@@ -58,7 +58,8 @@ other tools neither check the target nor keep the stick's logs.
 
 ## 3. Boot the stick
 
-1. Plug in the stick, then power on holding **Esc** to open the G14's firmware boot menu, and pick the USB stick.
+1. Plug in the stick, power on, open the firmware's boot menu and pick the USB stick. On the G14, hold **Esc** at
+   power-on. Other PCs use another key, often F12, F8 or F9, and usually name it on the first screen.
 2. The OpenBook menu is hidden, and **"OpenBook"** starts by itself. To pick another entry, keep pressing a key (Space,
    for example) as the stick starts. Test sticks show the menu for 10 seconds instead.
 
