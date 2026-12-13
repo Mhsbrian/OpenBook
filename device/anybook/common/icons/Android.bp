@@ -1,0 +1,31 @@
+// Copyright (C) 2026 The OpenBook Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Test apps for the icon a person chose, outside the launcher (ANAL-490, docs/theme-engine.md §6.2).
+// scripts/ui/icons-outside-check.py installs them with adb; no product installs them.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// An app with two launcher activities, a deep link that draws the app's icon, an activity with an icon of its own,
+// a share target, a notification, a biometric prompt, picture-in-picture and a device admin receiver.
+android_test_helper_app {
+    name: "OpenBookChosenIconsFixture",
+    srcs: ["tests/fixture/src/**/*.java"],
+    resource_dirs: ["tests/fixture/res"],
+    manifest: "tests/fixture/AndroidManifest.xml",
+    sdk_version: "current",
+}
+
+// Lists the fixture in SystemUI's config_useActivityLogoForBiometricPrompt, so the biometric prompt draws the
+// fixture's activity icon through IconProvider: the path the frameworks/base patch "the biometric prompt keeps an
+// app's real icon" holds to the app's own.
+// Signed like SystemUI, so it may overlay it; installed and enabled with adb for the check only.
+runtime_resource_overlay {
+    name: "OpenBookChosenIconsBiometricOverlay",
+    resource_dirs: ["tests/bio-overlay/res"],
+    manifest: "tests/bio-overlay/AndroidManifest.xml",
+    certificate: "platform",
+    sdk_version: "current",
+}

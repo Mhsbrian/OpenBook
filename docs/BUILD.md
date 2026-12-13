@@ -660,6 +660,37 @@ scripts/ui/themes-vm-check.py SERIAL OUT --only builtins,undo     # a subset
 - Themes logs `RESULT identity|look|apply|undo|recover ...` under the tag `Themes`: its own readback of every part,
   with the launcher provider's permission, so the checks need no root.
 
+### The chosen icon outside the launcher
+
+The icon a person chose for an app (an icon pack, or one app's icon) in window headers, the splash screen,
+notification rows, Settings and the share sheet (ANAL-490, [`theme-engine.md`](theme-engine.md) §6.3): `ChosenIcons`
+in `aosp/patches/frameworks/libs/systemui/`, four patches on `frameworks/base` (WM Shell, notification rows, the
+biometric prompt, SettingsLib), one on `packages/modules/IntentResolver`, and OpenBook Launcher's `/icon`.
+
+```bash
+# On a private Cuttlefish copy of the product (above), 1920x1200 at 240 dpi (CF_ARGS="... --x_res=1920 --y_res=1200
+# --dpi=240"), built with the test modules: EXTRA_MODULES="OpenBookChosenIconsFixture
+# OpenBookChosenIconsBiometricOverlay OpenBookIconPackFixture". Their APKs are under out/, not in the image:
+#   target/product/anybook_vsoc_x86_64/testcases/OpenBookChosenIconsFixture/x86_64/OpenBookChosenIconsFixture.apk
+#   target/product/anybook_vsoc_x86_64/product/overlay/OpenBookChosenIconsBiometricOverlay.apk
+#   soong/.intermediates/packages/apps/Launcher3/openbook/fixtures/IconPackFixture/OpenBookIconPackFixture/android_common/OpenBookIconPackFixture.apk
+scripts/ui/desktop-defaults.sh SERIAL OUT/defaults            # first: the lock screen off, as on an installed system
+scripts/ui/icons-outside-check.py SERIAL OUT --fixture OpenBookChosenIconsFixture.apk \
+    --pack OpenBookIconPackFixture.apk --bio-overlay OpenBookChosenIconsBiometricOverlay.apk
+scripts/ui/icons-outside-check.py SERIAL OUT --only live,slow   # a subset
+# Against the image without the change: its `setup,none` in BASE_OUT, then
+scripts/ui/icons-outside-check.py SERIAL OUT --only compare --compare BASE_OUT
+```
+
+- The script needs a `userdebug` build and `adb root`: it writes the launcher's choices as root through its provider,
+  and holds the launcher's answers back with the debug-only `debug.openbook.icons.delay_ms`, which a `user` build
+  ignores.
+- `setprop log.tag.ChosenIcons DEBUG` logs every lookup: what a surface waited (`caller`, with the class that asked)
+  and each answer of the launcher's (`worker`).
+- `device/anybook/common/icons/` holds the test app and an overlay that puts it on SystemUI's
+  `config_useActivityLogoForBiometricPrompt`. No product installs them.
+- Host load changes what the fixed waits catch: run it with no build going.
+
 ## Reference: Googlebook OS and the AOSP Desktop emulator (M0)
 
 Tools for studying Google's own images. They download Google's files to `~/anybook/dl/` for local analysis only;

@@ -1,0 +1,641 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: the icon a person chose, outside the launcher
+
+IconProvider asks ChosenIcons first: the icon OpenBook Launcher draws for
+an app when the person chose one (an icon pack, or one app's icon), from
+its provider's /icon. Window headers, the splash screen, the split veil
+and picture-in-picture get it through IconProvider; notification rows,
+Settings and the share sheet call ChosenIcons themselves.
+
+- Nothing chosen, nothing done: the launcher's /icons_version says so,
+  and a lookup returns before any call.
+- A work profile's app is asked of its parent's launcher, a second user's
+  of that user's launcher; when it can't be asked, the app's own icon.
+- A surface that draws at once waits at most 50 ms in all; a result that
+  arrives later moves ChosenIcons.generation() and its listeners, so the
+  surface redraws. A caller that loads icons off the main thread behind a
+  placeholder, and draws each once, may wait 500 ms.
+- While the worker is stuck on a launcher that is starting or hung, later
+  callers don't wait again.
+- Off in the launcher's own process: by its process name before anything
+  is created, and by uid on the worker.
+- A chosen icon is drawn as the launcher drew it: no plate, no mask, no
+  themed version.
+
+getOriginalIcon() skips the lookup, for the screens that must show an
+app's real icon.
+---
+ .../launcher3/icons/BaseIconFactory.kt        |   3 +-
+ .../android/launcher3/icons/ChosenIcons.kt    | 558 ++++++++++++++++++
+ .../android/launcher3/icons/IconProvider.java |  17 +
+ 3 files changed, 577 insertions(+), 1 deletion(-)
+ create mode 100644 iconloaderlib/src/com/android/launcher3/icons/ChosenIcons.kt
+
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/BaseIconFactory.kt b/iconloaderlib/src/com/android/launcher3/icons/BaseIconFactory.kt
+index 1692e49b..b0da745d 100644
+--- a/iconloaderlib/src/com/android/launcher3/icons/BaseIconFactory.kt
++++ b/iconloaderlib/src/com/android/launcher3/icons/BaseIconFactory.kt
+@@ -200,7 +200,8 @@ constructor(
+             info = icon.getUpdatedBitmapInfo(info, this)
+         }
+ 
+-        if (IconProvider.ATLEAST_T && themeController != null) {
++        // OpenBook: a chosen icon keeps the colours the launcher drew it in (ChosenIcons).
++        if (IconProvider.ATLEAST_T && themeController != null && !ChosenIcons.isChosen(icon)) {
+             info =
+                 info.copy(
+                     themedBitmap =
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/ChosenIcons.kt b/iconloaderlib/src/com/android/launcher3/icons/ChosenIcons.kt
+new file mode 100644
+index 00000000..267084fc
+--- /dev/null
++++ b/iconloaderlib/src/com/android/launcher3/icons/ChosenIcons.kt
+@@ -0,0 +1,558 @@
++/*
++ * Copyright (C) 2026 The OpenBook Authors
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.launcher3.icons
++
++import android.app.Application
++import android.content.ComponentName
++import android.content.Context
++import android.content.pm.ApplicationInfo
++import android.content.pm.ComponentInfo
++import android.content.pm.PackageItemInfo
++import android.content.res.Resources
++import android.database.ContentObserver
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.graphics.Canvas
++import android.graphics.drawable.BitmapDrawable
++import android.graphics.drawable.Drawable
++import android.net.Uri
++import android.os.Handler
++import android.os.HandlerThread
++import android.os.Looper
++import android.os.Process
++import android.os.SystemClock
++import android.os.UserHandle
++import android.os.UserManager
++import android.util.Log
++import android.util.LruCache
++import java.io.FileNotFoundException
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.CopyOnWriteArrayList
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.TimeoutException
++import java.util.concurrent.atomic.AtomicLong
++import kotlin.math.max
++import kotlin.math.roundToInt
++
++/**
++ * OpenBook: the icon a person chose for an app, for the places outside the launcher that draw an
++ * app's icon: window headers, the splash screen, notification rows, Settings and the share sheet
++ * (`docs/theme-engine.md` §6.2 in OpenBook, ANAL-490).
++ *
++ * OpenBook Launcher holds the choices (an icon pack, one app's icon) and draws the chosen icon,
++ * `/icon` under [AUTHORITY]. This class asks it, through one worker thread per process:
++ * - **Nothing chosen, nothing done.** Each launcher's `/icons_version` says whether any icon is
++ *   chosen. While none is, a lookup returns before any call.
++ * - **Whose launcher.** An app of a work profile is asked of its parent's launcher with
++ *   `user=<profile>`; an app of a second user of that user's launcher. When that launcher can't be
++ *   asked, the app's own icon is drawn, never another user's choice.
++ * - **50 ms, end to end.** A surface that draws at once (a window header, the splash screen, a
++ *   notification row) waits at most [DEADLINE_MS] for everything (finding the launcher, reading
++ *   its version, the lookup, decoding), then draws the app's own icon. A result that arrives later
++ *   is kept and moves [generation], so the surface draws again.
++ * - **A patient caller** loads its icons off the main thread behind a placeholder and draws each
++ *   once (Settings' rows, the share sheet's targets). It may wait [PATIENT_WAIT_MS], since an icon
++ *   that arrives later would never be drawn there.
++ * - **A stuck launcher costs each wait once.** After one caller has given up, the others don't
++ *   wait until the worker finishes a lookup again.
++ * - **Cached** per process by user, app, size and the launcher's version. A timeout or an error is
++ *   not cached: only the launcher's "not found" (the app draws its own icon) is.
++ * - **Off in the launcher's own process**, which draws its icons itself: by the process's name
++ *   before anything is created, and by its uid on the worker.
++ *
++ * Every lookup is logged with `setprop log.tag.ChosenIcons DEBUG`: the caller's time and the
++ * worker's are separate lines.
++ */
++class ChosenIcons private constructor(context: Context) {
++
++    private val context: Context = context.applicationContext ?: context
++    // Callers wait on this thread, so it runs at their priority, not in the background.
++    private val handler =
++        Handler(HandlerThread(TAG, Process.THREAD_PRIORITY_DEFAULT).apply { start() }.looper)
++
++    /** Null until the worker knows; true in the launcher's own process, or with no launcher. */
++    @Volatile private var off: Boolean? = null
++    /** User id to the user whose launcher holds its icons (itself, or a profile's parent). */
++    private val parents = ConcurrentHashMap<Int, Int>()
++    private val launchers = ConcurrentHashMap<Int, LauncherState>()
++    private val cache =
++        object : LruCache<String, Any>(CACHE_KB) {
++            override fun sizeOf(key: String, value: Any) =
++                if (value is Bitmap) value.allocationByteCount / 1024 + 1 else 1
++        }
++    /** Lookups queued or running, by key; identical ones share one. Guarded by itself. */
++    private val pending = HashMap<String, Request>()
++    private val generation = AtomicLong()
++    /**
++     * The uptime at which a caller first gave up on a worker that is stuck (the launcher is
++     * starting, or hung); 0 once the worker has finished a lookup. While it is set, a caller that
++     * draws at once doesn't wait at all, and a patient one only for what is left of
++     * [PATIENT_WAIT_MS] since then.
++     */
++    @Volatile private var stalledSince = 0L
++    /** A lookup was turned away with the queue full; the surfaces are asked to draw again once it is empty. */
++    @Volatile private var refused = false
++    private val listeners = CopyOnWriteArrayList<Runnable>()
++    private val notifyListeners = Runnable { listeners.forEach { it.run() } }
++
++    private class LauncherState(val userId: Int) {
++        @Volatile var known = false
++        @Volatile var version = 0L
++        @Volatile var chosen = false
++        /** Moves on every change seen; results of an older epoch are dropped. */
++        @Volatile var epoch = 0
++        /** Set when this launcher can't be asked; its apps draw their own icons. */
++        @Volatile var unavailable = false
++        var observer: ContentObserver? = null // worker thread only
++    }
++
++    private class Request(val key: String) {
++        val future = CompletableFuture<Bitmap?>()
++        /** A caller stopped waiting: a result now has to redraw the surface. */
++        @Volatile var waitedOut = false
++    }
++
++    /** Moves whenever an icon this process drew may have changed: a choice, or a late result. */
++    fun generation(): Long = generation.get()
++
++    /**
++     * [listener] runs on this class's worker thread after [generation] moves, once for changes
++     * that come within [NOTIFY_DELAY_MS] of each other.
++     */
++    fun addListener(listener: Runnable) {
++        listeners.add(listener)
++    }
++
++    fun removeListener(listener: Runnable) {
++        listeners.remove(listener)
++    }
++
++    /**
++     * The icon chosen for activity [info], or null to draw the activity's own. An activity that
++     * draws its app's icon (`icon == 0`) and isn't a launcher activity is drawn as its app.
++     */
++    fun forActivity(info: ComponentInfo, iconDpi: Int): Drawable? =
++        lookup(
++            "component=" + Uri.encode(ComponentName(info.packageName, info.name).flattenToString()),
++            userIdOf(info.applicationInfo.uid),
++            iconDpi,
++            inherit = info.icon == 0,
++            patient = false,
++        )
++
++    /**
++     * The icon chosen for app [packageName] of user [userId] as a whole, or null to draw its own.
++     * [patient] is for a caller that loads its icons off the main thread behind a placeholder and
++     * draws each once: it may wait [PATIENT_WAIT_MS] in place of [DEADLINE_MS]. On the main thread
++     * it is ignored.
++     */
++    @JvmOverloads
++    fun forPackage(packageName: String, userId: Int, iconDpi: Int, patient: Boolean = false): Drawable? =
++        lookup("package=" + Uri.encode(packageName), userId, iconDpi, inherit = false, patient = patient)
++
++    private fun lookup(query: String, user: Int, iconDpi: Int, inherit: Boolean, patient: Boolean): Drawable? {
++        if (inLauncherProcess || off == true) return null
++        val start = SystemClock.uptimeMillis()
++        val state = parents[user]?.let { launchers[it] }
++        if (state != null && state.known && (!state.chosen || state.unavailable)) return null
++        val dpi = if (iconDpi > 0) iconDpi else context.resources.configuration.densityDpi
++        val size = sizeFor(dpi)
++        val key = "$user|$query|${if (inherit) 1 else 0}|$size"
++        if (state != null && state.known) {
++            when (val hit = cache.get(cacheKey(key, state))) {
++                is Bitmap -> return Icon(context.resources, hit).also { log(query, user, "cached", start) }
++                NOT_FOUND -> return null
++            }
++        }
++        val request =
++            synchronized(pending) {
++                pending[key]
++                    ?: if (pending.size >= MAX_PENDING) null
++                    else
++                        Request(key).also { r ->
++                            pending[key] = r
++                            handler.post { work(r, query, user, size, inherit) }
++                        }
++            }
++        if (request == null) {
++            refused = true
++            log(query, user, "busy", start)
++            return null
++        }
++        // How long this caller may wait: nothing more while the worker is stuck.
++        val limit = if (patient && Looper.getMainLooper().thread !== Thread.currentThread()) PATIENT_WAIT_MS else WAIT_MS
++        val stalled = stalledSince
++        val budget =
++            when {
++                stalled == 0L -> limit
++                limit == WAIT_MS -> 0L
++                else -> PATIENT_WAIT_MS - (start - stalled)
++            }
++        val remaining = max(0L, budget - (SystemClock.uptimeMillis() - start))
++        val bitmap =
++            try {
++                request.future.get(remaining, TimeUnit.MILLISECONDS)
++            } catch (e: TimeoutException) {
++                // First the flag, then the look: a result that lands in between is either taken
++                // here or redraws the surface, never lost.
++                request.waitedOut = true
++                if (request.future.isDone) request.future.getNow(null)
++                else {
++                    if (stalledSince == 0L) stalledSince = SystemClock.uptimeMillis()
++                    null
++                }
++            } catch (e: Exception) {
++                null
++            }
++        log(
++            query,
++            user,
++            when {
++                bitmap != null -> "chosen"
++                request.future.isDone -> "own"
++                remaining == 0L -> "stalled"
++                else -> "timeout"
++            },
++            start,
++        )
++        return bitmap?.let { Icon(context.resources, it) }
++    }
++
++    /** On the worker: one lookup, from finding the launcher to the decoded icon. */
++    private fun work(r: Request, query: String, user: Int, size: Int, inherit: Boolean) {
++        val start = SystemClock.uptimeMillis()
++        var result: Bitmap? = null
++        var state: LauncherState? = null
++        var epoch = -1
++        var outcome = "off"
++        try {
++            if (!resolveOn()) return
++            outcome = "no-parent"
++            val launcherUser = parentOf(user) ?: return
++            outcome = "no-version"
++            state = stateOf(launcherUser) ?: return
++            if (!state.chosen || state.unavailable) {
++                outcome = if (state.unavailable) "unavailable" else "nothing-chosen"
++                return
++            }
++            epoch = state.epoch
++            val full = cacheKey(r.key, state)
++            when (val hit = cache.get(full)) {
++                is Bitmap -> {
++                    result = hit
++                    outcome = "chosen (cached)"
++                    return
++                }
++                NOT_FOUND -> {
++                    outcome = "own (cached)"
++                    return
++                }
++            }
++            val uri =
++                Uri.parse(
++                    "content://$launcherUser@$AUTHORITY/icon?$query&user=$user" +
++                        "&size=$size&badge=0" + if (inherit) "&inherit=1" else ""
++                )
++            val bitmap =
++                try {
++                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
++                } catch (e: FileNotFoundException) {
++                    // The launcher's answer: this app draws its own icon.
++                    if (state.epoch == epoch) cache.put(full, NOT_FOUND)
++                    outcome = "own"
++                    return
++                }
++            if (bitmap == null) {
++                outcome = "undecodable"
++                return
++            }
++            if (state.epoch != epoch) {
++                outcome = "obsolete"
++                return
++            }
++            cache.put(full, bitmap)
++            result = bitmap
++            outcome = "chosen"
++        } catch (e: Exception) {
++            // The launcher died, refused, or is starting: not an answer to keep.
++            outcome = "error"
++            Log.w(TAG, "$query for user $user: $e")
++        } finally {
++            val idle = synchronized(pending) {
++                pending.remove(r.key)
++                pending.isEmpty()
++            }
++            r.future.complete(result)
++            stalledSince = 0L
++            if (Log.isLoggable(TAG, Log.DEBUG)) {
++                Log.d(TAG, "worker $query user=$user $outcome ${SystemClock.uptimeMillis() - start} ms")
++            }
++            if (result != null && r.waitedOut && state != null && state.epoch == epoch) {
++                Log.i(TAG, "$query for user $user arrived after its caller drew; redrawing")
++                changed()
++            }
++            if (idle && refused) {
++                // What was turned away with the queue full is asked for again.
++                refused = false
++                changed()
++            }
++        }
++    }
++
++    /** Whether lookups run in this process: not in the launcher's own, and not with no launcher. */
++    private fun resolveOn(): Boolean {
++        off?.let { return !it }
++        val provider =
++            try {
++                context.packageManager.resolveContentProvider(AUTHORITY, 0)
++            } catch (e: Exception) {
++                null
++            }
++        val isOff =
++            provider == null ||
++                provider.applicationInfo.uid % PER_USER_RANGE == Process.myUid() % PER_USER_RANGE
++        off = isOff
++        if (isOff) Log.i(TAG, if (provider == null) "no launcher provider: off" else "the launcher's own process: off")
++        return !isOff
++    }
++
++    /**
++     * The user whose launcher holds user [user]'s icons: [user] itself, or the parent of a profile.
++     * [UserManager.getProfileParent] is a system API, called by reflection since this library builds
++     * against the public SDK; the processes that draw a chosen icon (SystemUI, Settings,
++     * IntentResolver) are platform-signed and hold `INTERACT_ACROSS_USERS`. When it can't be called,
++     * the app's own icon is drawn: never another user's choice.
++     */
++    private fun parentOf(user: Int): Int? {
++        parents[user]?.let { return it }
++        val parent =
++            try {
++                val um = context.getSystemService(UserManager::class.java)!!
++                val handle = UserHandle.getUserHandleForUid(user * PER_USER_RANGE)
++                val p =
++                    UserManager::class.java.getMethod("getProfileParent", UserHandle::class.java)
++                        .invoke(um, handle) as UserHandle?
++                if (p == null) user
++                else UserHandle::class.java.getMethod("getIdentifier").invoke(p) as Int
++            } catch (e: Exception) {
++                Log.w(TAG, "no parent for user $user: $e")
++                null
++            }
++        if (parent != null) parents[user] = parent
++        return parent
++    }
++
++    /** [launcherUser]'s launcher, its version read and observed. On the worker. */
++    private fun stateOf(launcherUser: Int): LauncherState? {
++        val state = launchers.getOrPut(launcherUser) { LauncherState(launcherUser) }
++        if (state.known) return state
++        if (state.observer == null) {
++            val observer =
++                object : ContentObserver(handler) {
++                    override fun onChange(selfChange: Boolean) = refresh(state)
++                }
++            try {
++                // Observe first, then read, so no change falls in between.
++                context.contentResolver.registerContentObserver(versionUri(launcherUser), false, observer)
++            } catch (e: Exception) {
++                Log.w(TAG, "can't observe the launcher of user $launcherUser; its apps draw their own icons: $e")
++                state.unavailable = true
++                state.known = true
++                return state
++            }
++            state.observer = observer
++        }
++        return if (read(state)) state else null
++    }
++
++    /** Reads [state]'s version; true when it was read. Moves its epoch when anything changed. */
++    private fun read(state: LauncherState): Boolean {
++        val cursor = context.contentResolver.query(versionUri(state.userId), null, null, null, null) ?: return false
++        cursor.use { c ->
++            if (!c.moveToFirst()) return false
++            val version = c.getLong(c.getColumnIndexOrThrow(COL_VERSION))
++            val chosenColumn = c.getColumnIndex(COL_CHOSEN)
++            val chosen = if (chosenColumn >= 0) c.getInt(chosenColumn) != 0 else version != 0L
++            if (state.known && (version != state.version || chosen != state.chosen)) state.epoch++
++            state.version = version
++            state.chosen = chosen
++            state.known = true
++            return true
++        }
++    }
++
++    /** The launcher said its icons changed. On the worker. */
++    private fun refresh(state: LauncherState) {
++        val before = Triple(state.version, state.chosen, state.epoch)
++        val ok =
++            try {
++                read(state)
++            } catch (e: Exception) {
++                false
++            }
++        if (!ok) {
++            // Read again on the next lookup; drop what is in flight.
++            state.known = false
++            state.epoch++
++        }
++        if (!ok || state.epoch != before.third) {
++            Log.i(TAG, "user ${state.userId}'s icons: version ${state.version}, chosen ${state.chosen}")
++            changed()
++        }
++    }
++
++    /** Moves [generation] now; tells the listeners once for changes that come together. */
++    private fun changed() {
++        generation.incrementAndGet()
++        handler.removeCallbacks(notifyListeners)
++        handler.postDelayed(notifyListeners, NOTIFY_DELAY_MS)
++    }
++
++    private fun cacheKey(key: String, state: LauncherState) =
++        "$key|${state.userId}|v${state.version}e${state.epoch}"
++
++    private fun log(query: String, user: Int, outcome: String, start: Long) {
++        if (Log.isLoggable(TAG, Log.DEBUG)) {
++            // The first frame outside this library names the surface that asked.
++            val site =
++                Thread.currentThread().stackTrace.firstOrNull {
++                    !it.className.startsWith("com.android.launcher3.icons.") &&
++                        !it.className.startsWith("java.") &&
++                        !it.className.startsWith("dalvik.") &&
++                        !it.className.startsWith("kotlin.")
++                }
++            // No such frame: the lookup traceOriginal makes itself, to say whether an icon was chosen.
++            val via = site?.let { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "traceOriginal"
++            Log.d(
++                TAG,
++                "caller ${context.packageName} $query user=$user $outcome " +
++                    "${SystemClock.uptimeMillis() - start} ms via $via",
++            )
++        }
++    }
++
++    /**
++     * A chosen icon: the launcher's finished drawing, drawn as it is. As a [BitmapInfo.Extender] it
++     * replaces what an icon factory makes of it (a plate, a mask, a normalized size) with the picture
++     * itself, and [BaseIconFactory] gives it no themed version, so the launcher's colours stay. The
++     * surface adds its user badge as it does for any icon.
++     */
++    class Icon internal constructor(res: Resources, bitmap: Bitmap) :
++        BitmapDrawable(res, bitmap), BitmapInfo.Extender {
++
++        override fun getUpdatedBitmapInfo(info: BitmapInfo, factory: BaseIconFactory): BitmapInfo {
++            val plain = factory.createIconBitmap(bitmap, false)
++            return info.copy(
++                icon = plain.icon,
++                color = plain.color,
++                flags = info.flags and BitmapInfo.FLAG_FULL_BLEED.inv(),
++            )
++        }
++
++        override fun drawForPersistence() {}
++    }
++
++    companion object {
++        private const val TAG = "ChosenIcons"
++        /** OpenBook Launcher's provider (`com.android.launcher3.grid_control`). */
++        const val AUTHORITY = "com.android.launcher3.grid_control"
++        /** The longest a surface waits for a chosen icon (`docs/theme-engine.md` §10). */
++        const val DEADLINE_MS = 50L
++        /** The wait itself: 5 ms short of [DEADLINE_MS], for the caller's thread to be scheduled. */
++        private const val WAIT_MS = 45L
++        /** The longest a patient caller waits, off the main thread. */
++        const val PATIENT_WAIT_MS = 500L
++        /** Lookups queued at once; past it a lookup is turned away and asked for again later. */
++        private const val MAX_PENDING = 64
++        /** Late results that arrive together redraw the surfaces once. */
++        private const val NOTIFY_DELAY_MS = 100L
++        private const val CACHE_KB = 4096
++        private const val COL_VERSION = "version"
++        private const val COL_CHOSEN = "chosen"
++        private val NOT_FOUND = Any()
++        /** android.os.UserHandle.PER_USER_RANGE, which the public SDK doesn't name. */
++        private const val PER_USER_RANGE = 100_000
++
++        /** The user id of [uid]. */
++        @JvmStatic fun userIdOf(uid: Int): Int = uid / PER_USER_RANGE
++
++        /**
++         * True in OpenBook Launcher's own process, which is named after the package whose provider
++         * [AUTHORITY] is. Known without a call, so the launcher, which loads every icon through
++         * [IconProvider], pays nothing for this class. The worker's uid check stays for a launcher
++         * process of another name.
++         */
++        private val inLauncherProcess: Boolean by lazy {
++            Application.getProcessName() == AUTHORITY.removeSuffix(".grid_control")
++        }
++
++        @Volatile private var instance: ChosenIcons? = null
++
++        @JvmStatic
++        fun get(context: Context): ChosenIcons =
++            instance ?: synchronized(this) { instance ?: ChosenIcons(context).also { instance = it } }
++
++        /**
++         * The icon chosen for [info] (an activity, or an app as a whole), or null for its own.
++         * [IconProvider] calls this first.
++         */
++        @JvmStatic
++        fun forItem(context: Context, info: PackageItemInfo, appInfo: ApplicationInfo, iconDpi: Int): Drawable? =
++            if (inLauncherProcess) null
++            else if (info is ComponentInfo) get(context).forActivity(info, iconDpi)
++            else get(context).forPackage(appInfo.packageName, userIdOf(appInfo.uid), iconDpi)
++
++        /** Whether [drawable] is a chosen icon. */
++        @JvmStatic fun isChosen(drawable: Drawable?): Boolean = drawable is Icon
++
++        /** The pixel size asked of the launcher at [dpi]: an adaptive icon's full 108 dp. */
++        @JvmStatic
++        fun sizeFor(dpi: Int): Int = (dpi * 108f / 160f).roundToInt().coerceIn(16, 512)
++
++        /**
++         * With `log.tag.ChosenIcons` at DEBUG: [returned], the icon [IconProvider.getOriginalIcon]
++         * gave for [info], against the app's own icon from [PackageItemInfo.loadIcon] and the
++         * icon chosen for it, as hashes of 64 px drawings. For the test of the biometric prompt.
++         */
++        @JvmStatic
++        fun traceOriginal(context: Context, info: ComponentInfo, returned: Drawable?) {
++            if (!Log.isLoggable(TAG, Log.DEBUG)) return
++            Thread {
++                    val cn = ComponentName(info.packageName, info.name).flattenToShortString()
++                    val own =
++                        try {
++                            info.loadIcon(context.packageManager)
++                        } catch (e: Exception) {
++                            null
++                        }
++                    val chosen = get(context).forActivity(info, context.resources.configuration.densityDpi)
++                    val r = hash(returned)
++                    Log.d(
++                        TAG,
++                        "original $cn user=${userIdOf(info.applicationInfo.uid)}" +
++                            " returned=$r own=${hash(own)} chosen=${hash(chosen)}" +
++                            " returnedIsOwn=${r == hash(own)} returnedIsChosen=${chosen != null && r == hash(chosen)}",
++                    )
++                }
++                .start()
++        }
++
++        private fun hash(drawable: Drawable?): String {
++            drawable ?: return "none"
++            val side = 64
++            val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
++            val d = drawable.constantState?.newDrawable()?.mutate() ?: drawable
++            d.setBounds(0, 0, side, side)
++            d.draw(Canvas(bitmap))
++            val pixels = IntArray(side * side)
++            bitmap.getPixels(pixels, 0, side, 0, 0, side, side)
++            bitmap.recycle()
++            return "%08x".format(pixels.contentHashCode())
++        }
++
++        private fun versionUri(userId: Int) = Uri.parse("content://$userId@$AUTHORITY/icons_version")
++    }
++}
+diff --git a/iconloaderlib/src/com/android/launcher3/icons/IconProvider.java b/iconloaderlib/src/com/android/launcher3/icons/IconProvider.java
+index c79bedd2..8c2d63a1 100644
+--- a/iconloaderlib/src/com/android/launcher3/icons/IconProvider.java
++++ b/iconloaderlib/src/com/android/launcher3/icons/IconProvider.java
+@@ -127,6 +127,23 @@ public class IconProvider {
+     }
+ 
+     private Drawable getIcon(PackageItemInfo info, ApplicationInfo appInfo, int iconDpi) {
++        // OpenBook: the icon a person chose for the app, when there is one (ChosenIcons).
++        Drawable chosen = ChosenIcons.forItem(mContext, info, appInfo, iconDpi);
++        return chosen != null ? chosen : getOwnIcon(info, appInfo, iconDpi);
++    }
++
++    /**
++     * OpenBook: the activity's own icon, never a chosen one, for the screens that must show an
++     * app's real icon (the biometric prompt; docs/theme-engine.md §6.2 in OpenBook).
++     */
++    public Drawable getOriginalIcon(ComponentInfo info) {
++        Drawable icon = getOwnIcon(info, info.applicationInfo,
++                mContext.getResources().getConfiguration().densityDpi);
++        ChosenIcons.traceOriginal(mContext, info, icon);
++        return icon;
++    }
++
++    private Drawable getOwnIcon(PackageItemInfo info, ApplicationInfo appInfo, int iconDpi) {
+         String packageName = info.packageName;
+         ThemeData td = getThemeDataForPackage(packageName);
+ 

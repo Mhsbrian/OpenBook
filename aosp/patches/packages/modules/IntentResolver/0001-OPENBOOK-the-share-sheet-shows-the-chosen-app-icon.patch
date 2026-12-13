@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: the share sheet shows the chosen app icon
+
+A share target's app icon is the icon a person chose for the app, when
+there is one (ChosenIcons, asked by package). An app that holds the
+permission to substitute its own icon keeps it. A target's icon is loaded
+once, off the main thread, so the lookup may wait for the launcher there.
+
+SimpleIconFactory draws a chosen icon as the launcher drew it, with the
+target's user badge, instead of normalizing it onto an adaptive plate.
+---
+ .../android/intentresolver/SimpleIconFactory.java    |  9 ++++++++-
+ .../intentresolver/TargetPresentationGetter.java     | 12 ++++++++++++
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/java/src/com/android/intentresolver/SimpleIconFactory.java b/java/src/com/android/intentresolver/SimpleIconFactory.java
+index db5910bf..78fcb786 100644
+--- a/java/src/com/android/intentresolver/SimpleIconFactory.java
++++ b/java/src/com/android/intentresolver/SimpleIconFactory.java
+@@ -52,6 +52,7 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.launcher3.icons.ChosenIcons;
+ 
+ import org.xmlpull.v1.XmlPullParser;
+ 
+@@ -220,7 +221,13 @@ public class SimpleIconFactory implements AutoCloseable {
+         if (icon == null) {
+             icon = getFullResDefaultActivityIcon(mFillResIconDpi);
+         }
+-        icon = normalizeAndWrapToAdaptiveIcon(icon, null, scale);
++        // OpenBook: a chosen icon is drawn as the launcher drew it, not normalized onto a plate
++        // (ChosenIcons).
++        if (ChosenIcons.isChosen(icon)) {
++            scale[0] = 1f;
++        } else {
++            icon = normalizeAndWrapToAdaptiveIcon(icon, null, scale);
++        }
+         Bitmap bitmap = createIconBitmap(icon, scale[0]);
+         if (icon instanceof AdaptiveIconDrawable) {
+             mCanvas.setBitmap(bitmap);
+diff --git a/java/src/com/android/intentresolver/TargetPresentationGetter.java b/java/src/com/android/intentresolver/TargetPresentationGetter.java
+index 3a7f807d..ca89d59c 100644
+--- a/java/src/com/android/intentresolver/TargetPresentationGetter.java
++++ b/java/src/com/android/intentresolver/TargetPresentationGetter.java
+@@ -16,6 +16,7 @@
+ 
+ package com.android.intentresolver;
+ 
++import android.app.ActivityThread;
+ import android.content.pm.ActivityInfo;
+ import android.content.pm.ApplicationInfo;
+ import android.content.pm.PackageManager;
+@@ -29,6 +30,8 @@ import android.util.Log;
+ 
+ import androidx.annotation.Nullable;
+ 
++import com.android.launcher3.icons.ChosenIcons;
++
+ import javax.inject.Provider;
+ 
+ /**
+@@ -101,6 +104,15 @@ public abstract class TargetPresentationGetter {
+             drawable = getIconSubstituteInternal();
+         }
+ 
++        // OpenBook: the icon a person chose for the app, when there is one (ChosenIcons). An
++        // app's own substitute icon, above, stays. A target's icon is loaded once, off the main
++        // thread, so this waits for it as a patient caller.
++        if (drawable == null) {
++            drawable = ChosenIcons.get(ActivityThread.currentApplication()).forPackage(
++                    mAppInfo.packageName, UserHandle.getUserId(mAppInfo.uid), mIconDpi,
++                    true /* patient */);
++        }
++
+         if (drawable == null) {
+             try {
+                 if (mAppInfo.icon != 0) {

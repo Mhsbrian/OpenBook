@@ -2,4 +2,4 @@
 # android17-release commit plus OpenBook's commits; the three patches that used to live here are its first three.
 # aosp-patches.sh replaces this project's tree with this commit of the fork before every build.
 url https://github.com/Mhsbrian/OpenBookLauncher.git
-rev bbcbcdd471fc1f305e74ab4460a0a3ba2e372e75
+rev 0720e4e86d15f23b3f03022807253b1f3d593a26

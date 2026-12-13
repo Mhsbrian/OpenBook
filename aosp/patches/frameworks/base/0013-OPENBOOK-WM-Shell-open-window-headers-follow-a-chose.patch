@@ -1,0 +1,235 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: WM Shell: open window headers follow a chosen icon
+
+Window headers, the handle menu, the resize veil, the splash screen, the
+split and drag veils and picture-in-picture get the icon a person chose
+through iconloaderlib's IconProvider (ChosenIcons). This makes an open
+window's header follow a change.
+
+WindowDecorTaskResourceLoaderImpl drops its cached names and icons when
+ChosenIcons' generation moves: a choice changed, or an icon arrived after
+its 50 ms deadline. A load that started before the move isn't cached.
+Open headers (AppHeaderController, FullscreenHeaderController) register
+with the loader and load their name and icon again.
+---
+ .../caption/AppHeaderController.kt            | 23 +++++++---
+ .../caption/FullscreenHeaderController.kt     | 23 +++++++---
+ .../common/WindowDecorTaskResourceLoader.kt   |  5 +++
+ .../WindowDecorTaskResourceLoaderImpl.kt      | 44 ++++++++++++++++++-
+ 4 files changed, 79 insertions(+), 16 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
+index 036ba0cf5a52..def6be48e789 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
+@@ -182,6 +182,19 @@ class AppHeaderController(
+     private var isLayoutMenuHovered = false
+     private var isAppHeaderMaximizeButtonHovered = false
+     private var loadAppInfoJob: Job? = null
++    // OpenBook: the name and icon load again when a chosen icon changes (ChosenIcons).
++    private val iconsChanged = Runnable { loadAppInfo() }
++
++    private fun loadAppInfo() {
++        loadAppInfoJob?.cancel()
++        loadAppInfoJob =
++            mainScope.launch {
++                val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
++                viewHolder.setAppName(name)
++                viewHolder.setAppIcon(icon)
++                notifyCaptionStateChanged()
++            }
++    }
+ 
+     override fun relayout(
+         params: RelayoutParams,
+@@ -629,13 +642,8 @@ class AppHeaderController(
+                 decorThemeUtilFactory = decorThemeUtilFactory,
+             )
+ 
+-        loadAppInfoJob =
+-            mainScope.launch {
+-                val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
+-                viewHolder.setAppName(name)
+-                viewHolder.setAppIcon(icon)
+-                notifyCaptionStateChanged()
+-            }
++        loadAppInfo()
++        taskResourceLoader.addIconsChangedListener(iconsChanged)
+         viewHolder = appHeaderViewHolder
+         return appHeaderViewHolder
+     }
+@@ -711,6 +719,7 @@ class AppHeaderController(
+         get() = viewHolder.getOccludingElements()
+ 
+     override fun close(wct: WindowContainerTransaction, t: SurfaceControl.Transaction): Boolean {
++        taskResourceLoader.removeIconsChangedListener(iconsChanged)
+         loadAppInfoJob?.cancel()
+         closeHandleMenu()
+         closeManageWindowsMenu()
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/FullscreenHeaderController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/FullscreenHeaderController.kt
+index 3e14c27d4a0e..a61fabb4c731 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/FullscreenHeaderController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/FullscreenHeaderController.kt
+@@ -171,6 +171,19 @@ class FullscreenHeaderController(
+     private var isLayoutMenuHovered = false
+     private var isFullscreenHeaderExitFullscreenButtonHovered = false
+     private var loadAppInfoJob: Job? = null
++    // OpenBook: the name and icon load again when a chosen icon changes (ChosenIcons).
++    private val iconsChanged = Runnable { loadAppInfo() }
++
++    private fun loadAppInfo() {
++        loadAppInfoJob?.cancel()
++        loadAppInfoJob =
++            mainScope.launch {
++                val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
++                viewHolder.setAppName(name)
++                viewHolder.setAppIcon(icon)
++                notifyCaptionStateChanged()
++            }
++    }
+ 
+     override fun relayout(
+         params: RelayoutParams,
+@@ -572,13 +585,8 @@ class FullscreenHeaderController(
+                 focusTransitionObserver = focusTransitionObserver,
+             )
+ 
+-        loadAppInfoJob =
+-            mainScope.launch {
+-                val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
+-                viewHolder.setAppName(name)
+-                viewHolder.setAppIcon(icon)
+-                notifyCaptionStateChanged()
+-            }
++        loadAppInfo()
++        taskResourceLoader.addIconsChangedListener(iconsChanged)
+         viewHolder = fullscreenHeaderViewHolder
+         return fullscreenHeaderViewHolder
+     }
+@@ -599,6 +607,7 @@ class FullscreenHeaderController(
+     }
+ 
+     override fun close(wct: WindowContainerTransaction, t: SurfaceControl.Transaction): Boolean {
++        taskResourceLoader.removeIconsChangedListener(iconsChanged)
+         loadAppInfoJob?.cancel()
+         closeHandleMenu()
+         closeManageWindowsMenu()
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoader.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoader.kt
+index 0f5f6ced1ab2..99f054583024 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoader.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoader.kt
+@@ -41,4 +41,9 @@ interface WindowDecorTaskResourceLoader {
+ 
+     /** Called when a window decoration for this task is closed. */
+     fun onWindowDecorClosed(taskInfo: RunningTaskInfo)
++
++    /** OpenBook: [listener] runs on the main thread after app icons may have changed (ChosenIcons). */
++    fun addIconsChangedListener(listener: Runnable) {}
++
++    fun removeIconsChangedListener(listener: Runnable) {}
+ }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
+index 6ccc343b7166..40ae404c1276 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
+@@ -30,6 +30,7 @@ import androidx.tracing.Trace
+ import com.android.internal.annotations.VisibleForTesting
+ import com.android.launcher3.icons.BaseIconFactory
+ import com.android.launcher3.icons.BaseIconFactory.Companion.MODE_DEFAULT
++import com.android.launcher3.icons.ChosenIcons
+ import com.android.launcher3.icons.IconProvider
+ import com.android.wm.shell.R
+ import com.android.wm.shell.common.UserProfileContexts
+@@ -105,12 +106,23 @@ class WindowDecorTaskResourceLoaderImpl(
+      */
+     @VisibleForTesting val localeListOnCache = HashMap<Int, LocaleList>()
+ 
++    // OpenBook: when a chosen icon changes, or arrives late, the cache is dropped and the headers
++    // load their icon again (ChosenIcons).
++    private var chosenIcons: ChosenIcons? = null
++    private var iconsGeneration = 0L
++    private val iconsChangedListeners = LinkedHashSet<Runnable>()
++
+     init {
+         shellInit.addInitCallback(this::onInit, this)
+     }
+ 
+     private fun onInit() {
+         shellCommandHandler.addDumpCallback(this::dump, this)
++        chosenIcons =
++            ChosenIcons.get(userProfilesContexts.getOrCreate(UserHandle.myUserId())).also { icons ->
++                iconsGeneration = icons.generation()
++                icons.addListener { mainHandler.post(::onIconsChanged) }
++            }
+         shellController.addUserChangeListener(
+             object : UserChangeListener {
+                 override fun onUserChanged(newUserId: Int, userContext: Context) {
+@@ -138,6 +150,7 @@ class WindowDecorTaskResourceLoaderImpl(
+     ) {
+         assertMainThread()
+         checkWindowDecorExists(taskInfo)
++        dropIconsIfChanged()
+         val cachedResources = taskToResourceCache[taskInfo.taskId]
+         val localeListActiveOnCacheTime = localeListOnCache[taskInfo.taskId]
+         if (
+@@ -148,9 +161,11 @@ class WindowDecorTaskResourceLoaderImpl(
+             return
+         }
+ 
++        val generation = iconsGeneration
+         mainScope.launch {
+             val resources = loadAppResources(taskInfo)
+-            if (resources.shouldCacheResult) {
++            dropIconsIfChanged()
++            if (resources.shouldCacheResult && generation == iconsGeneration) {
+                 taskToResourceCache[taskInfo.taskId] = resources
+             }
+             localeListOnCache[taskInfo.taskId] = taskInfo.getConfiguration().getLocales()
+@@ -161,12 +176,15 @@ class WindowDecorTaskResourceLoaderImpl(
+     override suspend fun getVeilIcon(taskInfo: RunningTaskInfo): Bitmap =
+         withContext(mainImmediateDispatcher) {
+             checkWindowDecorExists(taskInfo)
++            dropIconsIfChanged()
+             val cachedResources = taskToResourceCache[taskInfo.taskId]
+             if (cachedResources != null) {
+                 return@withContext cachedResources.veilIcon
+             }
++            val generation = iconsGeneration
+             val resources = loadAppResources(taskInfo)
+-            if (resources.shouldCacheResult) {
++            dropIconsIfChanged()
++            if (resources.shouldCacheResult && generation == iconsGeneration) {
+                 taskToResourceCache[taskInfo.taskId] = resources
+             }
+             localeListOnCache[taskInfo.taskId] = taskInfo.getConfiguration().getLocales()
+@@ -185,6 +203,28 @@ class WindowDecorTaskResourceLoaderImpl(
+         localeListOnCache.remove(taskInfo.taskId)
+     }
+ 
++    override fun addIconsChangedListener(listener: Runnable) {
++        assertMainThread()
++        iconsChangedListeners.add(listener)
++    }
++
++    override fun removeIconsChangedListener(listener: Runnable) {
++        assertMainThread()
++        iconsChangedListeners.remove(listener)
++    }
++
++    private fun onIconsChanged() {
++        dropIconsIfChanged()
++        iconsChangedListeners.toList().forEach { it.run() }
++    }
++
++    private fun dropIconsIfChanged() {
++        val generation = chosenIcons?.generation() ?: return
++        if (generation == iconsGeneration) return
++        iconsGeneration = generation
++        taskToResourceCache.clear()
++    }
++
+     private fun checkWindowDecorExists(taskInfo: RunningTaskInfo) {
+         check(existingTasks.contains(taskInfo.taskId)) {
+             "Attempt to obtain resource for non-existent decoration of Task=${taskInfo.taskId}"

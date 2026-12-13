@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: B Honey <9922368+Mhsbrian@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:00:00 +0000
+Subject: [PATCH] OPENBOOK: SettingsLib: Settings shows the chosen app icon
+
+Settings draws the icon a person chose for an app, when there is one
+(ChosenIcons, asked by package), with the app's user badge:
+
+- SpaPrivileged's AppRepository, which Settings' app list, App info and
+  the per-app access pages (Display over other apps, Install unknown
+  apps, All files access, ...) use. A row loads its icon off the main
+  thread and may wait for it; it loads it again when a choice changes or
+  an icon arrives late, so an open page follows.
+- Utils.getBadgedIcon(Context, ApplicationInfo), for the pages that
+  aren't SPA. Those show a new choice when they are opened again.
+
+The app's name and every other text stay as they are. DeviceAdminAdd
+loads its icon through DeviceAdminInfo and keeps the app's own.
+---
+ .../spaprivileged/model/app/AppRepository.kt  | 33 ++++++++++++++++---
+ .../src/com/android/settingslib/Utils.java    |  7 +++-
+ 2 files changed, 35 insertions(+), 5 deletions(-)
+
+diff --git a/packages/SettingsLib/SpaPrivileged/src/com/android/settingslib/spaprivileged/model/app/AppRepository.kt b/packages/SettingsLib/SpaPrivileged/src/com/android/settingslib/spaprivileged/model/app/AppRepository.kt
+index cea3d13e27ab..ed73496f8789 100644
+--- a/packages/SettingsLib/SpaPrivileged/src/com/android/settingslib/spaprivileged/model/app/AppRepository.kt
++++ b/packages/SettingsLib/SpaPrivileged/src/com/android/settingslib/spaprivileged/model/app/AppRepository.kt
+@@ -21,9 +21,14 @@ import android.content.pm.ApplicationInfo
+ import android.graphics.drawable.Drawable
+ import android.util.IconDrawableFactory
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.State
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.produceState
++import androidx.compose.runtime.remember
+ import androidx.compose.ui.platform.LocalContext
++import com.android.launcher3.icons.ChosenIcons
++import com.android.settingslib.Utils
+ import com.android.settingslib.spa.framework.compose.rememberContext
+ import com.android.settingslib.spaprivileged.R
+ import com.android.settingslib.spaprivileged.framework.common.userManager
+@@ -71,12 +76,32 @@ internal class AppRepositoryImpl(private val context: Context) : AppRepository {
+     override fun loadLabel(app: ApplicationInfo): String = app.loadLabel(packageManager).toString()
+ 
+     @Composable
+-    override fun produceIcon(app: ApplicationInfo) =
+-        produceState<Drawable?>(initialValue = null, app) {
+-            withContext(Dispatchers.IO) {
+-                value = iconDrawableFactory.getBadgedIcon(app)
++    override fun produceIcon(app: ApplicationInfo): State<Drawable?> {
++        // OpenBook: the icon a person chose for the app, when there is one, loaded again when a
++        // choice changes or an icon arrives late (ChosenIcons).
++        val chosenIcons = remember { ChosenIcons.get(context) }
++        val generation = remember { mutableStateOf(chosenIcons.generation()) }
++        DisposableEffect(chosenIcons) {
++            val listener = Runnable { generation.value = chosenIcons.generation() }
++            chosenIcons.addListener(listener)
++            generation.value = chosenIcons.generation()
++            onDispose { chosenIcons.removeListener(listener) }
++        }
++        return produceState<Drawable?>(initialValue = null, app, generation.value) {
++            // Assigned here, not on the IO thread: a load overtaken by a newer one is cancelled
++            // and must not put its icon over the newer one's.
++            value = withContext(Dispatchers.IO) {
++                val chosen = chosenIcons.forPackage(
++                    app.packageName,
++                    app.userId,
++                    context.resources.configuration.densityDpi,
++                    patient = true,
++                )
++                chosen?.let { Utils.getBadgedIcon(context, it, app.userHandle) }
++                    ?: iconDrawableFactory.getBadgedIcon(app)
+             }
+         }
++    }
+ 
+     @Composable
+     override fun produceIconContentDescription(app: ApplicationInfo) =
+diff --git a/packages/SettingsLib/src/com/android/settingslib/Utils.java b/packages/SettingsLib/src/com/android/settingslib/Utils.java
+index 65ab1b3d3403..db096564bf27 100644
+--- a/packages/SettingsLib/src/com/android/settingslib/Utils.java
++++ b/packages/SettingsLib/src/com/android/settingslib/Utils.java
+@@ -65,6 +65,7 @@ import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.util.UserIcons;
+ import com.android.launcher3.icons.BaseIconFactory.IconOptions;
++import com.android.launcher3.icons.ChosenIcons;
+ import com.android.launcher3.icons.IconFactory;
+ import com.android.launcher3.util.UserIconInfo;
+ import com.android.settingslib.drawable.UserIconDrawable;
+@@ -763,9 +764,13 @@ public class Utils {
+ 
+     /** Get the {@link Drawable} that represents the app icon */
+     public static Drawable getBadgedIcon(Context context, ApplicationInfo appInfo) {
++        // OpenBook: the icon a person chose for the app, when there is one (ChosenIcons).
++        Drawable chosen = ChosenIcons.get(context).forPackage(appInfo.packageName,
++                UserHandle.getUserId(appInfo.uid),
++                context.getResources().getConfiguration().densityDpi);
+         return getBadgedIcon(
+                 context,
+-                appInfo.loadUnbadgedIcon(context.getPackageManager()),
++                chosen != null ? chosen : appInfo.loadUnbadgedIcon(context.getPackageManager()),
+                 UserHandle.getUserHandleForUid(appInfo.uid));
+     }
+ 
