@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
     /** Escape is Back (the wizard's BackHandler ignores it while installing); not on the first screen. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && ::vm.isInitialized) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && vm.step != WizardStep.WELCOME) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && vm.step != WizardStep.START) {
                 onBackPressedDispatcher.onBackPressed()
             }
             return true

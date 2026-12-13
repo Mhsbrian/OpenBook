@@ -182,7 +182,8 @@ Quire is OpenBook's agent layer: the AI coding agents you already use, built int
 | Feature | State | Shown on |
 |---|---|---|
 | A live session from a USB stick that leaves the laptop untouched | Released | VM: preview.4's stick, 40/40 checks. G14: development sticks |
-| An install wizard that won't erase a disk until you type its name, and refuses to start on a low battery | Released | G14, from a development stick; VM |
+| An install wizard that names the disk and lists what is on it before it erases anything | Released | G14, from a development stick; VM |
+| The wizard in five screens: no language or hardware-check screen and no typed disk name. It refuses a disk only when OpenBook does not fit on it (about 18 GB), and a whole-disk install is no longer refused on a low battery | On `main` | VM |
 | Install on a whole disk | Released | G14 (2026-10-18) |
 | Install alongside Windows. The public beta's stick will offer only a whole-disk install and the live session | Released | VM |
 | Survives a power cut at any of six points during the install, and adds its own firmware boot entry | Released | VM |
@@ -297,20 +298,17 @@ design: [`docs/quire-design.md`](docs/quire-design.md). Setup: [`docs/quire-setu
 3. Write the image to a USB stick of 4 GB or more, boot the G14 from it (hold **Esc** at power-on), and try OpenBook
    live. The installer offers to install it from there.
 
-Every step, the requirements and the known issues: [`docs/INSTALL.md`](docs/INSTALL.md). Each release also carries
+Every step, what you need and the known issues: [`docs/INSTALL.md`](docs/INSTALL.md). Each release also carries
 the complete source of its GPL and LGPL parts, with the scripts that built them.
 
 <details>
 <summary><b>The installer's design</b></summary>
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/showcase-dark.jpg">
-  <img src="assets/readme/showcase-light.jpg" alt="OpenBook installer design: welcome, disk choice and progress screens" width="100%">
-</picture>
+<img src="assets/readme/installer/confirm.png" alt="OpenBook installer design: the Confirm screen names the disk and shows what is on it before anything is erased" width="100%">
 
-<sub><b>Design renders, not screenshots.</b> High-fidelity renders (Material 3 Expressive) of the installer, an Android
-app in the live session, with sample hardware values. Full set and rationale:
+<sub><b>A design render, not a screenshot.</b> A high-fidelity render (Material 3 Expressive) of the installer's Confirm
+screen, with a sample disk. The installer is an Android app in the live session. Full set and rationale:
 <a href="assets/readme/installer/gallery.png">gallery</a> · <a href="docs/installer.md"><code>docs/installer.md</code></a>.</sub>
 
 </details>

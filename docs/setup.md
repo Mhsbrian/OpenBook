@@ -64,8 +64,9 @@ How it works (`SetupActivity.kt`, `AndroidManifest.xml`):
   `ACCESS_KEYGUARD_SECURE_STORAGE` (the screen lock) come from the platform signature.
 
 **The installer has no setup of its own.** ANAL-191's three-page setup in `OpenBookInstaller` (language, Wi-Fi,
-lock) moved here and grew into this flow. The installer keeps its `BootReceiver`, which still applies
-`androidboot.openbook.locale` once on an installed system.
+lock) moved here and grew into this flow. The install wizard asks for no language or keyboard either (since
+ANAL-553): both are chosen here. The installer keeps its `BootReceiver`, which applies `androidboot.openbook.locale`
+once on an installed system whose boot entry has one, which only an unattended install that names a locale writes.
 
 ## 2. The pages
 
@@ -78,8 +79,8 @@ Escape is Back. Headings and the rail are labelled for screen readers.
 | # | Page | What it changes | API |
 |---|---|---|---|
 | 1 | Welcome | — ; **Skip setup** ends setup with the current settings | — |
-| 2 | Language and region | The system locale, e.g. `en-GB`. Languages: the installer's list; regions: every region ICU has for that language, its likely region first. Starts from the installer's choice (`androidboot.openbook.locale`) | `LocalePicker.updateLocale` |
-| 3 | Keyboard layout | The layout of every physical keyboard, for the current input method and subtype (Android 17 keeps one layout per keyboard, user, input method and subtype, as Settings › Physical keyboard does). Suggested first: the installer's pick (`androidboot.openbook.keyboard`), the layout in use, the layouts for the chosen language and region. Alternative arrangements (Colemak, Dvorak) are listed but not suggested. All 57 AOSP layouts are listed, with a field to try typing. The G14's own key maps from ANAL-178 (`Vendor_0b05_Product_19b6.kl`, `Asus_WMI_hotkeys.kl`) are untouched: a layout only maps keys to characters, so special keys keep working | `InputManager.setKeyboardLayoutForInputDevice` |
+| 2 | Language and region | The system locale, e.g. `en-GB`. Languages: setup's own list; regions: every region ICU has for that language, its likely region first. Starts from `androidboot.openbook.locale` when an unattended install named a locale; the wizard does not ask for one | `LocalePicker.updateLocale` |
+| 3 | Keyboard layout | The layout of every physical keyboard, for the current input method and subtype (Android 17 keeps one layout per keyboard, user, input method and subtype, as Settings › Physical keyboard does). Suggested first: the layout an unattended install named (`androidboot.openbook.keyboard`; the wizard does not ask for one), the layout in use, the layouts for the chosen language and region. Alternative arrangements (Colemak, Dvorak) are listed but not suggested. All 57 AOSP layouts are listed, with a field to try typing. The G14's own key maps from ANAL-178 (`Vendor_0b05_Product_19b6.kl`, `Asus_WMI_hotkeys.kl`) are untouched: a layout only maps keys to characters, so special keys keep working | `InputManager.setKeyboardLayoutForInputDevice` |
 | 4 | Internet (optional) | Nothing itself; shows whether the default network has internet (Wi-Fi, Ethernet) and opens Settings' Wi-Fi page | `ConnectivityManager` callback, `Settings.ACTION_WIFI_SETTINGS` |
 | 5 | Date and time | The time zone (the region's zones, or all of them, with search; a region with one zone is preselected), automatic time and automatic time zone where the device supports them, the 24-hour clock. "Set date and time by hand" opens Settings. The zone list follows the time zone detector's capability, not the "automatic time zone" setting: Android keeps that setting on even where nothing can detect a zone (no telephony, no location provider) | `TimeManager` (`setManualTimeZone`, `updateTimeConfiguration`), `Settings.System.TIME_12_24` |
 | 6 | About you (optional) | The user's name; a PIN or password (at least 4), or none. Coming back and changing it replaces the one set here | `UserManager.setUserName`, `LockPatternUtils.setLockCredential` |

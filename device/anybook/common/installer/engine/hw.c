@@ -1,31 +1,32 @@
 // Copyright (C) 2026 The OpenBook Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The wizard's hardware check (screen 2, "hwinfo"): what this boot of OpenBook found and drives, read from sysfs and
-// procfs, plus the known gaps of models we have tested. States and reason codes are in PROTOCOL.md.
+// "hwinfo": what this boot of OpenBook found and drives, read from sysfs and procfs, plus the measured gaps of models
+// we have tested. Facts only: nothing here judges the PC. A part this process could not look at is "unknown"
+// ("not_readable"), never "missing". States and reason codes are in PROTOCOL.md.
 #include "common.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-// Known gaps of tested models, by DMI board name (docs/HARDWARE.md, docs/STATUS.md).
+// Gaps measured on tested models, by DMI board name (docs/HARDWARE.md, docs/STATUS.md). "sleep" is reported only
+// for a model with an entry here: nothing in sysfs says how well a PC sleeps.
 static const struct gap {
     const char *board, *component, *state, *detail;
 } GAPS[] = {
     // ANAL-178: s2idle works, the SoC does not reach S0i3 yet.
     {"GA403WR", "sleep", "limited", "s0i3_not_reached"},
-    // ANAL-179: Wi-Fi, Bluetooth and the speakers are built and tested in QEMU, not yet on the laptop.
-    {"GA403WR", "wifi", "new", "untested_model"},
-    {"GA403WR", "audio", "new", "untested_model"},
 };
 
 struct comp {
     const char *id;
     char state[16], value[128], detail[160];
     int present;
+    int unread;  // where this part would show could not be read: not found then means "unknown"
 };
 
 static void rd(const char *rel, char *out, size_t n) {
@@ -37,6 +38,9 @@ static void rd(const char *rel, char *out, size_t n) {
 static void rd_abs(const char *path, char *out, size_t n) {
     if (read_text(path, out, n)) out[0] = 0;
 }
+
+// 1 if errno says the path is there but this process may not read it (on Android: SELinux), 0 if it is not there.
+static int denied(void) { return errno != ENOENT && errno != ENOTDIR; }
 
 static void link_base(const char *path, char *out, size_t n) {
     char t[PATH_MAX];
@@ -118,7 +122,7 @@ static int bit_set(const char *bitmap, int bit) {
     return (v >> b) & 1;
 }
 
-void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
+void hwinfo_json(struct jw *w, const char *key, struct disk *disks, int ndisks, const char *app_json) {
     char vendor[96], product[128], board[64], family[96], buf[256];
     rd("/sys/class/dmi/id/sys_vendor", vendor, sizeof vendor);
     rd("/sys/class/dmi/id/product_name", product, sizeof product);
@@ -126,7 +130,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     rd("/sys/class/dmi/id/board_name", board, sizeof board);
     char path[PATH_MAX];
     env_path(path, sizeof path, "/sys/firmware/efi");
-    int uefi = !access(path, F_OK);
+    const char *firmware = !access(path, F_OK) ? "UEFI" : denied() ? "unknown" : "BIOS";
     uint64_t ram = 0;
     env_path(path, sizeof path, "/proc/meminfo");
     char *mi = read_file(path, NULL);
@@ -144,6 +148,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     int threads = 0, cores = 0;
     env_path(path, sizeof path, "/proc/cpuinfo");
     char *ci = read_file(path, NULL);
+    c[0].unread = !ci && denied();
     if (ci) {
         for (char *l = ci; l && *l;) {
             char *nl = strchr(l, '\n');
@@ -168,8 +173,11 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     // ---- PCI: GPUs and Wi-Fi
     char base[PATH_MAX];
     env_path(base, sizeof base, "/sys/bus/pci/devices");
-    // On Android the daemon may not read unlabeled PCI attributes (SELinux): only the DRM scan below there.
-    DIR *dir = E.root[0] || !E.live ? opendir(base) : NULL;
+    // On Android the daemon may not read unlabeled PCI attributes (SELinux), so it does not try: only the DRM scan
+    // below there. pci: every PCI device's class could be read (or there is no PCI bus).
+    int pci = E.root[0] || !E.live;
+    DIR *dir = pci ? opendir(base) : NULL;
+    if (pci && !dir) pci = !denied();
     struct dirent *e;
     struct gpu {
         unsigned v, d;
@@ -180,7 +188,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         if (e->d_name[0] == '.') continue;
         char dp[PATH_MAX], cls[32], ven[16], dev[16];
         snprintf(dp, sizeof dp, "%s/%s/class", base, e->d_name);
-        rd_abs(dp, cls, sizeof cls);
+        if (read_text(dp, cls, sizeof cls) && denied()) pci = 0;
         snprintf(dp, sizeof dp, "%s/%s/vendor", base, e->d_name);
         rd_abs(dp, ven, sizeof ven);
         snprintf(dp, sizeof dp, "%s/%s/device", base, e->d_name);
@@ -214,11 +222,15 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     unsigned long fwfb_v = 0, fwfb_d = 0;
     env_path(base, sizeof base, "/sys/class/drm");
     dir = opendir(base);
+    int drm_unread = !dir && denied();
     while (dir && (e = readdir(dir)) && ngpu < 4) {
         if (strncmp(e->d_name, "card", 4) || strchr(e->d_name, '-')) continue;
         char dp[PATH_MAX], real[PATH_MAX], ven[16], dev[16];
         snprintf(dp, sizeof dp, "%s/%s/device", base, e->d_name);
-        if (!realpath(dp, real)) continue;
+        if (!realpath(dp, real)) {
+            if (denied()) drm_unread = 1;
+            continue;
+        }
         char fbdrv[32];
         snprintf(dp, sizeof dp, "%s/driver", real);
         link_base(dp, fbdrv, sizeof fbdrv);
@@ -278,16 +290,23 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         if (!c[1].value[0]) snprintf(c[1].value, sizeof c[1].value, "%s", fwfb_v ? gpu_name(fwfb_v, fwfb_d) : "Graphics");
         set(&c[1], "limited", "firmware_display");
     }
+    // No graphics found: "missing" only if the PCI devices or the DRM cards could be listed.
+    c[1].unread = drm_unread && !pci;
     char p[32];
     prop_get("ro.hardware.vulkan", p, sizeof p);
     if (!strcmp(p, "pastel") && !strcmp(c[1].state, "ready")) set(&c[1], "limited", "software_rendering");
     // Wi-Fi without a PCI device (USB or SDIO adapters): any wlan interface.
     env_path(base, sizeof base, "/sys/class/net");
     dir = opendir(base);
+    c[3].unread = !dir && denied();
     while (dir && (e = readdir(dir))) {
         char dp[PATH_MAX];
         snprintf(dp, sizeof dp, "%s/%s/wireless", base, e->d_name);
-        if (e->d_name[0] == '.' || access(dp, F_OK)) continue;
+        if (e->d_name[0] == '.') continue;
+        if (access(dp, F_OK)) {
+            if (denied()) c[3].unread = 1;
+            continue;
+        }
         snprintf(dp, sizeof dp, "%s/%s/device/driver", base, e->d_name);
         link_base(dp, drv, sizeof drv);
         if (!c[3].present) {
@@ -305,14 +324,16 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         snprintf(c[3].detail + l, sizeof c[3].detail - l, " · Bluetooth hci0");
     }
 
-    // ---- display: DRM connectors
+    // ---- display: DRM connectors. On Android the daemon may not read their status (SELinux): the app reads the
+    // display there.
     env_path(base, sizeof base, "/sys/class/drm");
     dir = opendir(base);
+    c[2].unread = !dir && denied();
     while (dir && (e = readdir(dir))) {
         if (strncmp(e->d_name, "card", 4) || !strchr(e->d_name, '-')) continue;
         char dp[PATH_MAX], st[32], modes[64];
         snprintf(dp, sizeof dp, "%s/%s/status", base, e->d_name);
-        rd_abs(dp, st, sizeof st);
+        if (read_text(dp, st, sizeof st) && denied()) c[2].unread = 1;
         if (strcmp(st, "connected")) continue;
         snprintf(dp, sizeof dp, "%s/%s/modes", base, e->d_name);
         rd_abs(dp, modes, sizeof modes);
@@ -332,8 +353,11 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
 
     // ---- touchpad (and touchscreen) from the input devices
     env_path(path, sizeof path, "/proc/bus/input/devices");
-    // On Android the daemon may not read /proc/bus/input (unlabeled procfs): the app reports the touchpad there.
-    char *in = E.root[0] || !E.live ? read_file(path, NULL) : NULL;
+    // On Android the daemon may not read /proc/bus/input (unlabeled procfs), so it does not try: the app reports
+    // the touchpad there.
+    int try_input = E.root[0] || !E.live;
+    char *in = try_input ? read_file(path, NULL) : NULL;
+    c[4].unread = !in && (!try_input || denied());
     int touchscreen = 0;
     if (in) {
         char name[128] = "", prop[64] = "", abs_[256] = "";
@@ -374,6 +398,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     struct disk *best = NULL;
     for (int i = 0; i < ndisks; i++)
         if (!disks[i].boot_disk && !disks[i].external && (!best || disks[i].size > best->size)) best = &disks[i];
+    c[5].unread = g_disks_unread > 0;
     if (best) {
         c[5].present = 1;
         snprintf(c[5].value, sizeof c[5].value, "%s", best->model);
@@ -386,6 +411,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     // ---- audio: ALSA cards; Cirrus CS35L56 speaker amplifiers need tuning files for this laptop
     env_path(path, sizeof path, "/proc/asound/cards");
     char *cards = read_file(path, NULL);
+    c[6].unread = !cards && denied();
     if (cards && strstr(cards, "]:")) {
         c[6].present = 1;
         char *br = strstr(cards, "]:");
@@ -414,7 +440,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
     }
     free(cards);
 
-    // ---- sleep
+    // ---- sleep: only what was measured on this model (GAPS, applied below); the value is this boot's mode
     char ms[64];
     rd("/sys/power/mem_sleep", ms, sizeof ms);
     if (!ms[0]) {
@@ -425,17 +451,20 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         else if (strstr(st, "freeze")) snprintf(ms, sizeof ms, "[s2idle]");
     }
     if (ms[0]) {
-        c[7].present = 1;
         char *b = strchr(ms, '[');
         char cur[16] = "";
         if (b) sscanf(b + 1, "%15[^]]", cur);
         snprintf(c[7].value, sizeof c[7].value, "%s", cur[0] ? cur : ms);
-        set(&c[7], "new", "untested_model");
     }
 
     // ---- battery
+    // On Android only the health HAL may read the power supplies: the app reads the battery there.
     struct power pw;
     power_read(&pw);
+    env_path(base, sizeof base, "/sys/class/power_supply");
+    dir = opendir(base);
+    c[9].unread = !pw.known || (!dir && denied());
+    if (dir) closedir(dir);
     if (pw.have_battery) {
         c[9].present = 1;
         snprintf(c[9].value, sizeof c[9].value, "%d %%", pw.battery_pct);
@@ -449,29 +478,22 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         set(&c[8], "off", "powered_down");
     }
 
-    // ---- known gaps of tested models
-    for (size_t g = 0; g < ARRAY_LEN(GAPS); g++)
-        if (!strcmp(board, GAPS[g].board))
-            for (int i = 0; i < 10; i++)
-                if (!strcmp(c[i].id, GAPS[g].component) && c[i].present && !strcmp(c[i].state, "ready"))
-                    set(&c[i], GAPS[g].state, GAPS[g].detail);
-    for (int i = 0; i < 10; i++)
-        if (!strcmp(c[i].id, "sleep") && c[i].present && !strcmp(c[i].state, "new")) {
-            for (size_t g = 0; g < ARRAY_LEN(GAPS); g++)
-                if (!strcmp(board, GAPS[g].board) && !strcmp(GAPS[g].component, "sleep")) set(&c[i], GAPS[g].state, GAPS[g].detail);
+    // ---- measured gaps of tested models: sleep as measured; any other part only where it was found working
+    for (size_t g = 0; g < ARRAY_LEN(GAPS); g++) {
+        if (strcmp(board, GAPS[g].board)) continue;
+        for (int i = 0; i < 10; i++) {
+            if (strcmp(c[i].id, GAPS[g].component)) continue;
+            if (!strcmp(c[i].id, "sleep")) c[i].present = 1;
+            else if (!c[i].present || strcmp(c[i].state, "ready")) continue;
+            set(&c[i], GAPS[g].state, GAPS[g].detail);
         }
-
-    const char *verdict = "ready";
-    for (int i = 0; i < 10; i++) {
-        if ((!strcmp(c[i].id, "dgpu") || !strcmp(c[i].id, "battery")) && !c[i].present) continue;
-        if (!strcmp(c[i].state, "missing") || !strcmp(c[i].detail, "software_rendering") ||
-            !strcmp(c[i].detail, "firmware_display"))
-            verdict = "limited";
     }
-    if (!c[2].present || !c[5].present) verdict = "unsupported";
+    // What was not found: "missing" where this process looked, "unknown" where it could not.
+    for (int i = 0; i < 10; i++)
+        if (!c[i].present && c[i].unread) set(&c[i], "unknown", "not_readable");
 
-    jw_obj(w, "hw");
-    jw_str(w, "schema", "openbook-hwinfo/1");
+    jw_obj(w, key);
+    jw_str(w, "schema", "openbook-hwinfo/2");
     jw_obj(w, "machine");
     jw_str(w, "vendor", vendor);
     char prod[256];
@@ -479,16 +501,17 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
              family[0] && !strstr(product, family) ? " " : "", product);
     jw_str(w, "product", prod);
     jw_str(w, "board", board);
-    jw_str(w, "firmware", uefi ? "UEFI" : "BIOS");
+    jw_str(w, "firmware", firmware);
     // This boot came through OpenBook's unsigned systemd-boot, so Secure Boot is off.
     jw_str(w, "secure_boot", E.live ? "off" : "unknown");
     jw_u64(w, "ram_bytes", ram);
     jw_str(w, "cpu", cpu);
     jw_endo(w);
-    jw_str(w, "verdict", verdict);
     jw_arr(w, "components");
     for (int i = 0; i < 10; i++) {
-        if ((!strcmp(c[i].id, "dgpu") || !strcmp(c[i].id, "battery")) && !c[i].present) continue;
+        // Left out: a second GPU or a battery that is not there, and sleep on a model it was not measured on.
+        int optional = !strcmp(c[i].id, "dgpu") || !strcmp(c[i].id, "battery") || !strcmp(c[i].id, "sleep");
+        if (optional && !c[i].present && !(c[i].unread && !strcmp(c[i].id, "battery"))) continue;
         jw_obj(w, NULL);
         jw_str(w, "id", c[i].id);
         jw_str(w, "state", c[i].state);
@@ -497,6 +520,7 @@ void hwinfo_json(struct jw *w, struct disk *disks, int ndisks) {
         jw_endo(w);
     }
     jw_enda(w);
+    if (app_json) jw_raw(w, "app", app_json);
     jw_endo(w);
     (void)ngpu;
 }

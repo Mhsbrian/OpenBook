@@ -4,31 +4,34 @@
 package org.openbook.installer.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.MotionPhotosOff
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TextIncrease
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -37,93 +40,64 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.openbook.installer.InstallBlocker
 import org.openbook.installer.InstallerViewModel
+import org.openbook.installer.Load
 import org.openbook.installer.R
 import org.openbook.installer.WizardStep
 
-/** Step 3: Try (close the wizard; the taskbar shortcut stays) or Install (go to Disk). */
+/**
+ * The first screen: Install (on to Disk) or Try (close the wizard; "Install OpenBook" stays in the taskbar), each
+ * with one tap. Below them, the accessibility switches.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChooseScreen(vm: InstallerViewModel, rail: RailModel, onTry: () -> Unit) {
+fun StartScreen(vm: InstallerViewModel, rail: RailModel, onTry: () -> Unit) {
     val blocker = vm.installBlocker
-    val canInstall = blocker == InstallBlocker.NONE
-    LaunchedEffect(blocker) {
-        if (blocker != InstallBlocker.NONE && blocker != InstallBlocker.CHECKING) vm.chooseInstall = false
-    }
-    WizardScaffold(
-        step = WizardStep.CHOOSE,
-        rail = rail,
-        overline = stringResource(R.string.overline_step, 3, WizardStep.entries.size),
-        title = stringResource(R.string.choose_title),
-        lede = stringResource(R.string.choose_lede),
-        actionsTrailing = {
-            TonalButton(stringResource(R.string.action_back), vm::back, icon = Icons.AutoMirrored.Rounded.ArrowBack)
-            PrimaryButton(
-                stringResource(R.string.action_continue),
-                onClick = {
-                    if (!vm.chooseInstall) {
-                        vm.markTried()
-                        onTry()
-                    } else if (canInstall) {
-                        vm.goTo(WizardStep.DISK)
-                    }
-                },
-                enabled = !vm.chooseInstall || canInstall,
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-            )
-        },
-    ) {
-        val tryCard: @Composable (Modifier) -> Unit = { m ->
-            ChoiceCard(
-                install = false,
-                title = stringResource(R.string.choose_try_title),
-                body = stringResource(R.string.choose_try_body),
-                bullets = listOf(
-                    stringResource(R.string.choose_try_1),
-                    stringResource(R.string.choose_try_2),
-                    stringResource(R.string.choose_try_3),
-                ),
-                selected = !vm.chooseInstall,
-                enabled = true,
-                onClick = { vm.chooseInstall = false },
-                modifier = m,
-            )
-        }
+    // While `hello` is still on its way the card stays open: the Disk screen waits for that answer as well.
+    val canInstall = blocker == InstallBlocker.NONE || blocker == InstallBlocker.CHECKING
+    WizardScaffold(step = WizardStep.START, rail = rail, title = stringResource(R.string.choose_title)) {
         val installCard: @Composable (Modifier) -> Unit = { m ->
             ChoiceCard(
                 install = true,
                 title = stringResource(R.string.choose_install_title),
                 body = stringResource(R.string.choose_install_body),
-                bullets = listOf(
-                    stringResource(R.string.choose_install_1),
-                    stringResource(R.string.choose_install_2),
-                    stringResource(R.string.choose_install_3),
-                ),
-                selected = vm.chooseInstall,
-                enabled = blocker == InstallBlocker.NONE || blocker == InstallBlocker.CHECKING,
-                onClick = { vm.chooseInstall = true },
+                enabled = canInstall,
+                onClick = { vm.goTo(WizardStep.DISK) },
+                modifier = m,
+            )
+        }
+        val tryCard: @Composable (Modifier) -> Unit = { m ->
+            ChoiceCard(
+                install = false,
+                title = stringResource(R.string.choose_try_title),
+                body = stringResource(R.string.choose_try_body),
+                enabled = true,
+                onClick = onTry,
                 modifier = m,
             )
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= 640.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    tryCard(Modifier.weight(1f))
                     installCard(Modifier.weight(1f))
+                    tryCard(Modifier.weight(1f))
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    tryCard(Modifier.fillMaxWidth())
                     installCard(Modifier.fillMaxWidth())
+                    tryCard(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -131,16 +105,28 @@ fun ChooseScreen(vm: InstallerViewModel, rail: RailModel, onTry: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             BlockerNotice(vm)
         }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel(stringResource(R.string.a11y_section))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            A11yChip(stringResource(R.string.a11y_larger_text), Icons.Rounded.TextIncrease, vm.a11y.largerText) {
+                vm.setLargerText(it)
+            }
+            A11yChip(stringResource(R.string.a11y_high_contrast), Icons.Rounded.Contrast, vm.a11y.highContrast) {
+                vm.setHighContrast(it)
+            }
+            A11yChip(stringResource(R.string.a11y_reduce_motion), Icons.Rounded.MotionPhotosOff, vm.a11y.reduceMotion) {
+                vm.setReduceMotion(it)
+            }
+        }
     }
 }
 
+/** One of the two choices: a button the size of a card. A tap acts at once; there is nothing to select first. */
 @Composable
 private fun ChoiceCard(
     install: Boolean,
     title: String,
     body: String,
-    bullets: List<String>,
-    selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
@@ -149,15 +135,13 @@ private fun ChoiceCard(
     val ext = Ob.colors
     val fit = LocalWindowFit.current
     val shape = RoundedCornerShape(28.dp)
-    val bg = if (selected) lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.35f) else cs.surfaceContainerLow
     Column(
         modifier
             .focusRing(shape)
             .alpha(if (enabled) 1f else 0.55f)
             .clip(shape)
-            .background(bg)
-            .then(if (selected) Modifier.border(2.5.dp, cs.primary, shape) else Modifier)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .background(cs.surfaceContainerLow)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             // One node for automation and screen readers, named by the card's title ("Install OpenBook").
             .semantics { contentDescription = title },
     ) {
@@ -197,39 +181,58 @@ private fun ChoiceCard(
             contentAlignment = Alignment.Center,
         ) {
             ChoiceArt(install, Modifier.size(width = 250.dp, height = 150.dp))
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(30.dp)
-                    .then(
-                        if (selected) {
-                            Modifier.background(cs.primary, CircleShape)
-                        } else {
-                            Modifier.border(2.dp, cs.outline, CircleShape)
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) Icon(Icons.Rounded.Check, null, tint = cs.onPrimary, modifier = Modifier.size(20.dp))
-            }
         }
         Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)) {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-            Text(
-                body,
-                style = Ob.type.body,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                bullets.forEach { b ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CheckCircle, null, tint = cs.primary, modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Text(b, fontSize = 14.sp)
-                    }
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = cs.primary)
+            }
+            Text(body, style = Ob.type.body, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun A11yChip(label: String, icon: ImageVector, on: Boolean, onChange: (Boolean) -> Unit) {
+    FilterChip(
+        selected = on,
+        onClick = { onChange(!on) },
+        label = { Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp)) },
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.heightIn(min = 36.dp).focusRing(RoundedCornerShape(12.dp)),
+    )
+}
+
+/** Why installing is not possible in this session (trying always is): the one reason, and a retry where it helps. */
+@Composable
+fun BlockerNotice(vm: InstallerViewModel, modifier: Modifier = Modifier) {
+    val text = when (vm.installBlocker) {
+        InstallBlocker.UNREACHABLE -> stringResource(R.string.blocker_unreachable)
+        InstallBlocker.NOT_LIVE -> stringResource(R.string.blocker_not_live)
+        InstallBlocker.NO_SOURCE -> stringResource(
+            R.string.blocker_no_source,
+            sourceWhySentence((vm.hello as? Load.Ready)?.value?.source?.why),
+        )
+        InstallBlocker.CHECKING -> stringResource(R.string.blocker_checking)
+        InstallBlocker.NONE -> return
+    }
+    Notice(
+        icon = Icons.Rounded.VerifiedUser,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Column {
+            Text(text, style = Ob.type.body)
+            if (vm.installBlocker == InstallBlocker.UNREACHABLE) {
+                TextActionButton(stringResource(R.string.action_check_again), vm::loadHello, icon = Icons.Rounded.Refresh)
             }
         }
     }

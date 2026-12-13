@@ -146,12 +146,12 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
       <span class="chip"><i class="ms">code</i>Open source</span>
     </div>
   </div>
-  <div class="laptop"><div class="lid"><img class="screen" data-src="welcome"></div><div class="base"></div></div>
+  <div class="laptop"><div class="lid"><img class="screen" data-src="choose"></div><div class="base"></div></div>
   <div class="url">github.com/Mhsbrian/OpenBook</div>
 </section>
 
 <section id="showcase" class="art wall">
-  <div class="card c1"><img data-src="welcome"></div>
+  <div class="card c1"><img data-src="choose"></div>
   <div class="card c3"><img data-src="progress"></div>
   <div class="card c2"><img data-src="disk"></div>
 </section>
@@ -173,9 +173,9 @@ body { font-family: "Roboto Flex", system-ui, sans-serif; color: var(--ink); -we
   document.documentElement.dataset.theme = theme;
   const art = document.getElementById(q.get("art") || "hero");
   art.classList.add("on");
-  // Installer screens come from the design renders; dark variants exist for welcome, disk and progress. "desktop" is a
+  // Installer screens come from the design renders; dark variants exist for choose, disk and progress. "desktop" is a
   // real VM capture of our build, taken once in each theme.
-  const darkOk = new Set(["welcome", "disk", "progress", "desktop"]);
+  const darkOk = new Set(["choose", "disk", "progress", "desktop"]);
   art.querySelectorAll("img[data-src]").forEach(img => {
     const n = img.dataset.src;
     img.src = "inputs/" + n + (theme === "dark" && darkOk.has(n) ? "-dark" : "") + ".png";

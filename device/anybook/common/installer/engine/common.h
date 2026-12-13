@@ -62,6 +62,7 @@ struct jv *jget(const struct jv *o, const char *key);
 const char *jstr(const struct jv *o, const char *key);  // NULL unless a string
 double jnum(const struct jv *o, const char *key, double def);
 int jbool(const struct jv *o, const char *key, int def);
+void jw_value(struct jw *w, const char *key, const struct jv *v);  // a parsed value, written back out
 
 // ------------------------------------------------------------------ hashing, CRC, GUIDs
 struct sha256 {
@@ -230,12 +231,33 @@ struct disk {
     char table_sha256[65];  // primary + backup GPT area (S4)
 };
 int disks_scan(struct disk **out);  // all whole disks; returns count
+extern int g_disks_unread;          // disks the last scan could not look at (no permission to list or open them)
 void disks_free(struct disk *d, int n);
 struct disk *disk_by_id(struct disk *d, int n, const char *by_id);
-void disk_json(struct jw *w, const struct disk *d, uint64_t min_bytes);
 int disk_open(const struct disk *d, int writable);  // read-only, or O_RDWR|O_EXCL on a block device
-int disk_layout_ok(const struct disk *d, const char *layout, uint64_t min_bytes, const char **why);
 void disk_table_hash(int fd, const struct disk *d, char out[65]);
+// The existing EFI partition an install alongside shares: the disk's first ESP, if it holds a FAT filesystem.
+const struct part_info *disk_shared_esp(const struct disk *d);
+
+// The user-data partition takes what is left of the space after the other partitions. This is the least this
+// layout gives it: an allocation of this layout, not a measured minimum of Android.
+#define USERDATA_ALLOC_MIB 4096ull
+
+// What a layout needs on a disk and what the disk has for it. The disk list, the plan and the install all take
+// their numbers from layout_fit(), so they agree to the byte.
+struct layout_fit {
+    int known;        // 0: no usable install data; span and need are not set and nothing is refused for size
+    uint64_t lo, hi;  // where our partitions go: [lo, hi), 1 MiB aligned
+    uint64_t span;    // our boot partition, every partition of a fixed size, and the user-data allocation
+    uint64_t need;    // whole: the smallest disk that holds span; alongside: span
+    uint64_t have;    // whole: the disk's size; alongside: the largest free extent, 1 MiB aligned
+};
+// inst: the stick's install data (MANIFEST.json "install"), or NULL. layout: "whole", else alongside.
+void layout_fit(const struct jv *inst, const struct disk *d, const char *layout, struct layout_fit *f);
+// 1 if layout may go on d; else *why is the reason code (PROTOCOL.md). fit, if not NULL, gets layout_fit()'s result.
+int disk_layout_ok(const struct disk *d, const char *layout, const struct jv *inst, const char **why,
+                   struct layout_fit *fit);
+void disk_json(struct jw *w, const struct disk *d, const struct jv *inst);
 
 // ------------------------------------------------------------------ the stick (install source)
 struct source {
@@ -367,8 +389,10 @@ uint8_t *gp_vbmeta_partition(const struct gapps_product *g, size_t *len);
 void gp_json(struct jw *w, const struct gapps_product *g);
 void gp_free(struct gapps_product *g);
 
-// ------------------------------------------------------------------ hardware check
-void hwinfo_json(struct jw *w, struct disk *d, int n);
+// ------------------------------------------------------------------ hardware facts
+// An object under key (NULL: at the top level) with what this boot found. app_json, if not NULL, is the app's own
+// readings as JSON text; it becomes the object's "app" member (a saved report).
+void hwinfo_json(struct jw *w, const char *key, struct disk *d, int n, const char *app_json);
 
 // ------------------------------------------------------------------ plan and apply
 struct plan_req {
@@ -387,7 +411,8 @@ struct plan_req {
     char part_guids[24][37];
 };
 struct power {
-    int ac, battery_pct, have_battery, ok;
+    int ac, battery_pct, have_battery;
+    int ok;     // on AC, or no battery, or the battery at 50 % or more: what an install alongside needs (S8)
     int known;  // 0: power supplies present but unreadable (Android: only the health HAL may read them)
 };
 void power_read(struct power *p);
@@ -395,14 +420,26 @@ void power_read(struct power *p);
 extern struct power g_power_override;
 extern int g_power_override_set;
 int plan_seed(struct plan_req *r);
-// Compute the plan JSON. Returns 0 and fills *out (and plan_sha256), or -1 with code/why.
+// More about a not_eligible refusal: the reason code (PROTOCOL.md "why") and, for a layout that does not fit
+// (too_small, no_space), what it needs and what the disk has, in bytes.
+struct not_eligible {
+    const char *why;
+    int sized;  // need and have are set
+    uint64_t need, have;
+};
+// Compute the plan JSON. Returns 0 and fills *out (and plan_sha256), or -1 with code/why; ne, if not NULL, is
+// filled for a not_eligible refusal (why NULL for every other code).
 int plan_build(const struct plan_req *r, struct disk *disks, int n, struct source *src, struct sb *out,
-               char plan_sha256[65], const char **code, char *why, size_t whylen);
+               char plan_sha256[65], const char **code, char *why, size_t whylen, struct not_eligible *ne);
+// A refusal's members in an open object: "code", "error", and for not_eligible "why", with "need_bytes" and
+// "have_bytes" when the layout does not fit.
+void refusal_json(struct jw *w, const char *code, const char *error, const struct not_eligible *ne);
 int plan_req_from_json(const struct jv *plan, struct plan_req *r);
 int plan_req_add_addon(struct plan_req *r, const char *name);  // -1: not a valid name, a duplicate, or too many
-int apply_run(const struct plan_req *r, const char *expect_sha256, const char *typed_or_null,
+// The install. S3, the confirmation, names the disk by its id: confirm_id is what the app sent with "apply";
+// with confirm_id NULL (the CLI, unattended) confirm_disk and OPENBOOK_INSTALL_ERASE must both name it.
+int apply_run(const struct plan_req *r, const char *expect_sha256, const char *confirm_id_or_null,
               const char *confirm_disk_or_null, struct sb *result_json);
-int normalized_equal(const char *a, const char *b);  // case-insensitive, whitespace ignored
 // fsync, then drop the cached blocks of fd's device, so the next reads come from the disk. Before writing the
 // stick's ESP: the live system may have mounted that partition since (a different block device, its own cache).
 void drop_cache(int fd);

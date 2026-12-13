@@ -14,9 +14,6 @@ import org.json.JSONObject
 /** `{"ok": false, "code": ..., "error": ...}` from the daemon. */
 class DaemonException(val code: String, message: String, val reply: JSONObject? = null) : Exception(message)
 
-/** [known] is false when the daemon could not read the power supplies (then the app's own reading is used). */
-data class Power(val ac: Boolean, val batteryPct: Int?, val ok: Boolean, val known: Boolean = true)
-
 data class BootDisk(val name: String, val byId: String, val model: String, val sizeBytes: Long)
 
 data class Source(val label: String, val fingerprint: String, val ok: Boolean, val why: String?)
@@ -39,25 +36,10 @@ data class Hello(
     val bootDisk: BootDisk?,
     val source: Source,
     val efivars: Boolean,
-    val power: Power,
     val logsOnStick: Boolean,
     val job: JobStatus?,
     val addons: List<Addon> = emptyList(),
 )
-
-data class Machine(
-    val vendor: String,
-    val product: String,
-    val board: String,
-    val firmware: String,
-    val secureBoot: String,
-    val ramBytes: Long,
-    val cpu: String,
-)
-
-data class Component(val id: String, val state: String, val value: String, val detail: String)
-
-data class HwInfo(val machine: Machine, val verdict: String, val components: List<Component>)
 
 data class Partition(
     val index: Int,
@@ -72,7 +54,17 @@ data class Partition(
     val mounted: Boolean,
 )
 
-data class LayoutOption(val ok: Boolean, val why: String?, val freeBytes: Long)
+/**
+ * One way to install on a disk. [needBytes] is what OpenBook needs and [haveBytes] what the disk has for it (its size
+ * for "whole", its largest free extent for "alongside"); both are 0 when the stick has no install data.
+ */
+data class LayoutOption(
+    val ok: Boolean,
+    val why: String?,
+    val freeBytes: Long,
+    val needBytes: Long = 0L,
+    val haveBytes: Long = 0L,
+)
 
 data class Disk(
     val name: String,
@@ -163,9 +155,10 @@ data class Plan(
     val layout: String,
     val targetById: String,
     val targetModel: String,
+    val targetSerial: String,
     val targetSizeBytes: Long,
     val targetBus: String,
-    val confirmText: String,
+    val targetExternal: Boolean,
     val erases: List<PlanPart>,
     val keeps: List<PlanPart>,
     val before: List<Segment>,
@@ -246,7 +239,6 @@ object Parse {
     fun hello(o: JSONObject): Hello {
         val boot = o.optJSONObject("boot_disk")
         val source = o.optJSONObject("source") ?: JSONObject()
-        val power = o.optJSONObject("power")
         return Hello(
             version = o.optInt("version", 0),
             live = o.bool("live"),
@@ -256,8 +248,6 @@ object Parse {
             },
             source = Source(source.text("label"), source.text("fingerprint"), source.bool("ok"), source.str("why")),
             efivars = o.bool("efivars"),
-            power = power?.let { Power(it.bool("ac"), it.intOrNull("battery_pct"), it.optBoolean("ok", true)) }
-                ?: Power(ac = false, batteryPct = null, ok = true, known = false),
             logsOnStick = o.bool("logs_on_stick"),
             job = o.optJSONObject("job")?.let(::job),
             addons = o.optJSONArray("addons")?.let { a ->
@@ -280,28 +270,21 @@ object Parse {
         )
     }
 
-    fun hwinfo(o: JSONObject): HwInfo {
-        val hw = o.optJSONObject("hw") ?: o
-        val m = hw.optJSONObject("machine") ?: JSONObject()
-        return HwInfo(
-            machine = Machine(
-                vendor = m.text("vendor"),
-                product = m.text("product"),
-                board = m.text("board"),
-                firmware = m.text("firmware"),
-                secureBoot = m.text("secure_boot"),
-                ramBytes = m.long("ram_bytes"),
-                cpu = m.text("cpu"),
-            ),
-            verdict = hw.text("verdict"),
-            components = hw.optJSONArray("components").mapObjects {
-                Component(it.text("id"), it.text("state"), it.text("value"), it.text("detail"))
-            },
-        )
+    private fun layout(o: JSONObject?): LayoutOption = if (o == null) {
+        LayoutOption(false, null, 0L)
+    } else {
+        LayoutOption(o.bool("ok"), o.str("why"), o.long("free_bytes"), o.long("need_bytes"), o.long("have_bytes"))
     }
 
-    private fun layout(o: JSONObject?): LayoutOption =
-        if (o == null) LayoutOption(false, null, 0L) else LayoutOption(o.bool("ok"), o.str("why"), o.long("free_bytes"))
+    /**
+     * A `plan` refused because OpenBook does not fit the disk: `not_eligible` with `why` too_small or no_space and
+     * both sizes. Null for every other refusal.
+     */
+    fun fit(reply: JSONObject?): LayoutOption? {
+        val why = reply?.str("why")
+        if (why != "too_small" && why != "no_space") return null
+        return LayoutOption(false, why, 0L, reply.long("need_bytes"), reply.long("have_bytes"))
+    }
 
     fun disks(o: JSONObject): List<Disk> = o.optJSONArray("disks").mapObjects { d ->
         val layouts = d.optJSONObject("layouts")
@@ -357,9 +340,10 @@ object Parse {
             layout = p.text("layout"),
             targetById = target.text("by_id"),
             targetModel = target.text("model"),
+            targetSerial = target.text("serial"),
             targetSizeBytes = target.long("size_bytes"),
             targetBus = target.text("bus"),
-            confirmText = p.text("confirm_text"),
+            targetExternal = target.bool("external"),
             erases = parts(p.optJSONArray("erases")),
             keeps = parts(p.optJSONArray("keeps")),
             before = segments(p.optJSONArray("before")),

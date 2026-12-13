@@ -137,7 +137,8 @@ A PC that has a Radeon too, with the monitor on the other GPU, is the next secti
     and drm_hwcomposer puts the result on that one screen.
   - `anybook_gpu_probe` chooses this, `hal=efifb`, only when nothing else in the image can drive a connected
     screen (`docs/graphics-amd.md`, "The basic display").
-  - Setup's hardware check says so: Graphics is "Limited", with "Basic display, drawn in software".
+  - The installer does not say so: it has no hardware check and says nothing about graphics. What to expect is in
+    `docs/INSTALL.md` §8, item 8.
 - **Limits.**
   - **Resolution:** the one mode the firmware set. It cannot be changed.
   - **Size of text and windows:** the framebuffer tells no screen size, so the density follows the pixels: 160 up

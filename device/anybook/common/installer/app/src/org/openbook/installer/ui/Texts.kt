@@ -7,12 +7,12 @@ import android.content.res.Resources
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import java.text.NumberFormat
 import kotlin.math.abs
-import kotlin.math.ceil
 import org.openbook.installer.R
+import org.openbook.installer.daemon.Disk
+import org.openbook.installer.daemon.LayoutOption
 import org.openbook.installer.daemon.Partition
 
 /*
@@ -20,24 +20,40 @@ import org.openbook.installer.daemon.Partition
  * renders from ids and states"). Unknown codes fall back to the daemon's own text.
  */
 
-/** Decimal sizes with three significant digits, as in the design: 1.02 TB, 412 GB, 69 GB, 260 MB. */
-fun formatBytes(res: Resources, bytes: Long): String {
-    val units = intArrayOf(R.string.size_b, R.string.size_kb, R.string.size_mb, R.string.size_gb, R.string.size_tb)
+private val SizeUnits =
+    intArrayOf(R.string.size_b, R.string.size_kb, R.string.size_mb, R.string.size_gb, R.string.size_tb)
+
+/** A size in the largest decimal unit that keeps it below 1000: the unit (an index into [SizeUnits]), and the value. */
+private fun scaled(bytes: Long): Pair<Int, Double> {
     var value = abs(bytes).toDouble()
     var unit = 0
-    while (value >= 999.5 && unit < units.lastIndex) {
+    while (value >= 999.5 && unit < SizeUnits.lastIndex) {
         value /= 1000.0
         unit++
     }
+    return unit to value
+}
+
+/** The decimals that give [value] three significant digits. Plain bytes have none. */
+private fun decimals(unit: Int, value: Double): Int = when {
+    unit == 0 -> 0
+    value < 9.995 -> 2
+    value < 99.95 -> 1
+    else -> 0
+}
+
+/** [value] of [unit] with up to [digits] decimals; [fixed] keeps trailing zeros ("16.0 GB"). */
+private fun sizeText(res: Resources, unit: Int, value: Double, digits: Int, fixed: Boolean = false): String {
     val nf = NumberFormat.getNumberInstance(res.configuration.locales[0])
-    nf.minimumFractionDigits = 0
-    nf.maximumFractionDigits = when {
-        unit == 0 -> 0
-        value < 9.995 -> 2
-        value < 99.95 -> 1
-        else -> 0
-    }
-    return res.getString(units[unit], nf.format(value))
+    nf.maximumFractionDigits = digits
+    nf.minimumFractionDigits = if (fixed) digits else 0
+    return res.getString(SizeUnits[unit], nf.format(value))
+}
+
+/** Decimal sizes with three significant digits, as in the design: 1.02 TB, 412 GB, 69 GB, 260 MB. */
+fun formatBytes(res: Resources, bytes: Long): String {
+    val (unit, value) = scaled(bytes)
+    return sizeText(res, unit, value, decimals(unit, value))
 }
 
 @Composable
@@ -46,74 +62,70 @@ fun bytesText(bytes: Long): String {
     return formatBytes(LocalContext.current.resources, bytes)
 }
 
-/** RAM as marketed (32 GB for 31.25 GiB usable). */
-fun marketingRamGb(bytes: Long): Int {
-    if (bytes <= 0) return 0
-    val gib = ceil(bytes / (1024.0 * 1024.0 * 1024.0)).toInt()
-    return if (gib > 2 && gib % 2 == 1) gib + 1 else gib
-}
-
+/**
+ * Two sizes set against each other in one sentence: "needs 18.1 GB, this disk has 16.0 GB". In the same unit both
+ * show the decimals of the first, so they compare at a glance; two different sizes that would still read the same
+ * get more decimals until they differ.
+ */
 @Composable
-fun componentName(id: String, value: String): String = when (id) {
-    "cpu" -> stringResource(R.string.hw_cpu)
-    "gpu" -> stringResource(R.string.hw_gpu)
-    "display" -> stringResource(R.string.hw_display)
-    "wifi" -> stringResource(R.string.hw_wifi)
-    "touchpad" -> stringResource(R.string.hw_touchpad)
-    "storage" -> stringResource(R.string.hw_storage)
-    "audio" -> stringResource(R.string.hw_audio)
-    "sleep" -> stringResource(R.string.hw_sleep)
-    "dgpu" -> when {
-        value.contains("nvidia", ignoreCase = true) -> stringResource(R.string.hw_dgpu_nvidia)
-        value.contains("radeon", ignoreCase = true) || value.contains("amd", ignoreCase = true) ->
-            stringResource(R.string.hw_dgpu_amd)
-        else -> stringResource(R.string.hw_dgpu)
+private fun bytesTexts(first: Long, second: Long): Pair<String, String> {
+    LocalConfiguration.current // re-read on locale changes
+    val res = LocalContext.current.resources
+    val (unit, a) = scaled(first)
+    val (otherUnit, b) = scaled(second)
+    if (unit != otherUnit) return formatBytes(res, first) to formatBytes(res, second)
+    var digits = decimals(unit, a)
+    while (true) {
+        val textA = sizeText(res, unit, a, digits, fixed = true)
+        val textB = sizeText(res, unit, b, digits, fixed = true)
+        // Three decimals per unit step are every byte: nothing more to show after that.
+        if (textA != textB || first == second || digits >= 3 * unit) return textA to textB
+        digits++
     }
-    "battery" -> stringResource(R.string.hw_battery)
-    else -> id
 }
 
-/** A reason code from a component's `detail`, as a sentence; null if [detail] is not a known code. */
+/**
+ * A disk in one line, the same on its card and on Confirm (S2): "1.02 TB · NVMe · internal · serial …4F2A". The end
+ * of the serial tells two drives of one model apart; a disk without a serial shows the end of its by-id name.
+ */
 @Composable
-fun reasonSentence(detail: String): String? = when (detail) {
-    "speaker_tuning_missing" -> stringResource(R.string.reason_speaker_tuning_missing)
-    "untested_model" -> stringResource(R.string.reason_untested_model)
-    "powered_down" -> stringResource(R.string.reason_powered_down)
-    "software_rendering" -> stringResource(R.string.reason_software_rendering)
-    "firmware_display" -> stringResource(R.string.reason_firmware_display)
-    "no_driver" -> stringResource(R.string.reason_no_driver)
-    "not_found" -> stringResource(R.string.reason_not_found)
-    "s0i3_not_reached" -> stringResource(R.string.reason_s0i3_not_reached)
-    "charging" -> stringResource(R.string.reason_charging)
-    "on_battery" -> stringResource(R.string.reason_on_battery)
-    else -> null
-}
-
-data class StateChip(val label: String, val tone: Tone)
-
-@Composable
-fun componentChip(state: String, detail: String): StateChip = when (state) {
-    "ready" -> StateChip(stringResource(R.string.state_ready), Tone.OK)
-    "limited" -> if (detail == "speaker_tuning_missing") {
-        StateChip(stringResource(R.string.state_quieter), Tone.WARN)
-    } else {
-        StateChip(stringResource(R.string.state_limited), Tone.WARN)
+fun identityLine(sizeBytes: Long, bus: String, external: Boolean, serial: String, byId: String): String {
+    val parts = mutableListOf(bytesText(sizeBytes))
+    busLabel(bus).takeIf { it.isNotEmpty() }?.let { parts += it }
+    parts += stringResource(if (external) R.string.disk_external else R.string.disk_internal)
+    when {
+        serial.isNotBlank() -> parts += stringResource(R.string.disk_serial_end, serial.trim().takeLast(4))
+        byId.isNotBlank() -> parts += stringResource(R.string.disk_id_end, byId.trim().takeLast(4))
     }
-    "new" -> StateChip(stringResource(R.string.state_new), Tone.WARN)
-    "off" -> StateChip(stringResource(R.string.state_off), Tone.OFF)
-    "missing" -> StateChip(stringResource(R.string.state_missing), Tone.ERROR)
-    else -> StateChip(stringResource(R.string.state_unknown), Tone.OFF)
+    return parts.joinToString(stringResource(R.string.separator_dot))
 }
 
-/** `why` codes of the disk layouts. */
 @Composable
-fun whySentence(why: String?): String = when (why) {
+fun identityLine(d: Disk): String = identityLine(d.sizeBytes, d.bus, d.external, d.serial, d.byId)
+
+/**
+ * OpenBook does not fit: too_small (erasing) or no_space (alongside), with the size it needs and the size there is,
+ * as the daemon measured them. Null for every other reason, and when the daemon gave no sizes.
+ */
+@Composable
+fun fitSentence(option: LayoutOption): String? {
+    if (option.needBytes <= 0L) return null
+    val id = when (option.why) {
+        "too_small" -> R.string.why_too_small
+        "no_space" -> R.string.why_no_space
+        else -> return null
+    }
+    val (need, have) = bytesTexts(option.needBytes, option.haveBytes)
+    return stringResource(id, need, have)
+}
+
+/** Why a layout is not possible on a disk (`why` codes). */
+@Composable
+fun whySentence(option: LayoutOption): String = fitSentence(option) ?: when (val why = option.why) {
     null, "" -> ""
     "boot_disk" -> stringResource(R.string.why_boot_disk)
     "mounted" -> stringResource(R.string.why_mounted)
     "read_only" -> stringResource(R.string.why_read_only)
-    "too_small" -> stringResource(R.string.why_too_small)
-    "no_space" -> stringResource(R.string.why_no_space)
     "no_gpt" -> stringResource(R.string.why_no_gpt)
     "table_full" -> stringResource(R.string.why_table_full)
     "name_clash" -> stringResource(R.string.why_name_clash)
@@ -130,24 +142,16 @@ fun sourceWhySentence(why: String?): String = when (why) {
     else -> why
 }
 
+/** A plan's warning as Confirm shows it; null for the ones it has no line for. */
 @Composable
-fun diskWarningSentence(code: String): String = when (code) {
-    "external" -> stringResource(R.string.disk_warning_external)
-    "encrypted" -> stringResource(R.string.disk_warning_encrypted)
-    else -> code
-}
-
-@Composable
-fun planWarningSentence(code: String, alongside: Boolean): String = when (code) {
-    "nvram_unavailable" -> if (alongside) {
-        stringResource(R.string.plan_warning_nvram_alongside)
-    } else {
-        stringResource(R.string.plan_warning_nvram_whole)
-    }
+fun planWarningSentence(code: String, alongside: Boolean): String? = when (code) {
+    // Erasing the disk, OpenBook starts through the standard fallback boot file either way: nothing to do or decide.
+    "nvram_unavailable" -> if (alongside) stringResource(R.string.plan_warning_nvram_alongside) else null
     "external" -> stringResource(R.string.plan_warning_external)
     "encrypted_kept" -> stringResource(R.string.plan_warning_encrypted_kept)
     "encrypted_erased" -> stringResource(R.string.plan_warning_encrypted_erased)
-    "battery" -> stringResource(R.string.plan_warning_battery)
+    // Confirm has its own battery lines, from Android's reading.
+    "battery" -> null
     "gapps_uncertified" -> stringResource(R.string.plan_warning_gapps_uncertified)
     "privapp_allowlist_not_enforced" -> stringResource(R.string.plan_warning_privapp_not_enforced)
     else -> code
@@ -162,7 +166,6 @@ fun errorSentence(code: String?, fallback: String?): String = when (code) {
     "no_target" -> stringResource(R.string.error_no_target)
     "not_eligible" -> stringResource(R.string.error_not_eligible)
     "plan_changed" -> stringResource(R.string.error_plan_changed)
-    "confirm_mismatch" -> stringResource(R.string.error_confirm_mismatch)
     "power" -> stringResource(R.string.error_power)
     "no_gapps" -> stringResource(R.string.error_no_gapps)
     "gapps_not_confirmed" -> stringResource(R.string.error_gapps_not_confirmed)
@@ -201,37 +204,17 @@ fun kindLabel(kind: String): String = when (kind) {
     else -> stringResource(R.string.kind_other)
 }
 
-fun fsLabel(fs: String): String = when (fs) {
-    "ntfs" -> "NTFS"
-    "vfat" -> "FAT32"
-    "exfat" -> "exFAT"
-    "btrfs" -> "Btrfs"
-    "xfs" -> "XFS"
-    "f2fs" -> "F2FS"
-    "bitlocker" -> "BitLocker"
-    "luks" -> "LUKS"
-    "erofs" -> "EROFS"
-    else -> fs
-}
-
+/** What the engine is doing in [step] (PROTOCOL.md, apply). */
 @Composable
-fun stepLabel(step: String, done: Boolean): String = when (step) {
-    "check_source" -> stringResource(if (done) R.string.step_check_source_done else R.string.step_check_source)
-    "prepare_disk" -> stringResource(if (done) R.string.step_prepare_disk_done else R.string.step_prepare_disk)
-    "boot_images" -> stringResource(if (done) R.string.step_boot_images_done else R.string.step_boot_images)
-    "system" -> stringResource(if (done) R.string.step_system_done else R.string.step_system)
-    "boot_entry" -> stringResource(if (done) R.string.step_boot_entry_done else R.string.step_boot_entry)
-    "verify" -> stringResource(if (done) R.string.step_verify_done else R.string.step_verify)
-    "report" -> stringResource(if (done) R.string.step_report_done else R.string.step_report)
+fun stepLabel(step: String): String = when (step) {
+    "check_source" -> stringResource(R.string.step_check_source)
+    "prepare_disk" -> stringResource(R.string.step_prepare_disk)
+    "boot_images" -> stringResource(R.string.step_boot_images)
+    "system" -> stringResource(R.string.step_system)
+    "boot_entry" -> stringResource(R.string.step_boot_entry)
+    "verify" -> stringResource(R.string.step_verify)
+    "report" -> stringResource(R.string.step_report)
     else -> step
-}
-
-/** A duration such as "about 2 minutes" (plan summary). */
-@Composable
-fun etaText(seconds: Int): String {
-    if (seconds < 60) return stringResource(R.string.duration_under_minute)
-    val minutes = (seconds + 59) / 60
-    return pluralStringResource(R.plurals.duration_minutes, minutes, minutes)
 }
 
 /** Without "Start OpenBook by default": OpenBook goes last in the firmware's boot order (owner decision 2026-10-17). */

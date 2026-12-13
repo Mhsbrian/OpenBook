@@ -31,7 +31,7 @@ The owner accepted these recommendations on ANAL-189 (2026-10-16/17). Decision 6
 | 2 | Loader | **systemd-boot** with Boot Loader Spec type #1 entries: GKI `bzImage`, then the vendor ramdisk, the generic ramdisk, and a bootconfig blob as the last initrd. One entry per slot; A/B tries use systemd-boot's boot counting. `openbook-bootsync` keeps the ESP copy in step with the active slot (§2.5). **GRUB 2.16** is the tested fallback. **GBL** is the long-term target, once upstream lands USB and multi-disk support. | All four loaders were booted from a USB GPT image in QEMU/OVMF (§2.3, C); systemd-boot is the smallest and maps onto Android's A/B tries (§2.4). |
 | 3 | Install layouts | Whole disk (A/B, virtual A/B `super`), or alongside an existing OS **in space the user has already freed**. Our files go under `EFI/OpenBook/` plus an XBOOTLDR partition, and we add a firmware boot entry. Nothing is resized in v1. | An alongside install never moves, shrinks or deletes another OS's partitions (S7); the user frees the space first (§3.3). |
 | 4 | Wizard | **An Android app in the live OpenBook session** (Compose), backed by a privileged install engine with a CLI (`openbook-install`: dry run, JSON plan, logs). There is no separate Linux live system. | Highest score in §4: one look, about 5 MB, and it tests the drivers the installed system will use. |
-| 5 | Safety | Rules S1–S13 in §5. They are enforced in the engine, not just the UI: the boot stick is never a target, the user types the disk name, identity is re-checked before the first write, and there is a dry run and a log. | Rules in the engine hold for the app, the CLI and unattended runs alike (§5, §12.2). |
+| 5 | Safety | Rules S1–S13 in §5. They are enforced in the engine, not just the UI: the boot stick is never a target, an install is confirmed on a screen that names the disk (since ANAL-553; before it, the user typed the disk's name), identity is re-checked before the first write, and there is a dry run and a log. | Rules in the engine hold for the app, the CLI and unattended runs alike (§5, §12.2). |
 | 6 | Kernel delta | Add `CONFIG_EFIVAR_FS` to the OpenBook GKI, so the installer can create the firmware boot entry. Optionally add `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM` for a "safe graphics" mode. | **Done another way:** `efivarfs.ko` ships as a vendor module, with the GKI configuration unchanged (ANAL-198, #64), and the installer creates the firmware entry (§12.11). `SYSFB_SIMPLEFB`/`DRM_SIMPLEDRM`: not added; the "safe graphics" entry uses Mesa GL instead (§11.3). A PC whose GPU has no driver here gets a basic display from `efidrm` instead (ANAL-546; `docs/HARDWARE.md`, "PCs without a Radeon GPU"). |
 
 **Naming.** The project is **OpenBook**: images, boot entries, the installer, its tools and `androidboot.openbook.*` all
@@ -349,14 +349,21 @@ installer app is enabled. The built layout in detail: §11.1.
 | `vbmeta_a/_b` | 1 MiB each | Fold `vbmeta_system*` into one `vbmeta` as Googlebook does (product decision for ANAL-174); otherwise add three 1 MiB pairs |
 | `metadata` | 64 MiB | metadata encryption keys, OTA state |
 | `super` | 12 GiB | virtual A/B with compression, the same size as Googlebook's |
-| `userdata` | the rest | blank, formatted on first boot |
+| `userdata` | the rest, 4 GiB or more | blank, formatted on first boot |
 
-About 13 GiB is fixed. The minimum disk is 64 GB. New random disk GUID and PARTUUIDs; partition type `0FC63DAF` (Linux
-data) except the ESP, so other OSes don't mount them.
+About 13 GiB is fixed: 13,143 MiB with the first MiB of the disk, of which `super` is 12 GiB. The layout gives
+`userdata` 4 GiB or more, and the backup partition table follows it. So the smallest disk a whole-disk install fits on
+is a little over 17,239 MiB: 17,240 MiB in whole MiB (18.1 GB, 16.8 GiB). A 16 GB disk does not fit. The 4 GiB is this
+layout's allocation, not a measured minimum for Android. The boot partitions take the larger of the sizes above and
+their images, so the need is not a constant: the engine works it out from the stick's own partition list (S12, §12.2).
+New random disk GUID and PARTUUIDs; partition type `0FC63DAF` (Linux data) except the ESP, so other OSes don't mount
+them.
 
 ### 3.3 Alongside an existing OS
-- **v1 never moves or shrinks anything.** The user frees space first, with Windows Disk Management or GParted, and the
-  wizard shows how much is needed (64 GB). OpenBook partitions go into the largest unallocated extent.
+- **v1 never moves or shrinks anything.** The user frees space first, with Windows Disk Management or GParted. OpenBook
+  partitions go into the largest unallocated extent, which has to hold the layout of §3.2 less the first MiB and the
+  backup table: 17,238 MiB in one piece today. When it is smaller, the wizard says how much is needed and how much is
+  there (S12).
 - **ESP:**
   - Reuse the existing ESP for `EFI/OpenBook/systemd-bootx64.efi` only (157 KB).
   - Kernels and entries go to a new **XBOOTLDR** partition (512 MiB, FAT32, type `bc13c2ff-59e6-4262-a352-b275fd6f7172`)
@@ -392,7 +399,7 @@ data) except the ESP, so other OSes don't mount them.
    - The partition table: names, types, labels, filesystems detected from superblocks.
    - The **boot disk** is marked: the one holding `ro.boot.boot_part_uuid`.
 2. **`plan --target <by-id> --layout whole|alongside [--json]`** computes every operation: offsets, sizes, sources and
-   their sha256, and what is erased. It opens the target `O_RDONLY`. This is the dry run, and the "Show plan" button.
+   their sha256, and what is erased. It opens the target `O_RDONLY`. This is the dry run, and the wizard's "Details".
 3. **`apply --plan plan.json --confirm-disk <by-id>`** re-computes the plan and refuses if it differs. Then:
    1. Verify the source partitions on the stick against the image manifest.
    2. Whole disk: wipe the old primary and backup GPT and the protective MBR first, so an interrupted install leaves a
@@ -401,8 +408,8 @@ data) except the ESP, so other OSes don't mount them.
    4. Write the new GPT.
    5. Zero `misc`, `metadata` and `userdata` headers.
    6. ESP or XBOOTLDR: systemd-boot and boot artifacts, plus an entry whose bootconfig has the new `boot_part_uuid`, the
-      vbmeta digest, a new random `serialno`, and the locale and keyboard picked in the wizard
-      (`androidboot.openbook.locale`, `.keyboard`).
+      vbmeta digest, a new random `serialno`, and the locale and keyboard when the plan names them
+      (`androidboot.openbook.locale`, `.keyboard`; the wizard's plans name neither).
    7. Add the NVRAM entry when efivarfs is available.
    8. **Read back** every written partition and compare hashes.
    9. Write a JSON report.
@@ -418,7 +425,8 @@ How the engine does each step: §12.2.
   `Provision`, which only sets the provisioned bit (C).
 - So OpenBook has its own setup app, `OpenBookSetup` (ANAL-209, `docs/setup.md`). It replaces Provision in both
   products: nine pages, no Google account step, Skip, and `androidboot.openbook.setup=skip` for unattended runs.
-  Language and keyboard start from the wizard's choice (`ro.boot.openbook.locale`, `.keyboard`). It uses Compose and the
+  The wizard asks for no language or keyboard, so setup's two pages are where they are chosen. They start from
+  `ro.boot.openbook.locale` and `.keyboard` only when an unattended install named them. It uses Compose and the
   installer's design, not the `setupdesign` libraries.
 
 ## 4. Wizard technology
@@ -434,7 +442,7 @@ How the engine does each step: §12.2.
 | **Total** | **22** | 19 | 20 |
 
 **Choice: (a).**
-- If the wizard can run, OpenBook can run on that machine. The hardware check also tests the drivers that matter after
+- If the wizard can run, OpenBook can run on that machine. The live session uses the drivers that matter after
   install (Wi-Fi, touchpad, audio, suspend), not a different kernel's.
 - For machines where the display doesn't come up, the design adds a boot entry **"Hardware report (text)"**
   (`androidboot.openbook.diag=1`) that writes a report to the stick's `openbook/logs/` and powers off. Not built yet
@@ -446,22 +454,21 @@ How the engine does each step: §12.2.
 
 ```mermaid
 flowchart LR
-  A[1 Welcome and language] --> B[2 Hardware check]
-  B --> C{3 Try or install}
-  C -- Try --> T[Live desktop<br/>with an Install OpenBook shortcut]
+  A{Start} -- Try --> T[Live desktop<br/>with an Install OpenBook shortcut]
   T --> D
-  C -- Install --> D[4 Disk choice<br/>boot stick locked]
-  D -- Show plan --> P[Dry-run plan]
-  P --> D
-  D --> E[5 Confirmation<br/>type the disk name]
-  E --> F[6 Progress<br/>log on the stick]
-  F --> G[7 Done<br/>remove stick, restart]
+  A -- Install --> D[Disk<br/>boot stick locked]
+  D --> E[Confirm<br/>names the disk]
+  E -- Details --> P[Dry-run plan]
+  P --> E
+  E --> F[Install<br/>log on the stick]
+  F --> G[Done<br/>remove stick, restart]
   G --> S[First boot:<br/>OpenBook setup]
 ```
 
 **High-fidelity design:** `docs/installer-design/index.html` is the source. Open it in a browser for the gallery of
-every screen, light and dark, or use `?screen=<id>[&theme=dark]` for one screen. `scripts/installer/render-design.sh`
-renders it to PNGs outside the repository; the README carries five renders in `assets/readme/installer/`.
+every screen, or use `?screen=<id>[&theme=dark]` for one screen (`choose` is Start, then `disk`, `confirm`, `progress`,
+`done` and `boot`). `scripts/installer/render-design.sh` renders it to PNGs outside the repository; the README carries
+three renders in `assets/readme/installer/`: the gallery, Confirm and the boot frame.
 - **Design language:** Material 3 Expressive in an OpenBook desktop window: Roboto Flex, Material Symbols Rounded, tonal
   surfaces, pill buttons, and a wavy progress indicator.
   - The light and dark themes come from one seed colour (`#4A5BD4`). The window sits on the live desktop with its
@@ -470,34 +477,40 @@ renders it to PNGs outside the repository; the README carries five renders in `a
     are in the tree (C).
 - **Brand:** the OpenBook mark is two pages opening from a spine, with a spark. It is used in the window, the taskbar
   and the boot animation.
-- **Sample data.** Hardware states, sizes and times on the design screens are illustrations, not test results.
+- **Sample data.** Disks, sizes and times on the design screens are illustrations, not test results.
 
 | Screen | What it does | Safety it carries |
 |---|---|---|
-| 1 Welcome and language | Brand panel, language list with native names, a keyboard test field, and accessibility toggles from the first screen | "Nothing on this computer changes until you say so" |
-| 2 Hardware check | One verdict, then a tile per component (Ready, Quieter, New, Off) in plain words; "Save report to USB" | A report for support and test automation |
-| 3 Try or install | Two large illustrated choices | Try never touches the internal disk |
-| 4 Disk | A card per disk with what is on it today; erase or alongside; an explainer for keeping Windows; the add-on and Google apps switches (§14, §15) | **The boot stick is locked** (S1); "View the plan" is the dry run (S5) |
-| 5 Confirm | What gets erased, before and after, the full `by-id`, and the typed model name | The red button enables only on a match and is never the default focus (S2–S4) |
-| 6 Install | Percentage, wavy progress, the engine's steps, and a tip card | Charger state (S8); the log path on the stick (S6) |
-| 7 Done | Read-back result, boot entry, report; "Restart now" | Verification result shown (S9) |
+| Start | Two large illustrated choices, one tap each: "Install OpenBook" and "Try OpenBook". Three accessibility toggles. No language or keyboard choice: OpenBook setup asks for both on the installed system's first start (§3.6) | Try never touches the internal disk; "Nothing on this computer changes until you confirm" stays on the rail up to Confirm |
+| Disk | A card per disk: name, size, bus, internal or external, the last four characters of the serial and, except for the boot stick, what is on it today. "Erase disk and install" or "Install alongside": neither is preselected, and the choice is cleared when another disk is picked. "More options" holds "Start OpenBook by default" and the add-on and Google apps switches (§14, §15) | **The boot stick is locked** (S1); a disk the layout does not fit on is refused with both numbers (S12) |
+| Confirm | The disk again: model, size, bus, internal or external, serial ending. Erase: what is on it, or "No partitions were found", then "Everything on this disk will be deleted. This can't be undone." Alongside: "Nothing on this disk is deleted or moved", and how much free space OpenBook uses. "Details" holds the plan and the full `by-id` name | Nothing is typed: the red "Erase and install" button confirms the choice made on the Disk screen and is never the default focus (S2–S4); "Details" is the dry run (S5); one line asks for the charger on a low battery (S8) |
+| Install | Percentage, wavy progress bar, the time left and the engine's current step; "Show details" opens the log | The log is on the stick (S6) |
+| Done | "OpenBook is installed. Remove the USB stick, then restart.", plus one line only when OpenBook has to be picked in the firmware's boot menu; "Restart now" | Reached only when every read-back check passed (S9) |
+| Help, on every screen | "Save report to USB" writes this computer's hardware list to the stick's `openbook/logs/`. It is also offered when an install fails, and it is not available while an install is running | The saved file has no verdict; parts that cannot be read are "unknown" |
 | Boot | The OpenBook boot animation frame after the firmware logo | — |
 
 ## 5. Safety rules (enforced by the engine; the UI only reflects them)
 - **S1. Never the boot medium.** Refuse any disk holding the partition whose PARTUUID is `ro.boot.boot_part_uuid`. Also
   refuse any disk with a mounted filesystem, and read-only disks. This is checked again at `open()` time.
-- **S2. Show identity.** Show model, vendor, size (GB and GiB), bus, serial (last 4 characters, full in details), the
-  `by-id` name in udev format, and the current partitions with names, types, filesystem labels and detected OS
-  ("Windows", "Linux"). List exactly what will be erased.
-- **S3. Typed confirmation.**
-  - Interactive: the user types the model name; case and whitespace are normalised.
+- **S2. Show identity.** On the Disk and the Confirm screen, show the model, size, bus, internal or external, and the
+  last 4 characters of the serial (of the `by-id` name when the disk reports no serial). The full `by-id` name in udev
+  format is in Details, with the plan. Before a disk is erased, show what is on it: its partitions by kind ("Windows",
+  "Linux", "EFI", other) and the free space, with their sizes. `plan` lists every partition that will be erased, with
+  its name, filesystem, label and detected OS. When no partition is found, say "No partitions were found", never that
+  the disk is empty.
+- **S3. Confirmation.**
+  - Interactive: nothing is typed. The person chooses "Erase disk and install" on the Disk screen themselves: it is
+    never preselected, and the choice is cleared when another disk is picked. They confirm it on the Confirm screen,
+    which names the disk, with the red "Erase and install" button. That button never has the default focus. An
+    alongside install is chosen and confirmed the same way, with "Install".
+  - The engine refuses an `apply` that does not carry the target's id (`confirm`).
   - Unattended: `--confirm-disk /dev/disk/by-id/…` must equal the target exactly, **and** `OPENBOOK_INSTALL_ERASE=<same
     by-id>` must be set. This matches the project rule that a write needs an explicit confirmation naming the `by-id`
     device.
 - **S4. Re-check before the first write.** Serial, size, WWN and a hash of the partition table must be unchanged since
   the confirmation; otherwise abort.
 - **S5. Dry run.** `plan` and `--dry-run` open the target read-only and print every operation (offset, length, source,
-  sha256). The UI's "Show plan" is the same output.
+  sha256). The UI's "Details" is the same output.
 - **S6. Logs.** An append-only text log plus a JSON report on the stick, copied to the new system. Every command and
   result is logged. No passwords, Wi-Fi keys or account data.
 - **S7. Alongside never destroys.**
@@ -505,19 +518,29 @@ renders it to PNGs outside the repository; the README carries five renders in `a
   - Write only `EFI/OpenBook/` and `loader/entries/openbook-*.conf` on a shared ESP.
   - Never overwrite `EFI/BOOT/BOOTX64.EFI` there.
   - Put OpenBook first in BootOrder only with consent; without it, OpenBook is appended (S11).
-- **S8. Power.** Require AC power, or battery ≥ 50%.
+- **S8. Power.**
+  - Whole disk: never refused for power. On battery, when Android reports the battery as low (20 % in this build), the
+    Confirm screen shows one line: "Battery at 12 %. Plug in the charger: if the power runs out, the install has to be
+    started again."
+  - Alongside: require AC power, or battery ≥ 50 %. Below that it is refused: "Connect the charger: installing
+    alongside on battery needs at least 50 % charge." S9 covers a whole-disk install only; that an interrupted
+    alongside install can be started again is not shown.
 - **S9. Interruption.**
-  - The order above means a cut leaves either the old table (before step 2) or a blank disk (before step 4). The
-    installer can be restarted from the stick.
+  - Whole disk: the order above means a cut leaves either the old table (before step 2) or a blank disk (before step
+    4). The installer can be restarted from the stick.
   - A failed read-back marks the install as failed and doesn't create the boot entry.
 - **S10. Source integrity.** The stick's partitions are hashed against the signed manifest before copying, and the
   install is refused on a mismatch. This catches a bad flash or a failing stick.
 - **S11. No firmware writes.** Never write SPI flash or capsules, never change Secure Boot keys, and never change
   firmware settings. The only NVRAM writes: adds one `Boot####`; appends it to `BootOrder`, or puts it first only with
   consent (owner decision 2026-10-17). Never overwrites or deletes another entry.
-- **S12. Minimum sizes.** Refuse targets below the minimum. Warn about, but never touch, BitLocker, LUKS or other
-  encrypted volumes in alongside mode.
+- **S12. Sizes.** Refuse a target only when the layout does not fit, and give both numbers: "Too small: OpenBook needs
+  18.1 GB, this disk has 16.0 GB", or for alongside "Not enough free space: OpenBook needs 18.1 GB, the largest free
+  space is 9.5 GB". The engine works the need out from the stick's own partition list (§3.2); there is no minimum-size
+  setting. Warn about, but never touch, BitLocker, LUKS or other encrypted volumes in alongside mode.
 - **S13. External targets.** USB or Thunderbolt disks other than the boot stick are allowed, with an extra warning.
+
+There is no RAM rule and no RAM warning: the only size check is whether the layout fits (S12).
 
 Where the engine enforces each rule: §12.2.
 
@@ -871,8 +894,8 @@ Built and tested in QEMU/OVMF on image files (from 2026-10-17), and used on the 
 |---|---|---|
 | `openbook-install` (engine) | `device/anybook/common/installer/engine/`, plain C, libc only | `disks`, `hwinfo`, `plan` (the dry run), `apply` (the install), `nvram`, `addons`, `gapps-check` and `daemon`. Writes GPT and FAT itself, so it needs no mount permission. The same sources build for Android (`/system_ext/bin`) and for the host tests |
 | `openbook-installd` | the engine's `daemon` mode; `openbook-installd.rc`; SELinux in `sepolicy/private/` | Started only when `ro.boot.openbook.live=1`. Serves the app over `/dev/socket/openbook_installd` (`PROTOCOL.md`). The install runs in a child process, so it survives the app |
-| `OpenBookInstaller` | `device/anybook/common/installer/app/`, Kotlin and Compose (Material 3) | The seven screens of §4.1 after the hi-fi design. Starts by itself on live boots; its launcher entry "Install OpenBook" exists only there |
-| OpenBook setup | its own app, `OpenBookSetup` (ANAL-209, `docs/setup.md`) | The first screen of an installed system (§3.6). The installer keeps a `BootReceiver` that applies `androidboot.openbook.locale` once |
+| `OpenBookInstaller` | `device/anybook/common/installer/app/`, Kotlin and Compose (Material 3) | The five screens of §4.1 after the hi-fi design. Starts by itself on live boots; its launcher entry "Install OpenBook" exists only there |
+| OpenBook setup | its own app, `OpenBookSetup` (ANAL-209, `docs/setup.md`) | The first screen of an installed system (§3.6). The installer keeps a `BootReceiver` that applies `androidboot.openbook.locale` once, when the boot entry has one |
 | Install data on the stick | `scripts/installer/mklive.py` | `MANIFEST.json` gains an `install` section, and `openbook/install/super-metadata.img` is added to the ESP (§12.5) |
 | Tests | `scripts/installer/engine-test.{sh,py}`, `scripts/installer/wizard-qemu.{sh,py}` | Host tests of the engine on image files; the wizard end to end in QEMU (§12.6) |
 
@@ -898,8 +921,8 @@ Built and tested in QEMU/OVMF on image files (from 2026-10-17), and used on the 
   boots.
 - **The boot entry.** `loader/entries/openbook-a.conf` loads the stick's kernel and ramdisks (byte-identical, checked
   against the manifest) and a new bootconfig: the product's static values, slot `_a`, orange AVB with the vbmeta digest,
-  `boot_part_uuid` = the new ESP (or XBOOTLDR), a new random `serialno`, `androidboot.openbook.locale`/`.keyboard`, and
-  `androidboot.openbook.installed=whole|alongside`. No live flags.
+  `boot_part_uuid` = the new ESP (or XBOOTLDR), a new random `serialno`, `androidboot.openbook.locale`/`.keyboard` when
+  the plan names them, and `androidboot.openbook.installed=whole|alongside`. No live flags.
 - **Reports (S6):** `openbook/logs/install-<UTC>.{json,log}` on the stick and on the new ESP. The JSON has every step
   with its time, every verified item with its hash, and the whole plan. A dry run writes no report; the daemon's own log
   is in `/data/misc/openbook_install/` on the stick's userdata.
@@ -907,17 +930,17 @@ Built and tested in QEMU/OVMF on image files (from 2026-10-17), and used on the 
 | Rule | Where it is enforced |
 |---|---|
 | S1 boot medium | The disk holding `boot_part_uuid` is refused in `disks`, `plan` and `apply`; so are disks with a mounted, held (dm) or swap partition, and read-only disks. `apply` opens the target `O_EXCL`, which the kernel refuses if anything holds a partition |
-| S2 identity | `disks`/`plan`: model, vendor, serial, WWN, size, bus, the udev-style `by-id`, partitions with filesystem, label and OS |
-| S3 typed confirmation | App: `typed` must equal the model (case and spaces ignored). CLI: `--confirm-disk /dev/disk/by-id/X` and `OPENBOOK_INSTALL_ERASE=/dev/disk/by-id/X` |
+| S2 identity | `disks`/`plan`: model, vendor, serial, WWN, size, bus, the udev-style `by-id`, partitions with filesystem, label and OS. The app shows the model, size, bus, internal or external and the serial's last four characters (the `by-id` name's when there is no serial) on Disk and Confirm, and the full `by-id` in Details |
+| S3 confirmation | App: nothing is typed; `apply` carries the target's id in `confirm`, sent by the Confirm screen's button. An `apply` without it, or with another disk's id, is refused (`confirm_mismatch`). CLI: `--confirm-disk /dev/disk/by-id/X` and `OPENBOOK_INSTALL_ERASE=/dev/disk/by-id/X` |
 | S4 re-check | The plan hash (identity and table hash), and the table hash again on the `O_EXCL` descriptor |
-| S5 dry run | `plan` opens every disk read-only. In QEMU the 64 GiB NVMe file has 0 allocated blocks after the app's and the CLI's dry runs |
+| S5 dry run | `plan` opens every disk read-only. In QEMU the NVMe files have 0 allocated blocks after the app's and the CLI's dry runs |
 | S6 logs | Reports and logs on the stick and the new ESP; the daemon's log in `/data/misc/openbook_install/` |
 | S7 alongside | Tested on a Windows-like disk image (host tests): MSR, NTFS and recovery partitions byte-identical afterwards; `bootmgfw.efi` and `EFI/BOOT/BOOTX64.EFI` untouched |
-| S8 power | AC, or battery ≥ 50 %, or no battery. On Android only the health HAL may read the battery's sysfs (a neverallow), so the app sends its `BatteryManager` reading with `apply`. **It fails closed:** with no reading, the engine refuses with `power` |
+| S8 power | On Android only the health HAL may read the battery's sysfs (a neverallow), so the app sends its `BatteryManager` reading with `apply`, and the engine logs it. Whole disk: never refused; the app shows the charger line on Confirm when Android reports the battery as low. Alongside: AC, or battery ≥ 50 %, or no battery. **It fails closed:** with no reading, the engine refuses an alongside install with `power` |
 | S9 interruption | Write order above |
 | S10 source integrity | Every source partition and loader file is hashed against `MANIFEST.json` before anything is written. A corrupted stick is refused with the target untouched (host test). The manifest itself is not signed yet (no release key, §6) |
 | S11 firmware | No firmware writes except one new `Boot####` after verification, appended to `BootOrder`, or put first only when the user turned on "Start OpenBook by default" (owner decision 2026-10-17, §12.11). Never overwrites or deletes a variable, never writes `BootNext`, Secure Boot keys or settings |
-| S12 sizes | 64 GB minimum (whole disk or free space). BitLocker and LUKS volumes are flagged: erased with "whole", kept with "alongside" |
+| S12 sizes | One function works out what a layout needs from the stick's partition list and what the disk has for it; `disks`, `plan` and `apply` all use it, so they agree. Today: a disk of 17,240 MiB for a whole-disk install, 17,238 MiB of free space in one piece for alongside. A layout that does not fit is refused (`too_small`, `no_space`) with `need_bytes` and `have_bytes`. No minimum-size setting. BitLocker and LUKS volumes are flagged: erased with "whole", kept with "alongside" |
 | S13 external | USB and Thunderbolt targets are allowed with a warning |
 
 **Decision 6 and the kernel.** Our G14 kernel configuration has `# CONFIG_EFIVAR_FS is not set` (the `android17-6.18`
@@ -948,30 +971,30 @@ efivarfs the engine still installs:
   is denied.
 - **Result.** No denial for the app or the daemon in enforcing dry-run and install boots. PCI attributes that only the
   iGPU has labels for are not probed on Android; on VMs the GPU is named by its driver.
-- **Can't be allowed:** the hardware check listing `/vendor/firmware` (a `system_ext` domain and a vendor type). The
+- **Can't be allowed:** `hwinfo` listing `/vendor/firmware` (a `system_ext` domain and a vendor type). The
   speaker-tuning check then stays silent, by design.
 
 ### 12.4 The app and OpenBook setup
-- **Screens:** the seven of §4.1, plus the plan (the dry run) and the install details.
+- **Screens:** the five of §4.1, plus Help, Details (the plan: the dry run) and the install details.
   - The theme is the design's palette (seed `#4A5BD4`), light and dark.
   - The window is fullscreen in QEMU, where the desktop mode does not engage. On the G14 it requests a 1200×780 dp
     freeform window.
   - At 2880×1800 and density 240 (the G14's panel) the layout is 1920×1200 dp.
 - **Keyboard:** Tab order, Enter on the focused button, Escape is Back except while installing. The red button never
-  takes the default focus, and Enter in the confirmation field does not press it.
-- **Accessibility:** content descriptions, headings, live regions for progress and errors. The toggles are larger text,
-  high-contrast text and reduce motion. AOSP has no screen reader, so the Screen reader toggle is shown disabled with
-  that reason (TalkBack is Apache-2.0 but not built).
-- **Language:** applied system-wide at once and passed to the installed system.
-  - Keyboard layouts are recorded for the installed system; they are not applied in the live session.
-  - Only the English strings exist so far.
+  takes the default focus.
+- **Accessibility:** content descriptions, headings, live regions for progress and errors. The toggles, on the Start
+  screen, are larger text, high-contrast text and reduce motion. AOSP has no screen reader, and the wizard offers no
+  toggle for one (TalkBack is Apache-2.0 but not built).
+- **Language:** the wizard has no language or keyboard screen; OpenBook setup asks for both on the installed
+  system's first start. Only the English strings exist so far.
 - **OpenBook setup** is `OpenBookSetup` (`device/anybook/common/setup`, `docs/setup.md`). The installer app keeps its
   theme, buttons and mark, which setup compiles in (`OpenBookInstallerDesign`). On a live stick setup steps aside at
   once. `wizard-qemu.py` and `e2e-qemu.py` walk its nine pages (`setup_steps`).
 
 ### 12.5 What changed on the stick
 `MANIFEST.json` is `openbook-live-manifest/2` with an `install` section:
-- the minimum size and the partition list;
+- the partition list, from which the engine works out the space an install needs (§3.2). A `min_disk_bytes` on a
+  stick built before ANAL-553 is ignored;
 - `super` (device bytes, the metadata file and its hash, and every logical partition's offset in both supers with its
   hash);
 - the loader files with sizes and hashes;
@@ -984,21 +1007,25 @@ choice is disabled there with that reason, and "Try" works.
 
 ### 12.6 Tests
 `scripts/installer/engine-test.sh` (host, image files) covers: inventory and by-id; the dry run leaves the target
-unchanged; refusals (no `OPENBOOK_INSTALL_ERASE`, wrong disk, the stick, a held partition, 32 GiB, a disk changed after
-the plan, a corrupted stick, S8 on battery under 50 % with the charger off, unreadable supplies with no reading); a
+unchanged; refusals (no `OPENBOOK_INSTALL_ERASE`, wrong disk, the stick, a held partition, a disk changed after
+the plan, a corrupted stick, S8 on battery under 50 % with the charger off for an alongside install and never for a whole-disk one, unreadable supplies with no
+reading); the fit rule at its edge for both layouts, in `disks`, `plan` and through the daemon (a 17,240 MiB disk
+fits and one of 17,239 MiB is refused with both sizes; 17,238 MiB of free space fits and 17,237 MiB does not);
+`apply` without `confirm` or with another disk's id; `save_report` with the app's readings, refused while an
+install runs; a
 whole-disk install checked from outside by `sgdisk -v`, `fsck.fat`, mtools, `lpdump` and sha256; alongside a
 Windows-like disk; firmware entries (§12.11).
 
-`scripts/installer/wizard-qemu.sh` (G14 product, virtio-vga 2880×1800 at density 240, SELinux enforcing, a blank 64 GiB
-virtual NVMe disk):
+`scripts/installer/wizard-qemu.sh` (G14 product, virtio-vga 2880×1800 at density 240, SELinux enforcing, a blank virtual
+NVMe disk of 17,240 MiB, the smallest the layout fits on):
 
 | Case | What it shows |
 |---|---|
-| `dryrun` | The wizard opens by itself after boot. Welcome, hardware check, try or install, disk, and the plan through the app and the daemon. CLI `disks` and `plan` logged. The NVMe file has **0 allocated blocks** afterwards |
-| `install` | Confirm with the typed name, progress, done. **About 20 s** in the VM (check the stick 6.5 s, `super` 7.4 s, read-back 5.6 s). "Restart now" reboots |
+| `dryrun` | The wizard opens by itself after boot. Help saves the report to the stick, and the file is read back: schema 2, no verdict, the app's readings in it. A second, 16 GiB disk is refused on the Disk screen with both sizes, and `plan` refuses it too. No layout is chosen for the person. Confirm, then "Details": the plan through the app and the daemon. Reached by keyboard, Confirm has the focus on Back, and Enter pressed again goes back. CLI `disks` and `plan` logged. Both NVMe files have **0 allocated blocks** afterwards |
+| `install` | With Android's battery set to 12 % and discharging: Confirm shows the battery line and the button starts the install. Progress, done. "Restart now" reboots. QEMU has no power supplies, so the engine reads "no battery" itself here; its behaviour on a low battery is `engine-test.sh`'s |
 | `installed` | The installed disk alone (fresh NVRAM, no stick): the boot animation at about 10 s, **OpenBook setup at about 30 s** |
-| `console` | A copy with a serial-console entry: `boot_completed` at about 10 s; every by-name link on `nvme0n1`; no live flags; `installed=whole`; enforcing; the installer's daemon and launcher entry off; OpenBook setup first, then the launcher |
-| `nvram-boot`, `alongside`, `alongside-default`, `alongside-boot` | Firmware boot entries (§12.11) |
+| `console` | A copy with a serial-console entry: `boot_completed` at about 10 s; every by-name link on `nvme0n1`; no live flags; `installed=whole`; enforcing; the installer's daemon and launcher entry off; OpenBook setup first, then the launcher; the size and free space of `/data` on its 4 GiB partition, with 1 GiB written and read back |
+| `nvram-boot`, `alongside`, `alongside-default`, `alongside-boot` | Firmware boot entries (§12.11). In `alongside`, with Android's battery set to 41 % and discharging, Confirm asks for the charger, and the line goes when the charger is back |
 
 The live matrix (§11.4) runs on the same image as a regression check: the installer changes nothing in the live stick's
 behaviour.
@@ -1020,6 +1047,7 @@ behaviour.
 - **S8 on battery:** an install of the internal NVMe requested on battery at 41 % was refused before anything was
   written (most likely S8, H; the table was unchanged). That run also showed that the daemon can't read the power
   supplies on Android, so S8 now uses the app's `BatteryManager` reading and fails closed without one (§12.2, §12.3).
+  Since ANAL-553 S8 refuses only an alongside install; a whole-disk install on battery is no longer refused (§5).
 - **Two denials only real hardware shows:** the daemon reading the power supplies (now `dontaudit`), and the hardware
   check listing `/vendor/firmware` (can't be allowed, §12.3).
 - **"Save logs" collects the installer** (§11.2): the daemon's log and `openbook-install nvram`. `report.md` gains
@@ -1033,7 +1061,7 @@ checklist for a test stick: §13.6.
 Every step has machine-readable output. From a root shell on the live system:
 ```bash
 openbook-install disks                                             # JSON inventory
-openbook-install hwinfo                                            # JSON hardware check
+openbook-install hwinfo                                            # JSON hardware list
 openbook-install nvram                                             # JSON: BootOrder, BootCurrent, BootNext, every Boot####
 openbook-install plan --target /dev/disk/by-id/<target> --layout whole --out /data/local/tmp/plan.json
 OPENBOOK_INSTALL_ERASE=/dev/disk/by-id/<target> openbook-install apply --plan /data/local/tmp/plan.json \
@@ -1088,8 +1116,9 @@ QEMU/OVMF only (as of 2026-10-17).
 - **Plan and report fields:** `boot.nvram` (`planned`/`unavailable`), `boot.boot_order` (`first`/`last`; `unchanged`
   without efivarfs); in the result, `nvram` (`created`/`failed`/`unavailable`/`skipped`), `nvram_entry` (`Boot0005`),
   `boot_order` (`first`/`last`, or `failed` if the entry exists but `BootOrder` could not be written), `nvram_error`.
-- **The app:** with `last`, Confirm notes "OpenBook is added to this laptop's boot menu; Windows stays the default" (the
-  kept system's name, else "the system that starts now"), and Done names the entry and the boot-menu key.
+- **The app:** with `last`, Confirm notes "Windows stays the default. OpenBook is added to the firmware's boot menu."
+  (the kept system's name, else "The system that starts now"), and Done says to pick OpenBook in the firmware's boot
+  menu and names the entry.
 - **`openbook-install nvram`:** a read-only JSON listing of `BootOrder`, `BootCurrent`, `BootNext` and every `Boot####`,
   for checks and test automation.
 
@@ -1134,7 +1163,7 @@ carries the installer plus check add-ons, so one stick covers the open hardware 
 ### 13.2 The end-to-end matrix (`scripts/installer/e2e-qemu.sh`)
 **Disks** (image files):
 - a Windows-like 200 GiB disk: ESP, MSR, a 100 GiB NTFS partition, recovery, about 99 GiB free;
-- a 32 GiB blank disk;
+- a blank disk of 17,239 MiB, 1 MiB short of what the layout needs (§3.2);
 - a Windows-like 128 GiB disk that the whole-disk runs erase.
 
 The Windows ESPs hold `EFI/Microsoft/Boot/bootmgfw.efi` and `EFI/BOOT/BOOTX64.EFI`. Both are a **stand-in boot
@@ -1155,7 +1184,7 @@ serial log.
 
 | Case | What it shows |
 |---|---|
-| `live-a` | Stick + Windows-like disk + 32 GiB disk. The disks are inventoried. The 32 GiB disk is refused (`too_small`, CLI and wizard: "Can't be used"). Apply without `OPENBOOK_INSTALL_ERASE` is refused. **The unattended alongside install: about 13.5 s.** Afterwards: MSR, NTFS and recovery byte-identical; the Windows ESP gained only `EFI/OpenBook/systemd-bootx64.efi`, its other files have unchanged hashes, and `fsck.fat` is clean; both GPT copies are valid with 4 + 13 partitions; a second alongside install is refused (`name_clash`) |
+| `live-a` | Stick + Windows-like disk + the small disk. The disks are inventoried. The small disk is refused (`too_small`, with what is needed and what it has, in the CLI and on the wizard's card). Apply without `OPENBOOK_INSTALL_ERASE` is refused. **The unattended alongside install: about 13.5 s.** Afterwards: MSR, NTFS and recovery byte-identical; the Windows ESP gained only `EFI/OpenBook/systemd-bootx64.efi`, its other files have unchanged hashes, and `fsck.fat` is clean; both GPT copies are valid with 4 + 13 partitions; a second alongside install is refused (`name_clash`) |
 | `al-windows` | The alongside disk alone, fresh NVRAM: the firmware's fallback path still starts "Windows" (`OBTEST-MARK windows-bootmgr \EFI\BOOT\BOOTX64.EFI`) |
 | `al-fwsetup` | What a user does in the firmware setup: a helper stick with the test app's other mode writes `Boot1000 "OpenBook"` → `\EFI\OpenBook\systemd-bootx64.efi` on the Windows ESP and puts it first in `BootOrder`. (The engine's own entry: §12.11) |
 | `al-openbook` | The unchanged alongside disk with that NVRAM: the firmware starts `Boot1000 "OpenBook"`, then systemd-boot finds the entry on XBOOTLDR, and OpenBook setup is on screen |
@@ -1235,12 +1264,11 @@ stick.
 
 **Boot 1: "OpenBook"** (the default; 30–45 minutes). The first boot after writing is slow.
 1. **Installer dry run.** The installer opens by itself.
-   - Language → **Continue**.
-   - Hardware check → **Save report to USB** → Continue.
-   - **Install OpenBook** → Continue.
-   - Disk: select the internal NVMe, then press **View the plan**. Photograph the Disk screen and the plan, then close
-     the plan.
-   - **Back** → **Try OpenBook**. Never press Continue on the Disk screen.
+   - **Help** → **Save report to USB** → **Close**.
+   - **Install OpenBook**.
+   - Disk: photograph the screen. **Choose nothing and don't press Continue:** the screen after it has the one
+     button that writes, and nothing is typed before it.
+   - **Back** → **Try OpenBook**.
 2. **Wi-Fi:** connect.
 3. **Sound:** Bluetooth headphones (play, turn them off and on, play again), a browser video on the speakers and over
    Bluetooth, wired headphones in and out while sound plays, and Settings → Sound previews from both speakers.
@@ -1274,9 +1302,10 @@ laptop's internal NVMe unless the owner names that disk explicitly as the target
 1. **Owner:** plug the drive into the build host and reply with its exact `/dev/disk/by-id/…` path (`ls -l
    /dev/disk/by-id/`). The agent reads it read-only (`lsblk`, model, size, serial) and confirms it is not the internal
    disk.
-2. **On the G14,** boot "OpenBook" from the stick with the spare drive attached. In the wizard's Disk step, check that
-   the spare drive's `by-id` line matches the named one.
-   - Choose **Erase disk and install**, type the name shown, then **Erase and install**.
+2. **On the G14,** boot "OpenBook" from the stick with the spare drive attached. On the wizard's Disk screen, pick the
+   spare drive and choose **Erase disk and install**.
+   - On the Confirm screen, open **Details** and check that the `by-id` name is the named one. The model, size and
+     serial ending on the screen must be the spare drive's too. Then press **Erase and install**.
    - At **Done**, remove the stick and press **Restart now**.
    - **The firmware's NVRAM (§12.11, S11):** the install adds one `Boot####` "OpenBook" and, because a whole-disk
      install always starts OpenBook by default, puts it **first** in `BootOrder`. No other entry changes. While the
@@ -1437,9 +1466,9 @@ How the image and the installer carry optional apps. microG's design, security t
     `verify` reads them back from the new disk.
   - **A plan without add-ons is byte for byte what it was before add-ons existed**: an older engine accepts it, because
     its own recomputation gives the same `plan_sha256`.
-- **The wizard:** on the disk screen, one switch per add-on the stick carries: "Google services compatibility (microG)",
-  with its size and what it is. **It is off by default.** The plan key includes the ticked add-ons, so changing the
-  switch makes a new plan.
+- **The wizard:** on the Disk screen, under "More options", one switch per add-on the stick carries: "Google services
+  compatibility (microG)", with its size and what it is. **It is off by default.** The plan key includes the ticked
+  add-ons, so changing the switch makes a new plan.
 
 ### 14.2 Tests
 - `scripts/microg/addons-test.sh`: `openbook-addons` on the host with GPT/FAT image fixtures and a fake `cmd`.
@@ -1469,9 +1498,9 @@ Google package was downloaded, and none is committed. Not run on the G14 as of 2
 should expect: `docs/gapps.md` §4, §5.
 
 ### 15.1 What the user sees
-- **Disk screen (step 4):** under the layout choice (and §14's add-ons), a switch, off by default: "Install a Google
-  apps package you provide (advanced)". With it on, Continue opens the package page. The page belongs to step 4, so the
-  rail keeps its seven steps; Back returns to the disk.
+- **Disk screen:** under "More options" (with §14's add-ons), a switch, off by default: "Install a Google apps package
+  you provide (advanced)". With it on, Continue opens the package page. The page belongs to the Disk step, so the rail
+  does not change; Back returns to the disk.
 - **The package page** (`ui/GappsScreen.kt`):
   - "Choose a package…" opens the system file picker (DocumentsUI). It lists this stick's storage (the live session's
     internal storage lives on the stick) and any USB drive. DocumentsUI opens on "Recent" with its roots folded at this

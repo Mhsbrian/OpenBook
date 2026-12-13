@@ -115,7 +115,7 @@ private val SparkleBig = path("M220 40 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3z")
 private val SparkleSmall = path("M236 70 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2z")
 private val DownloadArrow = path("M200 29 v18 m-8 -7 l8 8 8 -8")
 
-/** Art for the two cards on "Try or install" (viewBox 250 x 150), centred in the canvas. */
+/** Art for the installer's two cards, Install and Try (viewBox 250 x 150), centred in the canvas. */
 @Composable
 fun ChoiceArt(install: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier) {
@@ -141,15 +141,6 @@ fun ChoiceArt(install: Boolean, modifier: Modifier = Modifier) {
                 )
             }
         }
-    }
-}
-
-/** The small laptop on the Hardware screen's machine card (112 x 76 in the design). */
-@Composable
-fun LaptopIllustration(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val w = minOf(size.width, size.height * 220f / 150f)
-        drawLaptop(Offset((size.width - w) / 2f, (size.height - w * 150f / 220f) / 2f), w)
     }
 }
 
@@ -200,42 +191,7 @@ fun CookieCheck(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** The tip card's art: two app windows on a gradient, with a taskbar strip. */
-@Composable
-fun TipArt(variant: Int, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color(0xFF5367E0), Color(0xFF9A62E6)),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            ),
-        )
-        val u = size.height / 150f
-        val window = Color.White.copy(alpha = 0.92f)
-        val header = Color(0xFF4355B9).copy(alpha = 0.18f)
-        fun win(x: Float, y: Float, w: Float, h: Float) {
-            drawRoundRect(window, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(10f * u))
-            drawRoundRect(header, Offset(x * u, y * u), Size(w * u, 14f * u), CornerRadius(10f * u))
-        }
-        when (variant % 3) {
-            0 -> { // windows side by side
-                win(26f, 30f, 118f, 88f)
-                win(154f, 30f, 118f, 88f)
-            }
-            1 -> { // one big window
-                win(40f, 22f, 220f, 100f)
-            }
-            else -> { // overlapping windows
-                win(30f, 22f, 150f, 86f)
-                win(110f, 46f, 150f, 76f)
-            }
-        }
-        drawRect(Color.White.copy(alpha = 0.35f), Offset(0f, size.height - 16f * u), Size(size.width, 16f * u))
-    }
-}
-
-/** The Welcome screen's brand panel background: gradients and two soft blobs. */
+/** The brand panel background of OpenBook setup's first page: gradients and two soft blobs. */
 fun DrawScope.drawHeroBackground() {
     drawRect(
         Brush.linearGradient(

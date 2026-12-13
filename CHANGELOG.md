@@ -6,6 +6,20 @@ What changed in each OpenBook release, for people who use it. The format follows
 Developer previews are `userdebug` builds signed with AOSP's public test keys. They are for testing, not for daily
 use. The first target is the ASUS ROG Zephyrus G14 (2025, GA403WR).
 
+## Unreleased
+
+### Changed
+
+- **The installer has five screens: Start, Disk, Confirm, Install and Done.** The language and keyboard screen and the
+  hardware check are gone. OpenBook setup asks for the language and the keyboard on the first start, and "Save report
+  to USB" is in Help, on every screen.
+  - A disk is refused only when OpenBook does not fit on it: about 18 GB, where it was 64 GB. The message gives both
+    numbers.
+  - Nothing is typed to confirm. You choose "Erase disk and install" yourself, and confirm it on a screen that names
+    the disk.
+  - A whole-disk install is no longer refused on a low battery: the Confirm screen asks for the charger instead.
+    Installing alongside another system still needs the charger or 50 % charge.
+
 ## [0.1.0-preview.4] - 2026-12-01
 
 The first release of OpenBook's theme engine. A theme and an icon pack can be picked, applied and undone. Themes and
