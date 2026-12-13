@@ -437,7 +437,9 @@ def main():
     sd = f"{e}/openbook/a"
     shutil.copy(kernel, f"{sd}/kernel")
     shutil.copy(vendor_ramdisk, f"{sd}/vendor_ramdisk.img")
-    proto.copy_padded(f"{w}/unpack/init_boot/ramdisk", f"{sd}/ramdisk.img")
+    # live.img, an uncompressed cpio, is loaded right after this ramdisk: without the zero chunk length between them
+    # a ramdisk whose length is a multiple of 4 ends in "Decoding failed", no /openbook-live-init and a panic.
+    proto.copy_padded(f"{w}/unpack/init_boot/ramdisk", f"{sd}/ramdisk.img", always=True)
     open(f"{sd}/live.img", "wb").write(proto.newc([("openbook-live-init", 0o100755, open(a.live_init, "rb").read())]))
     vmb = a.vm_bundle
     if vmb:

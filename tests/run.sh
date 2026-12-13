@@ -36,6 +36,8 @@ TESTS=(
   "bash $R/tests/themes/unit-test.sh"
   # The Themes VM check's reader of the crash buffer (ANAL-534).
   "python3 $R/tests/themes/vm-check-crashes-test.py"
+  # What the kernel's unlz4 finds after the live stick's ramdisk (scripts/installer/mkproto.py copy_padded).
+  "python3 $R/tests/installer/copy-padded-test.py"
   "python3 $R/tests/release/identity-scan-test.py"
   "python3 $R/tests/release/source-closure-test.py"
   "python3 $R/tests/release/sources-links-test.py"
