@@ -294,10 +294,12 @@ below ran up to the load, which fails there, and the fallback after it.
 - **The check.** `--pin` wants the `nvidia_drm` module loaded and a DRM card on the chosen controller within 5 s,
   and reads it with plain DRM ioctls (`ReadCardKms()`): NVIDIA's DRM driver, an output that is connected and has a
   mode, and ABGR8888, XBGR8888, ARGB8888 or XRGB8888 on a primary plane. The kernel hands out a list of modes or
-  formats only whole, so each is asked for at its reported size, again if it grew meanwhile, and one that keeps
-  changing fails the check (`nvidia-modes-changed`); no part of a list is used. If it holds, it pins the composer
-  to the card with `vendor.hwc.drm.copy_to_dumb_buffers=1` (the driver shows only its own memory; "The copy mode"
-  below), gralloc to the system heap, and the density by the rule of the basic display.
+  of formats only whole, so each is asked for at its reported size and no part of a list is used. A mode list that
+  grew meanwhile is asked for again, and one that keeps growing fails the check (`nvidia-modes-changed`). A plane
+  whose number of formats changed between the two calls is not asked again: it counts as having none. The read of
+  the firmware's framebuffer (`ReadKms()`) follows the same rules. If the check holds, it pins the composer to the
+  card with `vendor.hwc.drm.copy_to_dumb_buffers=1` (the driver shows only its own memory; "The copy mode" below),
+  gralloc to the system heap, and the density by the rule of the basic display.
 - **A failed attempt** is recorded as failed, whatever the reason (`nvidia-not-armed`, `nvidia-not-loaded`,
   `nvidia-no-card`, `nvidia-not-connected`, `nvidia-no-mode`, `nvidia-no-rgb32`, …), and then:
   - no driver holds the controller and the firmware's framebuffer is still there and on it
