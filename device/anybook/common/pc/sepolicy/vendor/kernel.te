@@ -16,3 +16,7 @@ allow kernel sysfs_gpu:file r_file_perms;
 # The same thread allocates RM's internal client, and RM asks capable(CAP_PERFMON) only to decide whether that client
 # also gets profiling rights, which it does not need: not audited rather than granted, as for vendor_modprobe.
 dontaudit kernel self:capability2 perfmon;
+# The stack selector looks whether NVIDIA's GSP firmware is in the image before it chooses NVIDIA's driver as the
+# display card (/vendor/firmware/nvidia/<version>/gsp_*.bin, ANAL-547). It does not read the files.
+allow anybook_gpu_probe openbook_vendor_fw_file:dir r_dir_perms;
+allow anybook_gpu_probe openbook_vendor_fw_file:file getattr;

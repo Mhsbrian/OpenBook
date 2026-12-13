@@ -1,0 +1,4 @@
+# Synthetic: a desktop PC whose only GPU is an NVIDIA graphics card (RTX 4090), as early init sees it. No driver has
+# the card, and the firmware's picture is on it.
+fb efi-framebuffer.0 pci=0000:01:00.0 console=0
+pci 0000:01:00.0 driver=- vendor=0x10de device=0x2684 class=0x030000

@@ -30,6 +30,7 @@ cc_binary {
     srcs: [
         "gfx_mode.cpp",
         "main.cpp",
+        "nvidia_display.cpp",
     ],
     static_libs: ["libopenbook_gfx_select"],
     shared_libs: ["liblog"],

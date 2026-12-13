@@ -575,6 +575,22 @@ labrun "$r2" lab diag-snapshot
 grep -q "firmware.s framebuffer" "$r2.log" && { echo "FAIL lab diag-snapshot on the basic display: refused for the screen"; fails=$((fails + 1)); } ||
   echo "ok   lab diag-snapshot on the basic display: not a GPU driver, not refused for the screen"
 rm -f "$P/vendor.anybook.gpu.hal" "$P/persist.vendor.openbook.lab"
+# NVIDIA's driver as the display card (ANAL-547): the screen is on that driver, so the lab does not unload it.
+fresh; echo nvidia > "$P/vendor.anybook.gpu.hal"; r2=$T/drv-nvscreen; lab_root "$r2"
+mkdir -p "$r2/sys/module/nvidia" "$r2/sys/module/nvidia_modeset" "$r2/sys/module/nvidia_drm"
+w "$P/persist.vendor.openbook.lab" 1
+labrun "$r2" lab nvidia-unload
+check "lab nvidia-unload with the screen on NVIDIA's driver: refused (exit 4)" "$r2.rc" 4
+has "lab nvidia-unload with the screen on NVIDIA's driver: said why" "$r2.log" "lab: nvidia-unload refused: the screen is on NVIDIA.s driver \(hal=nvidia\)"
+grep -q "=nvidia-unload\$" "$P/.log" && { echo "FAIL lab nvidia-unload with the screen on NVIDIA's driver: init was asked"; fails=$((fails + 1)); } ||
+  echo "ok   lab nvidia-unload with the screen on NVIDIA's driver: init not asked"
+[ -d "$r2/sys/module/nvidia_drm" ] && echo "ok   lab nvidia-unload with the screen on NVIDIA's driver: still loaded" ||
+  { echo "FAIL lab nvidia-unload with the screen on NVIDIA's driver: the driver is gone"; fails=$((fails + 1)); }
+for a in nvidia-load nouveau-load; do
+  labrun "$r2" lab $a
+  check "lab $a with the screen on NVIDIA's driver: refused (exit 4)" "$r2.rc" 4
+done
+rm -f "$P/vendor.anybook.gpu.hal" "$P/persist.vendor.openbook.lab"
 fresh; r=$T/drv-load2; lab_root "$r"; drv "$r" boot
 
 # Already loaded (the lab, or a second start): no second load, offered.

@@ -24,6 +24,8 @@ TESTS=(
   # anybook_gpu_probe's read of a card's display outputs, against a stand-in for the kernel: needs a C++ compiler
   # and the kernel's DRM headers.
   "bash $R/tests/graphics/kms-read-test.sh"
+  # The record of an attempt to start the desktop on NVIDIA's driver, on a directory of its own: needs a C++ compiler.
+  "bash $R/tests/graphics/nvidia-display-record-test.sh"
   # The instruction scanner, on instructions assembled here: needs GNU as and objdump (binutils).
   "python3 $R/tests/isa-scan-test.py"
   # The firmware staging is compared with the list before an image is built from it (scripts/g14-stage-kernel.sh).

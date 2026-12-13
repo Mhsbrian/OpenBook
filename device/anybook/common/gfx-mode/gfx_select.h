@@ -68,8 +68,22 @@ struct FirmwareFb {
     std::string pci;       // the display controller it belongs to, when the kernel knows one
 };
 
+// NVIDIA's own driver as the display card (ANAL-547): nvidia-drm KMS on a GTX 16, RTX 20 or newer card, still
+// software-rendered, with the composer in its copy mode. What the caller knows about this image and this boot.
+struct NvidiaDisplay {
+    bool offered = false;    // the product has the driver and takes this path
+    bool gsp_ga10x = false;  // the image has the GSP firmware of RTX 30 and newer cards, both of its files
+    bool gsp_tu10x = false;  // ... and that of GTX 16 and RTX 20 cards
+    std::string refused;     // why this boot must not try it, empty if it may (the caller's words, passed on)
+};
+// The GSP firmware an NVIDIA display controller loads, by PCI device ID. NVIDIA's open driver takes Turing and
+// newer; its nv-firmware.h gives TU10x, TU11x and GA100 one file and every later family the other. In pci.ids
+// (2026.10.01) NVIDIA's GPUs below 0x1e00 are Volta and older, 0x1e00-0x21ff are those three, the rest is newer.
+enum class NvidiaGsp { kNone, kTu10x, kGa10x };
+NvidiaGsp NvidiaGspOf(unsigned device);
+
 struct Selection {
-    std::string hal = "none";   // amdgpu, nouveau, virtio, efifb, none
+    std::string hal = "none";   // amdgpu, nouveau, nvidia, virtio, efifb, none
     std::string source;         // drm (a bound DRM card), pci (a display controller whose driver has not bound) or
                                 // firmware (the firmware's framebuffer, hal efifb)
     std::string display_card;   // card1, or empty when no card was chosen
@@ -80,6 +94,10 @@ struct Selection {
     std::string others;         // other display controllers by vendor, e.g. "nvidia"
     std::string dgpu = "absent";  // absent, present (not the display GPU), display
     std::string note;           // why a fallback was taken
+    // NVIDIA's driver as the display card, where the firmware's picture would otherwise be used: "chosen", or why
+    // not (card-too-old, no-firmware, screen-not-located, or NvidiaDisplay::refused). Empty when it was not in
+    // question: not offered, or the firmware's picture is not on an NVIDIA card.
+    std::string nvidia;
 };
 
 bool IsPanel(const std::string& connector);  // eDP, LVDS, DSI
@@ -119,8 +137,16 @@ enum class Stage {
 // With hal efifb the note is why the supported GPU was passed over; with the supported GPU and a firmware
 // framebuffer that could not be used, it is why not (boot-messages-on-firmware-screen,
 // firmware-screen-held-by-a-driver).
+//
+// NVIDIA's driver (ANAL-547) takes the place of the firmware's framebuffer, at either stage, and of nothing else:
+// where the decision above is hal efifb, the picture is on an NVIDIA display controller, NV offers the driver with
+// that card's firmware, and nothing refuses, the answer is hal nvidia with that controller (source pci, since its
+// driver is loaded after this decision). Every condition of efifb holds then, so no driver has the controller and
+// the firmware's picture is the fallback. Ultimate and every decision that ends on another GPU are as before. The
+// caller loads the driver, checks its card and falls back (anybook_gpu_probe --pin).
 Selection Select(Mode mode, const std::vector<Card>& cards, const std::vector<Card>& render_nodes,
-                 const std::vector<PciFn>& pci, const FirmwareFb& fb = {}, Stage stage = Stage::kEarly);
+                 const std::vector<PciFn>& pci, const FirmwareFb& fb = {}, Stage stage = Stage::kEarly,
+                 const NvidiaDisplay& nv = {});
 
 // sysfs readers: <sysfs>/class/drm/card* (with connectors) or renderD*, and <sysfs>/bus/pci/devices/*.
 std::vector<Card> ReadCards(const std::string& sysfs, bool render);

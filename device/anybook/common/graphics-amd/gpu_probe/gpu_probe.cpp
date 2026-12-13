@@ -169,6 +169,30 @@ std::optional<gfx::FirmwareFb> ParseFirmwareFb(const std::string& line) {
     return fb;
 }
 
+std::string FormatNvidia(const gfx::NvidiaDisplay& nv) {
+    if (!nv.offered) return "nv absent";
+    return std::string("nv offered=1 ga10x=") + (nv.gsp_ga10x ? "1" : "0") + " tu10x=" + (nv.gsp_tu10x ? "1" : "0") +
+           " refused=" + (nv.refused.empty() ? "-" : nv.refused);
+}
+
+std::optional<gfx::NvidiaDisplay> ParseNvidia(const std::string& line) {
+    if (line == "nv absent") return gfx::NvidiaDisplay{};
+    std::istringstream in(line);
+    std::string word, offered, ga10x, tu10x, refused;
+    auto flag = [](const std::string& text, const char* key) {
+        return text == std::string(key) + "=0" || text == std::string(key) + "=1";
+    };
+    if (!(in >> word >> offered >> ga10x >> tu10x >> refused) || word != "nv" || offered != "offered=1" ||
+        !flag(ga10x, "ga10x") || !flag(tu10x, "tu10x") || refused.rfind("refused=", 0) != 0 ||
+        refused.size() == sizeof("refused=") - 1 || (in >> word)) {
+        return std::nullopt;
+    }
+    gfx::NvidiaDisplay nv{.offered = true, .gsp_ga10x = ga10x.back() == '1', .gsp_tu10x = tu10x.back() == '1',
+                          .refused = refused.substr(sizeof("refused=") - 1)};
+    if (nv.refused == "-") nv.refused.clear();
+    return nv;
+}
+
 std::optional<gfx::Firmware> ParseFirmware(const std::string& line) {
     if (line == "fw absent") return gfx::Firmware{};
     int mux = -1, dgpu = -1;
@@ -261,6 +285,50 @@ std::string CheckFirmwareKms(const KmsFacts& k) {
     return "firmware-fb-no-abgr8888";
 }
 
+gfx::NvidiaDisplay NvidiaInputs(const NvidiaFacts& f) {
+    gfx::NvidiaDisplay nv;
+    if (!f.offered) return nv;
+    nv.offered = true;
+    // nvidia.ko asks for nvidia/<its version>/gsp_*.bin and ucodes_*.bin, and the image carries the one version
+    // its module is. A card needs both files of its family: with either missing the driver finds no firmware
+    // image and cannot start it (RmFetchGspRmImages() in NVIDIA's osinit.c).
+    for (const auto& version : openbook::gfx::util::ListDir(f.firmware)) {
+        auto has = [&](const char* file) {
+            struct stat st;
+            return stat((f.firmware + "/" + version + "/" + file).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+                   st.st_size > 0;
+        };
+        nv.gsp_ga10x |= has("gsp_ga10x.bin") && has("ucodes_ga10x.bin");
+        nv.gsp_tu10x |= has("gsp_tu10x.bin") && has("ucodes_tu10x.bin");
+    }
+    const bool plain = !f.record.empty() && std::all_of(f.record.begin(), f.record.end(), [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || ch == '-';
+    });
+    if (f.asked == "basic") {
+        nv.refused = "basic-display-asked";
+    } else if (f.record.empty()) {
+        nv.refused = "no-record-check";
+    } else if (!plain) {
+        nv.refused = "record-unknown";
+    } else if (f.record != "clear") {
+        nv.refused = f.record;
+    }
+    return nv;
+}
+
+NvidiaRecovery RecoverFromNvidia(const std::vector<Device>& devices, const gfx::FirmwareFb& fb,
+                                 const std::string& slot) {
+    if (slot.empty() || !fb.device || fb.pci != slot) return NvidiaRecovery::kRestart;
+    bool seen = false;
+    for (const auto& d : devices) {
+        if (d.pci_slot != slot) continue;
+        // A card or a render node on the controller is a driver that has it, whatever sysfs calls it.
+        if (d.source != "pci" || !d.driver.empty()) return NvidiaRecovery::kRestart;
+        seen = true;
+    }
+    return seen ? NvidiaRecovery::kFirmware : NvidiaRecovery::kRestart;
+}
+
 int FirmwareDensity(int width, int height) {
     const int longer = std::max(width, height), shorter = std::min(width, height);
     if (shorter < 720) return 120;
@@ -269,7 +337,7 @@ int FirmwareDensity(int width, int height) {
 }
 
 Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const gfx::FirmwareFb& fb,
-              gfx::Stage stage) {
+              gfx::Stage stage, const gfx::NvidiaDisplay& nv) {
     std::vector<gfx::Card> cards, renders;
     std::vector<gfx::PciFn> pci;
     for (const auto& d : devices) {
@@ -281,12 +349,12 @@ Result Decide(const std::vector<Device>& devices, const gfx::Firmware& fw, const
         }
     }
     const gfx::Mode mode = gfx::ModeOf(fw);
-    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb, stage);
+    const gfx::Selection s = gfx::Select(mode, cards, renders, pci, fb, stage, nv);
     char id[16] = "";
     if (s.vendor) snprintf(id, sizeof(id), "%04x:%04x", s.vendor, s.device);
     return {.hal = s.hal, .pci_id = id, .driver = s.driver, .source = s.source, .others = s.others,
             .pci_slot = s.pci, .display_card = s.display_card, .render_node = s.render_node,
-            .mode = gfx::ModeName(mode), .dgpu = s.dgpu, .note = s.note};
+            .mode = gfx::ModeName(mode), .dgpu = s.dgpu, .note = s.note, .nvidia = s.nvidia};
 }
 
 std::string NoDisplayLine(const std::vector<Device>& devices, const std::string& others, const std::string& dgpu,

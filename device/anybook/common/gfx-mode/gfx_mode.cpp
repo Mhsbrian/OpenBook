@@ -19,6 +19,7 @@
 #include <sstream>
 
 #include "gfx_util.h"
+#include "nvidia_display.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -1181,6 +1182,35 @@ int Controller::Status() {
     std::stringstream lines(o.str());
     for (std::string l; std::getline(lines, l);) __android_log_write(ANDROID_LOG_INFO, "openbook-gfx-mode", l.c_str());
 #endif
+    return 0;
+}
+
+// NVIDIA's driver as the display card (nvidia_display.h, ANAL-547): one step of its attempt record, under the same
+// lock as the switcher's own state. vendor.openbook.gfx.nvidia_display tells the selector whether an attempt may
+// be made, and init whether the driver may be loaded.
+//
+// "frame=CARD:CONNECTOR" is the composer's report (vendor.hwc.openbook.flip_completed, which init passes on): the
+// flip of a composed frame completed on that output. It counts only for the card the selector pinned.
+int Controller::NvidiaDisplay(const std::string& step_arg) {
+    FileLock lock(paths_.state_dir);
+    std::string step = step_arg;
+    if (step.rfind("frame=", 0) == 0) {
+        const std::string card = step.substr(6, step.find(':') == std::string::npos ? std::string::npos : step.find(':') - 6);
+        const std::string pinned = GetProp("vendor.anybook.gpu.display_card");
+        if (card.empty() || card != pinned) {
+            Log("nvidia-display frame report ignored: " + step.substr(6) + " is not on the pinned card (" + pinned + ")");
+            return 1;
+        }
+        step = "frame";
+    } else if (step == "frame") {
+        return 2;  // a frame without its output proves nothing
+    }
+    std::string publish, log;
+    const int status = nvdisplay::Step({paths_.state_dir, paths_.mounts}, step, &publish, &log);
+    Log("nvidia-display " + log);
+    if (!publish.empty()) SetProp("vendor.openbook.gfx.nvidia_display", publish);
+    if (status != nvdisplay::kRestart) return status;
+    RequestReboot("openbook-basic-display");
     return 0;
 }
 

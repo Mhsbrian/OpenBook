@@ -168,6 +168,10 @@ A PC that has a Radeon too, with the monitor on the other GPU, is the next secti
   reprogram or blank it, and nothing would bring it back. So NVIDIA's driver is not loaded at boot, and the lab's
   `nvidia-load` and `nouveau-load` refuse (`openbook-pc-setup`). "Safe graphics" makes no difference here: it picks
   Mesa's GL, which needs a GPU. A Radeon with no monitor on it keeps its driver: the picture is not on that GPU.
+- **NVIDIA's own driver for such a screen is not in use yet.** The code for it is there (`docs/graphics-amd.md`,
+  "NVIDIA's driver for the firmware's screen"): the same software-rendered desktop, with the mode set by NVIDIA's
+  open driver. No image switches it on, and it has not run on an NVIDIA card. The stick's "basic display" entry
+  keeps the firmware's picture where it would be tried.
 - **With no picture, it says why.** With `hal=none`, init runs `anybook_gpu_probe --none`, which writes one line to
   the kernel log and to logcat: that nothing will be drawn, each PCI display controller with the driver bound to it,
   and the probe's `others`, `dgpu` and `note`. init repeats it after each failed start of the allocator, about every

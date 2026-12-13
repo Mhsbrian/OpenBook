@@ -60,9 +60,14 @@ std::string FormatFirmware(const openbook::gfx::Firmware& fw);
 std::optional<openbook::gfx::Firmware> ParseFirmware(const std::string& line);
 std::string FormatFirmwareFb(const openbook::gfx::FirmwareFb& fb);
 std::optional<openbook::gfx::FirmwareFb> ParseFirmwareFb(const std::string& line);
+// NVIDIA's driver as the display card (ANAL-547), what this image and this boot allow:
+//   nv offered=1 ga10x=1 tu10x=0 refused=-
+//   nv absent                                  not offered
+std::string FormatNvidia(const openbook::gfx::NvidiaDisplay& nv);
+std::optional<openbook::gfx::NvidiaDisplay> ParseNvidia(const std::string& line);
 
 struct Result {
-    std::string hal;     // "amdgpu", "virtio", "nouveau", "efifb" or "none"
+    std::string hal;     // "amdgpu", "virtio", "nouveau", "nvidia", "efifb" or "none"
     std::string pci_id;  // "1002:150e" for the chosen GPU, empty for "none"
     std::string driver;  // its bound driver, "unbound" if the PCI device has none yet
     std::string source;  // "drm" (bound DRM card), "pci" (display controller, no card yet) or "firmware" (efifb)
@@ -74,6 +79,7 @@ struct Result {
     std::string mode;          // the MUX state: eco, hybrid, ultimate, invalid, unknown (no MUX)
     std::string dgpu;          // absent, present, display
     std::string note;          // why a fallback was taken, empty if none
+    std::string nvidia;        // NVIDIA's driver as the display card: "chosen", why not, or empty (gfx_select.h)
 };
 
 // The KMS card and render node of the PCI function SLOT, as they appear in sysfs and under DEV (/dev/dri), waiting
@@ -92,7 +98,8 @@ bool PassedOver(const std::string& sysfs, const std::string& slot);
 // card that drives the connected panel wins. The firmware's framebuffer comes last. STAGE: gfx_select.h.
 Result Decide(const std::vector<Device>& devices, const openbook::gfx::Firmware& fw = {},
               const openbook::gfx::FirmwareFb& fb = {},
-              openbook::gfx::Stage stage = openbook::gfx::Stage::kEarly);
+              openbook::gfx::Stage stage = openbook::gfx::Stage::kEarly,
+              const openbook::gfx::NvidiaDisplay& nv = {});
 
 // A DRM card OpenBook renders on and shows a desktop from: amdgpu's or virtio-gpu's (gfx_select.h).
 bool CanDrive(const Device& d);
@@ -141,6 +148,38 @@ std::string CheckFirmwareKms(const KmsFacts& k);
 // the density follows the pixels: 160 up to 2048 on the long side, 240 up to 3200, 320 beyond; and 120 below 720
 // on the short side, where 160 would leave the desktop too little room.
 int FirmwareDensity(int width, int height);
+
+// NVIDIA's driver as the display card (ANAL-547, gfx_select.h's NvidiaDisplay).
+
+// What the probe reads about it on the device.
+struct NvidiaFacts {
+    bool offered = false;  // ro.vendor.openbook.gfx.nvidia_display=1: this image takes the path
+    std::string firmware;  // where NVIDIA's GSP firmware is, one directory per driver version: /vendor/firmware/nvidia
+                           // (per family gsp_<family>.bin and ucodes_<family>.bin; a family counts with both)
+    std::string record;    // vendor.openbook.gfx.nvidia_display: what `openbook-gfx-mode nvidia-display check` found
+    std::string asked;     // ro.boot.openbook.display: the stick's "basic display" entry sets basic
+};
+// What the selector is told. A boot may try only when the record says clear. No answer, because the check did not
+// run, refuses as no-record-check; the entry refuses as basic-display-asked; anything else refuses in the record's
+// own word (tried-and-failed, record-unreadable, no-record-store), or as record-unknown if it is not a plain word.
+openbook::gfx::NvidiaDisplay NvidiaInputs(const NvidiaFacts& f);
+
+// `--pin` with hal=nvidia, after init loaded NVIDIA's driver. The same facts as ReadKms() from a card with several
+// outputs and planes: whether any output is connected, the first mode of the first connected output that has one,
+// and the formats of the primary planes together.
+KmsFacts ReadCardKms(const std::string& node);  // opens NODE; on the host it only reports that it cannot
+// Why Android cannot draw on that card, empty if it can: NVIDIA's DRM driver, a connected output with a mode, and
+// on a primary plane one of the four 32-bit RGB formats the composer's copy mode writes.
+std::string CheckNvidiaKms(const KmsFacts& k);
+
+// After an attempt that ended without such a card: what is left for this boot.
+//   kFirmware  no driver has the controller SLOT, and the firmware's framebuffer is still there and on it: the
+//              boot goes on on the firmware's picture
+//   kRestart   anything else: the picture is gone or nobody can say whose it is, and only a restart brings the
+//              basic display
+enum class NvidiaRecovery { kFirmware, kRestart };
+NvidiaRecovery RecoverFromNvidia(const std::vector<Device>& devices, const openbook::gfx::FirmwareFb& fb,
+                                 const std::string& slot);
 
 // hal=none in one plain line, for the kernel log and logcat: that nothing will be drawn, and what was found. It
 // names the display controllers among DEVICES by PCI ID and bound driver, then the decision's OTHERS, DGPU and NOTE

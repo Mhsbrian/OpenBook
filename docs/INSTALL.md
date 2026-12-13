@@ -68,6 +68,7 @@ other tools neither check the target nor keep the stick's logs.
 | OpenBook | The normal live session. Changes stay on the stick |
 | OpenBook - save logs to this USB stick | Same session, but it saves logs to the stick and powers off by itself |
 | OpenBook - safe graphics (Mesa GL, no ANGLE) | If the screen stays black or garbled on a Radeon. There is also a "save logs" version |
+| OpenBook - basic display (without NVIDIA's driver) | For a PC whose monitor is on an NVIDIA graphics card, if "OpenBook" shows no picture there. Elsewhere it changes nothing |
 | OpenBook - show boot messages | The normal session, with the kernel's messages on the screen while it starts. For finding out why the screen stays black (§8, item 8), not for normal use |
 | OpenBook - start fresh (erase this stick's saved data) | Throw away the live session's data and start again |
 | OpenBook - serial console (virtual machines) | VMs only |

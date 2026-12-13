@@ -57,6 +57,7 @@ struct Paths {
     std::string state_dir = "/metadata/openbook/gfx";
     std::string stacks = "/vendor/etc/openbook/gfx-stacks.conf";
     std::string cmdline = "/proc/cmdline";
+    std::string mounts = "/proc/mounts";
     std::string props;  // empty: Android properties; otherwise one file per property in this directory (tests)
 };
 
@@ -78,6 +79,7 @@ class Controller {
     int Unlock(Channel ch = Channel::kCli);
     int Restore();                      // force gpu_mux_mode=1 (recovery entry, adb)
     int Status();
+    int NvidiaDisplay(const std::string& step);  // the attempt record of NVIDIA's driver as the display card
     int App(const std::string& value);  // openbook.gfx.request: VERB[:MODE]@SEQ
     int Adb(const std::string& value);  // debug.openbook.gfx: hybrid | restore | status | ... [@N]
 

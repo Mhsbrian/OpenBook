@@ -11,6 +11,9 @@
 #   hal=efifb   no screen on a supported GPU, but the firmware's picture is still on the screen: a basic,
 #               software-rendered desktop on that framebuffer. The product's init loads its driver and sets the HAL
 #               properties (init.openbook.rc), after `anybook_gpu_probe --pin` has checked the card.
+#   hal=nvidia  that picture is on an NVIDIA graphics card, and the image takes NVIDIA's own driver for it
+#               (ANAL-547): the same software-rendered desktop, shown by that driver. The product's init records
+#               the attempt, loads the driver and lets `--pin` check its card (init.openbook.rc).
 #   hal=none    no supported GPU: no HAL is chosen, so nothing will be drawn. `anybook_gpu_probe --none` says so
 #               in the kernel log and in logcat (below).
 # Gralloc needs no switch: minigbm picks its backend from the DRM driver name (amdgpu, virtio_gpu).
@@ -21,10 +24,13 @@
 # The early decision is not the last word (ANAL-551). sysfs does not say what is connected until someone asks the
 # hardware, so `--pin` asks, where the answer can change the choice, and publishes a second decision over the first:
 # another supported GPU that has the screen, the firmware's framebuffer when no supported GPU has one, or none. So
-# two events are queued at early-init, and both run before early-fs:
+# the events are queued at early-init, and all run before early-fs:
 #   vendor-anybook-gpu-<hal>    the early decision: load what its driver needs, then `--pin`
 #   vendor-anybook-gpu-checked  after it, whatever it was: init picks an event's actions when it takes the event
 #                               off the queue, so a test of vendor.anybook.gpu.hal here sees what `--pin` decided
+#   vendor-anybook-gpu-attempt  hal=nvidia only: the load of NVIDIA's driver, which may run only once the step
+#                               before it has put the attempt on record, and `--pin`'s check of its card
+#   vendor-anybook-gpu-settled  what is left to do when that attempt failed (init.openbook.rc)
 # The HAL properties are ro., so they wait for the final decision: they are set at early-fs, by its hal.
 
 # It writes what it found to the kernel log itself (stdio_to_kmsg's /dev/kmsg_debug is unlabelled on Ruby), where
@@ -37,7 +43,8 @@ service vendor.anybook-gpu-probe /vendor/bin/anybook_gpu_probe
 
 # Waits up to 5 s for the chosen GPU's card and render node, less for a Radeon amdgpu did not take. Decides again
 # where the screen may be elsewhere, then sets the pins it found. With hal=efifb it checks the firmware framebuffer's
-# card first, and goes back to the supported GPU, or to none, if Android cannot draw on it.
+# card first, and goes back to the supported GPU, or to none, if Android cannot draw on it. With hal=nvidia it checks
+# the card NVIDIA's driver made, and says in vendor.anybook.gpu.nvidia_attempt how a failed attempt ends.
 service vendor.anybook-gpu-pin /vendor/bin/anybook_gpu_probe --pin
     user system
     group system
@@ -64,6 +71,8 @@ on early-init
     # so the second one is queued here too.
     trigger vendor-anybook-gpu-${vendor.anybook.gpu.hal:-undecided}
     trigger vendor-anybook-gpu-checked
+    trigger vendor-anybook-gpu-attempt
+    trigger vendor-anybook-gpu-settled
 
 # amdgpu loaded with the other modules at early-init, so its card is there. `--pin` decides again if the screen may
 # be elsewhere, and pins the composer and gralloc to the GPU it ends on.

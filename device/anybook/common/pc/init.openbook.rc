@@ -26,6 +26,9 @@ on early-init
     # the stack selector (anybook_gpu_probe, init.anybook.graphics-amd.rc) and before dgpu-pm, so the selector sees
     # nouveau's card in Ultimate and dgpu-pm leaves a bound dGPU to its driver.
     exec_start vendor.openbook.gfx-boot
+    # NVIDIA's driver as the display card (ANAL-547): whether this boot may try it, from the record of earlier
+    # attempts in /metadata. Before the selector, which reads the answer (vendor.openbook.gfx.nvidia_display).
+    exec_start vendor.openbook.nvidia-display-check
     # The mode this boot started in, set once: NVIDIA's boot load below follows it (ANAL-322). The switcher republishes
     # vendor.openbook.gfx.mode at every request, and an Eco -> Hybrid switch publishes "hybrid" in a boot whose dGPU
     # was off when it began; neither may start the boot load before the restart.
@@ -89,6 +92,54 @@ on early-fs && property:vendor.anybook.gpu.hal=virtio
 on vendor-anybook-gpu-checked && property:vendor.anybook.gpu.hal=efifb
     exec_start vendor.openbook.efifb-modules
     exec_start vendor.anybook-gpu-pin
+
+# NVIDIA's own driver for the firmware's screen (hal=nvidia, ANAL-547; docs/graphics-amd.md): the selector found that
+# screen on an NVIDIA graphics card, the image has the driver's firmware for it, and no earlier attempt failed. The
+# desktop is the same software-rendered one as on the firmware's framebuffer; the composer copies each frame into the
+# card's own buffers (vendor.hwc.drm.copy_to_dumb_buffers, which `--pin` sets).
+# Loading the driver can end with no picture, so the order is fixed, each step in an event of its own because init
+# cannot decide inside one:
+#   checked   the attempt goes on record in /metadata, durably. Only then is the property "loading".
+#   attempt   on "loading" alone, the driver is loaded. Then `--pin` checks the card it made.
+#   settled   a failed attempt is recorded, so that no later boot tries again until the owner asks. Where the
+#             firmware's picture is still there, `--pin` has decided again and this boot goes on on it; where it is
+#             gone, the PC restarts and the next boot takes the basic display.
+# A boot that hangs in the load leaves the record as it is, and the next one reads it as a failed attempt.
+on vendor-anybook-gpu-checked && property:vendor.anybook.gpu.hal=nvidia
+    exec_start vendor.openbook.nvidia-display-arm
+
+on vendor-anybook-gpu-attempt && property:vendor.anybook.gpu.hal=nvidia && property:vendor.openbook.gfx.nvidia_display=loading
+    exec_start vendor.openbook.nvidia-display-modules
+
+on vendor-anybook-gpu-attempt && property:vendor.anybook.gpu.hal=nvidia
+    exec_start vendor.anybook-gpu-pin
+
+on vendor-anybook-gpu-settled && property:vendor.anybook.gpu.nvidia_attempt=restart
+    exec_start vendor.openbook.nvidia-display-restart
+
+on vendor-anybook-gpu-settled && property:vendor.anybook.gpu.nvidia_attempt=failed
+    exec_start vendor.openbook.nvidia-display-fail
+
+on vendor-anybook-gpu-settled && property:vendor.anybook.gpu.nvidia_attempt=failed && property:vendor.anybook.gpu.hal=efifb
+    exec_start vendor.openbook.efifb-modules
+    exec_start vendor.anybook-gpu-pin
+
+# The attempt is taken back only when the desktop is known to be on the screen: the composer's report that the flip
+# of a composed frame completed (CARD:CONNECTOR, which counts only for the pinned card) and boot completion, in
+# either order.
+on property:vendor.hwc.openbook.flip_completed=* && property:vendor.openbook.gfx.nvidia_display=loading
+    start vendor.openbook.nvidia-display-frame
+
+on property:sys.boot_completed=1 && property:vendor.openbook.gfx.nvidia_display=loading
+    start vendor.openbook.nvidia-display-booted
+
+on early-fs && property:vendor.anybook.gpu.hal=nvidia
+    setprop ro.hardware.vulkan pastel
+    setprop ro.hardware.egl angle
+    setprop ro.hardware.gralloc minigbm
+    setprop ro.hardware.hwcomposer drm
+    setprop ro.opengles.version 196609
+    setprop qemu.sf.lcd_density ${vendor.anybook.gpu.density:-160}
 
 # The HALs follow only once that check has passed. init takes early-fs after the event above has run, so the test
 # below sees the checked value; a failed check leaves a boot on the supported GPU or with hal=none.
@@ -216,6 +267,53 @@ service vendor.openbook.hwid /vendor/bin/openbook-hwid watch
 
 # virtio_pci (the transport) is a GKI module in system_dlkm; laptops never load it.
 service vendor.openbook.virtio-modules /vendor/bin/modprobe -s -d /system/lib/modules -d /vendor/lib/modules -a virtio_pci virtio-gpu virtio_input
+    user root
+    group root system
+    seclabel u:r:vendor_modprobe:s0
+    oneshot
+    disabled
+    stdio_to_kmsg
+
+# NVIDIA's driver as the display card (ANAL-547): the steps of its attempt record (openbook-gfx-mode, which keeps it
+# in /metadata/openbook/gfx beside its own state), and the load itself. modeset and fbdev are the driver's defaults,
+# named here because the path depends on both: KMS, and the firmware's framebuffer handed over to the driver.
+service vendor.openbook.nvidia-display-check /vendor/bin/openbook-gfx-mode nvidia-display check
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-arm /vendor/bin/openbook-gfx-mode nvidia-display arm
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-fail /vendor/bin/openbook-gfx-mode nvidia-display fail
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-restart /vendor/bin/openbook-gfx-mode nvidia-display restart
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-frame /vendor/bin/openbook-gfx-mode nvidia-display frame=${vendor.hwc.openbook.flip_completed:-none}
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-booted /vendor/bin/openbook-gfx-mode nvidia-display booted
+    user root
+    group root system
+    oneshot
+    disabled
+
+service vendor.openbook.nvidia-display-modules /vendor/bin/modprobe -s -d /vendor/lib/modules nvidia-drm modeset=1 fbdev=1
     user root
     group root system
     seclabel u:r:vendor_modprobe:s0
